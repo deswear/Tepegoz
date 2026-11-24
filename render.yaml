@@ -10,10 +10,8 @@ services:
     envVars:
       - key: ARGUS_DATA_DIR
         value: /var/data
-      - key: BINANCE_API_KEY
-        sync: false
-      - key: BINANCE_API_SECRET
-        sync: false
+    # BINANCE_API_KEY and BINANCE_API_SECRET are set by hand on the service's
+    # Environment page so the keys never pass through the repo or tooling.
     # Persistent disk so open positions survive restarts and redeploys.
     disk:
       name: argus-data
