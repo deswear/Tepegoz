@@ -1,0 +1,15 @@
+{
+  "name": "argus-asistan",
+  "version": "6.1.0",
+  "private": true,
+  "description": "ARGUS v6.1 - Zero-dependency autonomous personal assistant and thermal/performance micro-kernel",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test \"tests/unit/*.test.js\"",
+    "check": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);if(e.isDirectory()&&e.name!=='node_modules'&&e.name!=='.git')walk(p);else if(e.isFile()&&e.name.endsWith('.js')){const r=cp.spawnSync(process.execPath,['--check',p],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1);}}}walk('.');\""
+  }
+}

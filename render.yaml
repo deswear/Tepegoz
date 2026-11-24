@@ -1,0 +1,21 @@
+services:
+  - type: worker
+    name: argus-trader
+    runtime: node
+    # Binance.com blocks US server IPs; Frankfurt is outside the US.
+    region: frankfurt
+    plan: starter
+    buildCommand: echo "zero-dependency app, no build"
+    startCommand: node server.js
+    envVars:
+      - key: ARGUS_DATA_DIR
+        value: /var/data
+      - key: BINANCE_API_KEY
+        sync: false
+      - key: BINANCE_API_SECRET
+        sync: false
+    # Persistent disk so open positions survive restarts and redeploys.
+    disk:
+      name: argus-data
+      mountPath: /var/data
+      sizeGB: 1

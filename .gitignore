@@ -1,0 +1,50 @@
+# Dependencies & OS junk
+node_modules/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Atomic storage, lockfiles & crash artifacts
+*.tmp
+*.bak
+*.corrupt.*
+*.pid
+*.lock
+
+# Runtime logs, local secrets & transient state
+*.log
+autopilot-log.json
+ai-config.json
+power-backup.json
+chat-history.json
+notes.json
+security.json
+
+# Trader state & personal assistant memory (never commit)
+live-trader-state.json
+trader-portfolio.json
+learned-facts.json
+episodic-memory.json
+style-memory.json
+habit-patterns.json
+alarms.json
+plugins.json
+feedback-log.json
+*.Modelfile
+jarvis-watchdog.cmd
+_prefix-fix-bak/
+# One-off setup/patch scripts may contain credentials
+setup-binance-live.js
+setup-v7.js
+patch-live.js
+fix-v7.js
+bt_1h_trend.js.txt
+# Stray empty files from a broken shell paste
+const
+({
+1)
+Number(x[1]))
+b.asset
+cases)
+/'const
+/Number(x\[1\]))

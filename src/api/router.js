@@ -1,0 +1,635 @@
+const MAX_JSON_BODY_BYTES = 1024 * 1024;
+const VALID_AI_PROVIDERS = new Set(["auto_cloud", "gemini", "ollama"]);
+const VALID_PERSONA_STYLES = new Set(["senin_tarzin", "demir_adam", "hacker_kanka"]);
+const VALID_RUN_ACTIONS = new Set([
+  "morning",
+  "focus",
+  "youtube_music",
+  "open_url",
+  "open_app",
+  "speak",
+  "temp_clean",
+  "organize_downloads",
+  "lock_screen",
+  "set_countdown_alarm",
+  "set_daily_alarm",
+  "create_custom_skill",
+  "self_check",
+  "remember_fact",
+  "trigger_codeword",
+  "ram_boost",
+  "cool_down",
+  "capture_clipboard",
+  "save_note",
+  "status_voice_report",
+]);
+
+class HttpError extends Error {
+  constructor(statusCode, message, extra = {}) {
+    super(message);
+    this.name = "HttpError";
+    this.statusCode = statusCode;
+    this.extra = extra;
+  }
+}
+
+function sendJson(res, status, data, extraHeaders = {}) {
+  if (res.writableEnded || res.destroyed) return;
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    ...extraHeaders,
+  });
+  res.end(JSON.stringify(data));
+}
+
+function readJsonBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+    let ended = false;
+
+    const cleanup = () => {
+      req.off?.("data", onData);
+      req.off?.("end", onEnd);
+      req.off?.("error", onError);
+      req.off?.("aborted", onAborted);
+      req.off?.("close", onClose);
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const onData = (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        req.pause?.();
+        fail(
+          new HttpError(413, "Payload Too Large (1 MB sınırı aşıldı).", {
+            connectionClose: true,
+          })
+        );
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = () => {
+      ended = true;
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          reject(new HttpError(400, "JSON nesnesi bekleniyor."));
+          return;
+        }
+        resolve(parsed);
+      } catch {
+        reject(new HttpError(400, "Geçersiz JSON gövdesi."));
+      }
+    };
+
+    const onAborted = () => fail(new HttpError(400, "İstek gövdesi kesildi."));
+    const onError = () => fail(new HttpError(400, "İstek okuma hatası."));
+    const onClose = () => {
+      if (!ended && !settled) {
+        fail(new HttpError(400, "İstek tamamlanmadan kapandı."));
+      }
+    };
+
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
+    req.on("aborted", onAborted);
+    req.on("close", onClose);
+  });
+}
+
+function createRouter(deps) {
+  const {
+    staticCache,
+    eventBus,
+    storage,
+    systemMonitor,
+    automation,
+    speechQueue,
+    notesService,
+    securityGuard,
+    getBrain,
+    getActivePort,
+    getAutopilotLog,
+    addAutopilotLog,
+    getProactiveAlerts,
+    getPlugins,
+    createCustomSkill,
+    deletePlugin,
+    runPluginById,
+    getAlarms,
+    createAlarmRecord,
+    toggleAlarm,
+    deleteAlarm,
+    executeCodeword,
+    executeAction,
+    handleNaturalCommand,
+    batPath,
+  } = deps;
+
+  const routes = {
+    "/": {
+      GET: async (_req, res) => {
+        await staticCache.serve(res);
+      },
+    },
+    "/api/stream": {
+      GET: async (req, res) => {
+        eventBus.addSseClient(req, res);
+      },
+    },
+    "/api/architecture": {
+      GET: async (_req, res) => {
+        const procs = await systemMonitor.getTopRamProcesses(false);
+        sendJson(res, 200, {
+          version: "ARGUS v6.1 Mikro-Çekirdek",
+          pid: process.pid,
+          nodeVersion: process.version,
+          processUptimeSec: Math.round(process.uptime()),
+          modules: [
+            "src/core/event-bus.js (Olay Güdümlü SSE Stream)",
+            "src/core/storage.js (Atomik JSON Yazma Motoru)",
+            "src/api/router.js (Modüler HTTP Yönlendirici)",
+            "src/api/static-cache.js (Önbellekli SPA Sunumu)",
+            "src/api/security.js (Origin & Opsiyonel LAN PIN Koruması)",
+            "src/services/notes-service.js (Not & Pano Kasası)",
+            "src/services/system-monitor.js (Hızlı Tasklist & EmptyWorkingSet)",
+            "src/services/speech-queue.js (FIFO Ses Sentezleme Kuyruğu)",
+            "src/services/automation.js (Windows & Dosya Otomasyonu)",
+            "src/ai/brain.js (Çoklu AI & Dijital İkiz Beyni)",
+          ],
+          eventBus: eventBus.getStats(),
+          storage: storage.getStorageStats(),
+          speechQueue: speechQueue.getSpeechStats(),
+          staticCache: staticCache.getStats(),
+          topProcesses: procs,
+        });
+      },
+    },
+    "/api/status": {
+      GET: async (_req, res) => {
+        const brain = getBrain();
+        const tel = systemMonitor.getSystemTelemetry(getActivePort());
+        const aiCfg = brain.getAiConfig();
+        const twin = brain.getTwinProfile();
+        sendJson(res, 200, {
+          ok: true,
+          ...tel,
+          autoStartEnabled: automation.isAutoStartEnabled(),
+          autopilotActive: true,
+          autopilotLog: getAutopilotLog(),
+          personaStyle: aiCfg.personaStyle,
+          aiProvider: aiCfg.geminiApiKey
+            ? "Google Gemini 2.0"
+            : aiCfg.provider === "ollama"
+            ? "Yerel Ollama"
+            : "Bulut AI (Hızlı)",
+          twinName: twin.assistantName,
+          serverTime: new Date().toISOString(),
+        });
+      },
+    },
+    "/api/processes": {
+      GET: async (_req, res, reqUrl) => {
+        const procs = await systemMonitor.getTopRamProcesses(
+          reqUrl.searchParams.get("fresh") === "1"
+        );
+        sendJson(res, 200, { processes: procs });
+      },
+    },
+    "/api/ram-boost": {
+      POST: async (req, res) => {
+        await readJsonBody(req);
+        sendJson(res, 200, await systemMonitor.runRamBoost(addAutopilotLog));
+      },
+    },
+    "/api/cool-down": {
+      POST: async (req, res) => {
+        await readJsonBody(req);
+        sendJson(res, 200, await systemMonitor.runThermalCoolDown(addAutopilotLog));
+      },
+    },
+    "/api/notes": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, { notes: notesService.listNotes() });
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const text = typeof body.text === "string" ? body.text.trim() : "";
+        if (!text) {
+          throw new HttpError(400, "Not metni boş olamaz.");
+        }
+        const source = typeof body.source === "string" && body.source.trim() ? body.source : "Hızlı Not";
+        const item = await notesService.addNote(text, source);
+        sendJson(res, 201, { ok: true, note: item, notes: notesService.listNotes() });
+      },
+      DELETE: async (_req, res, reqUrl) => {
+        const id = reqUrl.searchParams.get("id");
+        const result = await notesService.deleteNote(id);
+        if (!result.ok) {
+          throw new HttpError(result.status || 400, result.error);
+        }
+        sendJson(res, 200, { ok: true, notes: result.notes });
+      },
+    },
+    "/api/notes/clipboard": {
+      POST: async (req, res) => {
+        await readJsonBody(req);
+        const resClip = await notesService.captureClipboard();
+        sendJson(res, 200, { ...resClip, notes: notesService.listNotes() });
+      },
+    },
+    "/api/proactive": {
+      GET: async (_req, res, reqUrl) => {
+        const refresh = reqUrl.searchParams.get("refresh") === "1";
+        sendJson(res, 200, { alerts: getProactiveAlerts(refresh) });
+      },
+    },
+    "/api/twin": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, getBrain().getTwinProfile());
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        if (body.roastMode !== undefined && typeof body.roastMode !== "boolean") {
+          throw new HttpError(400, "roastMode boolean olmalıdır.");
+        }
+        const brain = getBrain();
+        const twin = brain.getTwinProfile();
+        if (!Array.isArray(twin.catchphrases)) twin.catchphrases = [];
+        if (!Array.isArray(twin.personalFacts)) twin.personalFacts = [];
+
+        if (typeof body.assistantName === "string" && body.assistantName.trim()) {
+          twin.assistantName = body.assistantName.trim().slice(0, 40);
+        }
+        if (typeof body.userNickname === "string" && body.userNickname.trim()) {
+          twin.userNickname = body.userNickname.trim().slice(0, 30);
+        }
+        if (typeof body.vibe === "string" && body.vibe.trim()) {
+          twin.vibe = body.vibe.trim().slice(0, 160);
+        }
+        if (typeof body.roastMode === "boolean") {
+          twin.roastMode = body.roastMode;
+        }
+        if (typeof body.addPhrase === "string" && body.addPhrase.trim()) {
+          const phrase = body.addPhrase.trim().slice(0, 60);
+          if (!twin.catchphrases.includes(phrase)) twin.catchphrases.unshift(phrase);
+          twin.catchphrases = twin.catchphrases.slice(0, 30);
+        }
+        if (typeof body.removePhrase === "string" && body.removePhrase) {
+          twin.catchphrases = twin.catchphrases.filter((p) => p !== body.removePhrase);
+        }
+        if (typeof body.addFact === "string" && body.addFact.trim()) {
+          const fact = body.addFact.trim().slice(0, 120);
+          if (!twin.personalFacts.includes(fact)) twin.personalFacts.unshift(fact);
+          twin.personalFacts = twin.personalFacts.slice(0, 30);
+        }
+        if (typeof body.removeFact === "string" && body.removeFact) {
+          twin.personalFacts = twin.personalFacts.filter((f) => f !== body.removeFact);
+        }
+        brain.saveTwinProfile();
+        addAutopilotLog("Dijital İkiz Güncellendi", "Yeni karakter/hafıza kaydı alındı.");
+        eventBus.broadcast("twin_updated", { twin });
+        sendJson(res, 200, { ok: true, twinProfile: twin });
+      },
+    },
+    "/api/plugins": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, { plugins: getPlugins() });
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) {
+          throw new HttpError(400, "Modül adı boş olamaz.");
+        }
+        const plugin = await createCustomSkill({ ...body, name }, "Kullanıcı Ekledi");
+        sendJson(res, 201, { ok: true, plugin, plugins: getPlugins() });
+      },
+      DELETE: async (_req, res, reqUrl) => {
+        const id = reqUrl.searchParams.get("id");
+        const result = await deletePlugin(id);
+        if (!result.ok) {
+          throw new HttpError(result.status || 400, result.error);
+        }
+        sendJson(res, 200, { ok: true, plugins: result.plugins });
+      },
+    },
+    "/api/plugins/run": {
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const id = typeof body.id === "string" ? body.id.trim() : "";
+        if (!id) {
+          throw new HttpError(400, "Modül ID gerekli.");
+        }
+        const result = runPluginById(id);
+        if (!result.ok) {
+          throw new HttpError(result.status || 404, result.message || "Modül bulunamadı.");
+        }
+        sendJson(res, 200, result);
+      },
+    },
+    "/api/ai-config": {
+      GET: async (_req, res) => {
+        const cfg = getBrain().getAiConfig();
+        sendJson(res, 200, {
+          provider: cfg.provider,
+          hasGeminiKey: Boolean(cfg.geminiApiKey),
+          ollamaModel: cfg.ollamaModel,
+          personaStyle: cfg.personaStyle,
+          customPersona: cfg.customPersona,
+        });
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        if (body.provider !== undefined && !VALID_AI_PROVIDERS.has(body.provider)) {
+          throw new HttpError(400, "Geçersiz AI sağlayıcı (auto_cloud|gemini|ollama).");
+        }
+        if (body.personaStyle !== undefined && !VALID_PERSONA_STYLES.has(body.personaStyle)) {
+          throw new HttpError(400, "Geçersiz karakter stili.");
+        }
+        const updated = getBrain().updateAiConfig(body);
+        addAutopilotLog(
+          "AI & Karakter Güncellendi",
+          `Motor: ${updated.provider} • Tarz: ${updated.personaStyle}`
+        );
+        sendJson(res, 200, {
+          ok: true,
+          provider: updated.provider,
+          personaStyle: updated.personaStyle,
+          hasGeminiKey: Boolean(updated.geminiApiKey),
+          ollamaModel: updated.ollamaModel,
+        });
+      },
+    },
+    "/api/chat": {
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const message = typeof body.message === "string" ? body.message.trim() : "";
+        if (!message) {
+          sendJson(res, 400, { ok: false, error: "Mesaj boş olamaz.", reply: "Mesaj boş olamaz." });
+          return;
+        }
+
+        const cwResult = executeCodeword(message);
+        if (cwResult) {
+          if (body.speak !== false) speechQueue.enqueueSpeech(cwResult.reply);
+          sendJson(res, 200, {
+            ok: true,
+            providerUsed: `Şifreli Tetikleyici (${cwResult.code})`,
+            reply: cwResult.reply,
+            executedTools: [{ tool: `codeword:${cwResult.code}`, result: cwResult }],
+          });
+          return;
+        }
+
+        const brainRef = getBrain();
+        brainRef.learnFromUserMessage(message);
+        const brain = await brainRef.callAiBrain(message);
+
+        const executedTools = [];
+        if (!brain.alreadyExecuted && Array.isArray(brain.actions)) {
+          for (const act of brain.actions) {
+            if (!act || !act.tool || act.tool === "none") continue;
+            const result = await executeAction(act.tool, act.args || {});
+            executedTools.push({ tool: act.tool, result });
+          }
+        }
+
+        brainRef.pushChatHistory(message, brain.reply);
+        if (body.speak !== false) speechQueue.enqueueSpeech(brain.reply);
+
+        sendJson(res, 200, {
+          ok: true,
+          providerUsed: brain.providerUsed,
+          reply: brain.reply,
+          executedTools,
+        });
+      },
+    },
+    "/api/autostart": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, {
+          enabled: automation.isAutoStartEnabled(),
+          path: automation.STARTUP_CMD_PATH,
+        });
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        if (typeof body.enabled !== "boolean") {
+          throw new HttpError(400, "enabled alanı boolean olmalıdır.");
+        }
+        sendJson(res, 200, automation.setAutoStart(body.enabled, batPath, addAutopilotLog));
+      },
+    },
+    "/api/downloads": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, automation.scanDownloads());
+      },
+      POST: async (req, res) => {
+        await readJsonBody(req);
+        sendJson(res, 200, automation.organizeDownloads(addAutopilotLog));
+      },
+    },
+    "/api/command": {
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const command = typeof body.command === "string" ? body.command.trim() : "";
+        if (!command) {
+          throw new HttpError(400, "Komut boş olamaz.", { message: "Komut boş olamaz." });
+        }
+        sendJson(res, 200, await handleNaturalCommand(command));
+      },
+    },
+    "/api/alarms": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, { alarms: getAlarms() });
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const type = body.type === undefined ? "daily" : String(body.type).trim();
+        if (type !== "daily" && type !== "countdown") {
+          throw new HttpError(400, "Geçersiz alarm tipi (daily|countdown).");
+        }
+        if (type === "daily") {
+          const time = typeof body.time === "string" ? body.time.trim() : "";
+          if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+            throw new HttpError(400, "Geçersiz saat formatı (HH:MM bekleniyor).");
+          }
+        } else {
+          const mins = Number(body.minutes);
+          if (!Number.isFinite(mins) || mins < 1 || mins > 1440) {
+            throw new HttpError(400, "Geçersiz dakika değeri (1-1440 arası olmalı).");
+          }
+        }
+        if (body.autoAction === "custom_url") {
+          const customUrl = typeof body.customUrl === "string" ? body.customUrl.trim() : "";
+          if (!/^https?:\/\/[^\s"'`<>]+$/i.test(customUrl)) {
+            throw new HttpError(400, "Geçersiz özel URL (http/https bekleniyor).");
+          }
+        }
+        const newAlarm = await createAlarmRecord({ ...body, type });
+        sendJson(res, 201, { ok: true, alarm: newAlarm, alarms: getAlarms() });
+      },
+      PATCH: async (req, res) => {
+        const body = await readJsonBody(req);
+        const id = typeof body.id === "string" ? body.id.trim() : "";
+        if (!id) {
+          throw new HttpError(400, "Alarm ID gerekli.");
+        }
+        if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
+          throw new HttpError(400, "enabled alanı boolean olmalıdır.");
+        }
+        const result = await toggleAlarm(id, body.enabled);
+        if (!result.ok) {
+          throw new HttpError(result.status || 404, result.error);
+        }
+        sendJson(res, 200, { ok: true, alarm: result.alarm, alarms: result.alarms });
+      },
+      DELETE: async (_req, res, reqUrl) => {
+        const id = reqUrl.searchParams.get("id");
+        const result = await deleteAlarm(id);
+        if (!result.ok) {
+          throw new HttpError(result.status || 400, result.error);
+        }
+        sendJson(res, 200, { ok: true, alarms: result.alarms });
+      },
+    },
+    "/api/run": {
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const action = typeof body.action === "string" ? body.action.trim() : "";
+        if (!action) {
+          throw new HttpError(400, "Aksiyon adı gerekli.", { message: "Aksiyon adı gerekli." });
+        }
+        if (!VALID_RUN_ACTIONS.has(action)) {
+          throw new HttpError(400, "Desteklenmeyen aksiyon.", { message: "Desteklenmeyen aksiyon." });
+        }
+        sendJson(res, 200, await executeAction(action, body));
+      },
+    },
+    "/api/security": {
+      GET: async (req, res) => {
+        sendJson(res, 200, securityGuard.getStatus(req));
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const result = await securityGuard.handleSecurityAction(req, body);
+        sendJson(res, result.status, result.body);
+      },
+    },
+  };
+
+  return async function handleHttp(req, res) {
+    try {
+      const reqUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      const pathname = reqUrl.pathname;
+      const pathEntry = routes[pathname];
+
+      if (!pathEntry) {
+        sendJson(res, 404, { ok: false, error: "Not Found" });
+        return;
+      }
+
+      const allowed = Object.keys(pathEntry);
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, {
+          Allow: allowed.join(", "),
+          "Cache-Control": "no-store",
+        });
+        res.end();
+        return;
+      }
+
+      const handler = pathEntry[req.method];
+      if (!handler) {
+        sendJson(
+          res,
+          405,
+          { ok: false, error: "Method Not Allowed", allowed },
+          { Allow: allowed.join(", ") }
+        );
+        return;
+      }
+
+      if (securityGuard) {
+        const auth = securityGuard.authorizeRequest(req, pathname);
+        if (!auth.ok) {
+          sendJson(res, auth.status || 401, {
+            ok: false,
+            error: auth.error || "Yetkisiz istek.",
+            ...(auth.requiresPin ? { requiresPin: true } : {}),
+          });
+          return;
+        }
+      }
+
+      await handler(req, res, reqUrl);
+    } catch (err) {
+      if (res.headersSent || res.writableEnded || res.destroyed) {
+        try {
+          if (!res.destroyed) res.destroy();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      if (err instanceof HttpError) {
+        const closeConn = Boolean(err.extra && err.extra.connectionClose);
+        const payload = {
+          ok: false,
+          error: err.message,
+          ...(err.extra && err.extra.message ? { message: err.extra.message } : {}),
+        };
+        sendJson(res, err.statusCode, payload, closeConn ? { Connection: "close" } : {});
+        if (closeConn) {
+          res.once?.("finish", () => {
+            try {
+              req.destroy?.();
+            } catch {
+              // ignore
+            }
+          });
+        }
+        return;
+      }
+
+      console.error("[ARGUS Router Error]", err && err.stack ? err.stack : err);
+      sendJson(res, 500, {
+        ok: false,
+        error: err && err.message ? err.message : "Internal Server Error",
+      });
+    }
+  };
+}
+
+module.exports = {
+  createRouter,
+  readJsonBody,
+  sendJson,
+  HttpError,
+  MAX_JSON_BODY_BYTES,
+  VALID_RUN_ACTIONS,
+};

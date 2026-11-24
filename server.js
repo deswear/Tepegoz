@@ -1,0 +1,816 @@
+const http = require("http");
+const path = require("path");
+
+const defaultEventBus = require("./src/core/event-bus");
+const defaultStorage = require("./src/core/storage");
+const defaultSystemMonitor = require("./src/services/system-monitor");
+const defaultSpeechQueue = require("./src/services/speech-queue");
+const defaultAutomation = require("./src/services/automation");
+const { createAiBrain } = require("./src/ai/brain");
+const { createNotesService } = require("./src/services/notes-service");
+const { createStaticCache } = require("./src/api/static-cache");
+const { createSecurityGuard } = require("./src/api/security");
+const { createRouter } = require("./src/api/router");
+const { createTraderService } = require("./src/services/trader-service");
+
+const DEFAULT_PLUGINS = [
+  {
+    id: "plug_kripto_radar",
+    name: "Piyasa & Haber Hızlı Bakış",
+    icon: "📈",
+    urls: ["https://www.coingecko.com", "https://polymarket.com"],
+    apps: [],
+    speakText: "Piyasa ekranlari aciliyor dostum.",
+    createdBy: "ARGUS Oto-Kurulum",
+  },
+  {
+    id: "plug_chill",
+    name: "Kafa Dağıtma Modu",
+    icon: "🎧",
+    urls: ["https://www.youtube.com/results?search_query=turkce+chill+mix"],
+    apps: [],
+    speakText: "Muzik aciliyor, arkana yaslan.",
+    createdBy: "ARGUS Oto-Kurulum",
+  },
+];
+
+const DEFAULT_ALARMS = [
+  { id: "auto_morning_0900", label: "Sabah Brifingi & Güne Başla", type: "daily", time: "09:00", triggerAtIso: null, oneShot: false, autoAction: "morning", customUrl: "", enabled: true, lastTriggeredAt: null },
+  { id: "auto_noon_1230", label: "Öğle Molası & Su Hatırlatıcısı", type: "daily", time: "12:30", triggerAtIso: null, oneShot: false, autoAction: "none", customUrl: "", enabled: true, lastTriggeredAt: null },
+  { id: "auto_focus_1500", label: "Öğleden Sonra Odak Modu", type: "daily", time: "15:00", triggerAtIso: null, oneShot: false, autoAction: "focus", customUrl: "", enabled: true, lastTriggeredAt: null },
+  { id: "auto_night_2200", label: "Gün Sonu Otomatik Temp Temizliği", type: "daily", time: "22:00", triggerAtIso: null, oneShot: false, autoAction: "temp_clean", customUrl: "", enabled: true, lastTriggeredAt: null },
+];
+
+function cloneDefaults(arr) {
+  return arr.map((item) => ({ ...item, ...(Array.isArray(item.urls) ? { urls: [...item.urls] } : {}), ...(Array.isArray(item.apps) ? { apps: [...item.apps] } : {}) }));
+}
+
+function createApp(options = {}) {
+  const baseDir = path.resolve(options.baseDir || __dirname);
+  const dataDir = path.resolve(options.dataDir || process.env.ARGUS_DATA_DIR || baseDir);
+  const indexFile = path.resolve(options.indexFile || path.join(baseDir, "index.html"));
+  const batPath = path.resolve(options.batPath || path.join(baseDir, "Baslat-Jarvis.bat"));
+  const lockPath = path.resolve(
+    options.lockPath || options.lockFile || process.env.ARGUS_LOCK_FILE || path.join(dataDir, ".argus.lock")
+  );
+  const host = options.host || "0.0.0.0";
+  const initialPort =
+    options.port !== undefined
+      ? Number(options.port)
+      : Number(process.env.PORT || process.env.ARGUS_PORT || 4545);
+
+  const eventBus = options.eventBus || defaultEventBus;
+  const storage = options.storage || defaultStorage;
+  const systemMonitor = options.systemMonitor || defaultSystemMonitor;
+  const speechQueue = options.speechQueue || defaultSpeechQueue;
+  const automation = options.automation || defaultAutomation;
+
+  const enableAutoStart =
+    options.enableAutoStart !== undefined
+      ? Boolean(options.enableAutoStart)
+      : process.env.ARGUS_NO_AUTOSTART !== "1";
+  const enableBackgroundTimers =
+    options.enableBackgroundTimers !== undefined ? Boolean(options.enableBackgroundTimers) : true;
+  const enableDesktopShortcut =
+    options.enableDesktopShortcut !== undefined
+      ? Boolean(options.enableDesktopShortcut)
+      : options.ensureShortcut !== undefined
+      ? Boolean(options.ensureShortcut)
+      : process.env.ARGUS_DISABLE_SHORTCUT !== "1";
+  const enableInstanceLock =
+    options.enableInstanceLock !== undefined
+      ? Boolean(options.enableInstanceLock)
+      : options.useLock !== undefined
+      ? Boolean(options.useLock)
+      : true;
+
+  const ALARMS_FILE = path.join(dataDir, "alarms.json");
+  const AUTOPILOT_LOG_FILE = path.join(dataDir, "autopilot-log.json");
+  const PLUGINS_FILE = path.join(dataDir, "plugins.json");
+  const NOTES_FILE = path.join(dataDir, "notes.json");
+  const SECURITY_FILE = path.join(dataDir, "security.json");
+
+  let activePort = initialPort;
+  let initialized = false;
+  let started = false;
+  let closed = false;
+  let lockAcquired = false;
+  const timers = [];
+  const recentlyTriggered = new Map();
+
+  let autopilotLog = [];
+  let plugins = [];
+  let alarms = [];
+  let proactiveAlerts = [];
+  let lastProactiveAt = 0;
+  let brainRef = null;
+  let notesService = null;
+  let traderService = null;
+  let securityGuard = null;
+  let staticCache = null;
+  let requestHandler = null;
+
+  function addAutopilotLog(title, detail) {
+    const entry = {
+      id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      time: new Date().toLocaleTimeString("tr-TR"),
+      iso: new Date().toISOString(),
+      title,
+      detail,
+    };
+    autopilotLog.unshift(entry);
+    autopilotLog = autopilotLog.slice(0, 30);
+    storage.writeJsonQueued(AUTOPILOT_LOG_FILE, autopilotLog).catch((err) => {
+      console.error("[ARGUS] autopilot-log write failed:", err.message);
+    });
+    eventBus.broadcast("autopilot_log", { entry, logs: autopilotLog.slice(0, 6) });
+  }
+
+  async function createAlarmRecord({
+    type = "daily",
+    time = "08:00",
+    minutes = 0,
+    label = "Otomatik Hatırlatıcı",
+    autoAction = "none",
+    customUrl = "",
+    oneShot = false,
+  }) {
+    const id = `alm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const isCountdown = type === "countdown" && Number(minutes) > 0;
+    const triggerAt = isCountdown ? new Date(Date.now() + Number(minutes) * 60000) : null;
+    const record = {
+      id,
+      label: String(label || "Otomatik Hatırlatıcı").slice(0, 60),
+      type: isCountdown ? "countdown" : "daily",
+      time: triggerAt
+        ? `${String(triggerAt.getHours()).padStart(2, "0")}:${String(triggerAt.getMinutes()).padStart(2, "0")}`
+        : String(time),
+      triggerAtIso: triggerAt ? triggerAt.toISOString() : null,
+      oneShot: isCountdown ? true : Boolean(oneShot),
+      autoAction: String(autoAction || "none"),
+      customUrl: String(customUrl || ""),
+      enabled: true,
+      lastTriggeredAt: null,
+    };
+    alarms.unshift(record);
+    await storage.writeJsonQueued(ALARMS_FILE, alarms);
+    addAutopilotLog("Yeni Alarm Kuruldu", `${record.time} — ${record.label}`);
+    eventBus.broadcast("alarms_updated", { alarms: [...alarms] });
+    return record;
+  }
+
+  async function toggleAlarm(id, explicitEnabled) {
+    const cleanId = String(id ?? "").trim();
+    if (!cleanId) return { ok: false, status: 400, error: "Alarm ID gerekli." };
+    const target = alarms.find((a) => a.id === cleanId);
+    if (!target) return { ok: false, status: 404, error: "Alarm bulunamadı." };
+    target.enabled = typeof explicitEnabled === "boolean" ? explicitEnabled : !target.enabled;
+    await storage.writeJsonQueued(ALARMS_FILE, alarms);
+    eventBus.broadcast("alarms_updated", { alarms: [...alarms] });
+    return { ok: true, alarm: target, alarms: [...alarms] };
+  }
+
+  async function deleteAlarm(id) {
+    const cleanId = String(id ?? "").trim();
+    if (!cleanId) return { ok: false, status: 400, error: "Alarm ID gerekli." };
+    const prevLen = alarms.length;
+    alarms = alarms.filter((a) => a.id !== cleanId);
+    if (alarms.length === prevLen) return { ok: false, status: 404, error: "Alarm bulunamadı." };
+    await storage.writeJsonQueued(ALARMS_FILE, alarms);
+    eventBus.broadcast("alarms_updated", { alarms: [...alarms] });
+    return { ok: true, alarms: [...alarms] };
+  }
+
+  async function createCustomSkill(
+    { name, icon = "⚡", urls = [], apps = [], speakText = "" },
+    createdBy = "ARGUS AI"
+  ) {
+    const safeUrls = (Array.isArray(urls) ? urls : [])
+      .filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()))
+      .map((u) => u.trim());
+    const validApps = new Set(["calc", "notepad", "explorer", "taskmgr", "settings"]);
+    const safeApps = (Array.isArray(apps) ? apps : []).filter((a) => validApps.has(a));
+
+    const cleanName = String(name || "Özel Rutin").trim().slice(0, 45) || "Özel Rutin";
+    const plugin = {
+      id: `plug_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: cleanName,
+      icon: String(icon || "⚡").slice(0, 4),
+      urls: safeUrls,
+      apps: safeApps,
+      speakText: String(speakText || `${cleanName} başlatılıyor.`).slice(0, 120),
+      createdBy,
+    };
+    plugins.unshift(plugin);
+    await storage.writeJsonQueued(PLUGINS_FILE, plugins);
+    addAutopilotLog("Yeni Yetenek Eklendi", `"${plugin.icon} ${plugin.name}" butonu otomatik oluşturuldu.`);
+    eventBus.broadcast("plugins_updated", { plugins: [...plugins] });
+    return plugin;
+  }
+
+  async function deletePlugin(id) {
+    const cleanId = String(id ?? "").trim();
+    if (!cleanId) return { ok: false, status: 400, error: "Modül ID gerekli." };
+    const prevLen = plugins.length;
+    plugins = plugins.filter((p) => p.id !== cleanId);
+    if (plugins.length === prevLen) return { ok: false, status: 404, error: "Modül bulunamadı." };
+    await storage.writeJsonQueued(PLUGINS_FILE, plugins);
+    eventBus.broadcast("plugins_updated", { plugins: [...plugins] });
+    return { ok: true, plugins: [...plugins] };
+  }
+
+  function runPluginById(id) {
+    const plug = plugins.find((p) => p.id === id);
+    if (!plug) return { ok: false, status: 404, message: "Modül bulunamadı." };
+    for (const url of plug.urls || []) automation.openUrlInBrowser(url);
+    for (const app of plug.apps || []) automation.runWindowsApp(app);
+    if (plug.speakText) speechQueue.enqueueSpeech(plug.speakText);
+    addAutopilotLog("Özel Mod Çalıştı", `${plug.icon} ${plug.name}`);
+    return { ok: true, message: `${plug.icon} ${plug.name} başlatıldı!` };
+  }
+
+  function executeCodeword(rawCode) {
+    const code = String(rawCode || "").trim().toLocaleUpperCase("tr-TR");
+    if (code === "GECE") {
+      automation.cleanTempFiles(addAutopilotLog);
+      automation.openUrlInBrowser("https://www.youtube.com/results?search_query=night+lofi+chill+beats");
+      createAlarmRecord({ type: "countdown", minutes: 45, label: "GECE Modu Uyku Hatırlatıcı" }).then(
+        (alm) => {
+          addAutopilotLog("Şifre Tetiklendi: GECE", `Temp temizlendi, gece müziği açıldı, ${alm.time} alarmı kuruldu.`);
+        }
+      ).catch(() => {});
+      return {
+        ok: true,
+        code,
+        reply: "GECE modu ateşlendi! Temp temizlendi, gece müziği açıldı, 45 dk sonraya alarm kuruldu. ÇOK DÜŞÜNME, akışa bırak!",
+      };
+    }
+    if (code === "BASKIN") {
+      automation.cleanTempFiles(addAutopilotLog);
+      executeAction("focus");
+      automation.runWindowsApp("calc");
+      automation.runWindowsApp("explorer");
+      addAutopilotLog("Şifre Tetiklendi: BASKIN", "Odak modu + Hesap Makinesi + Dosyalar + Temp temizliği aynı anda açıldı.");
+      return {
+        ok: true,
+        code,
+        reply: "BASKIN modu TAM GAZ! Odak ekranı, Not Defteri, Hesap Makinesi, Dosyalar ve Temp temizliği aynı anda çalıştı. DEVAM!",
+      };
+    }
+    if (code === "TEMİZLİK" || code === "TEMIZLIK") {
+      const t = automation.cleanTempFiles(addAutopilotLog);
+      const d = automation.organizeDownloads(addAutopilotLog);
+      addAutopilotLog("Şifre Tetiklendi: TEMİZLİK", `${t.deleted} temp silindi, ${d.movedCount} dosya klasörlendi.`);
+      return {
+        ok: true,
+        code: "TEMİZLİK",
+        reply: `TEMİZLİK tamam! ${t.deleted} gereksiz temp silindi (${t.freedMb} MB), İndirilenler'deki ${d.movedCount} dosya klasörlendi. Pırıl pırıl oldu!`,
+      };
+    }
+    if (code === "KAÇIŞ" || code === "KACIS") {
+      automation.lockWorkstation();
+      addAutopilotLog("Şifre Tetiklendi: KAÇIŞ", "Windows oturumu kilitlendi.");
+      return { ok: true, code: "KAÇIŞ", reply: "KAÇIŞ protokolü devrede! Ekran kilitlendi, kimse dokunamaz." };
+    }
+    return null;
+  }
+
+  async function executeAction(action, payload = {}) {
+    switch (action) {
+      case "morning": {
+        automation.openUrlInBrowser("https://www.google.com/search?q=hava+durumu");
+        automation.openUrlInBrowser("https://news.google.com/?hl=tr&gl=TR&ceid=TR:tr");
+        automation.openUrlInBrowser("https://www.youtube.com");
+        addAutopilotLog("Sabah Rutini Çalıştı", "Hava durumu, haberler ve YouTube otomatik açıldı.");
+        return { ok: true, message: "Sabah rutini açıldı." };
+      }
+      case "focus": {
+        automation.runWindowsApp("notepad");
+        automation.openUrlInBrowser("https://www.youtube.com/results?search_query=lofi+hip+hop+beats+to+study");
+        addAutopilotLog("Odak Modu Çalıştı", "Not Defteri ve odak müziği otomatik açıldı.");
+        return { ok: true, message: "Odak modu başlatıldı." };
+      }
+      case "youtube_music": {
+        automation.openUrlInBrowser("https://music.youtube.com");
+        addAutopilotLog("Müzik Açıldı", "YouTube Music başlatıldı.");
+        return { ok: true, message: "YouTube Music açıldı." };
+      }
+      case "open_url": {
+        const ok = automation.openUrlInBrowser(payload.url);
+        return { ok, message: ok ? `${payload.url} açıldı.` : "Geçersiz URL." };
+      }
+      case "open_app": {
+        const ok = automation.runWindowsApp(payload.app);
+        return { ok, message: ok ? `${payload.app} açıldı.` : "Bilinmeyen uygulama." };
+      }
+      case "speak": {
+        speechQueue.enqueueSpeech(payload.text || "Argus tam otomasyon aktif.");
+        return { ok: true, message: "Ses kuyruğuna eklendi." };
+      }
+      case "temp_clean":
+        return automation.cleanTempFiles(addAutopilotLog);
+      case "organize_downloads":
+        return automation.organizeDownloads(addAutopilotLog);
+      case "lock_screen":
+        automation.lockWorkstation();
+        addAutopilotLog("Ekran Kilitlendi", "Windows oturumu kilitlendi.");
+        return { ok: true, message: "Ekran kilitleniyor." };
+      case "set_countdown_alarm": {
+        const mins = Math.max(1, Math.min(720, Number(payload.minutes || 10)));
+        const alm = await createAlarmRecord({
+          type: "countdown",
+          minutes: mins,
+          label: payload.label || `${mins} Dk Hatırlatıcı`,
+          autoAction: payload.autoAction || "none",
+        });
+        return { ok: true, message: `${mins} dk sonraya (${alm.time}) alarm kuruldu.` };
+      }
+      case "set_daily_alarm": {
+        const alm = await createAlarmRecord({
+          type: "daily",
+          time: payload.time || "09:00",
+          label: payload.label || `Saat ${payload.time || "09:00"} Alarmı`,
+          autoAction: payload.autoAction || "none",
+        });
+        return { ok: true, message: `Saat ${alm.time} için günlük alarm kuruldu.` };
+      }
+      case "create_custom_skill": {
+        const created = await createCustomSkill(payload, "ARGUS Kendi Ekledi");
+        return { ok: true, message: `"${created.icon} ${created.name}" butonu eklendi!`, plugin: created };
+      }
+      case "self_check": {
+        storage.writeJsonAtomic(ALARMS_FILE, alarms);
+        storage.writeJsonAtomic(PLUGINS_FILE, plugins);
+        notesService.persistNotesSync();
+        if (brainRef) brainRef.saveTwinProfile();
+        const notesCount = notesService.listNotes().length;
+        addAutopilotLog(
+          "Mikro-Çekirdek Öz-Kontrol",
+          `${alarms.length} alarm, ${plugins.length} modül, ${notesCount} not doğrulandı.`
+        );
+        return {
+          ok: true,
+          message: `Öz-kontrol tamam: ${alarms.length} alarm, ${plugins.length} modül, ${notesCount} not sağlıklı.`,
+        };
+      }
+      case "remember_fact": {
+        const fact = String(payload.fact || "").trim().slice(0, 120);
+        if (!fact || !brainRef) return { ok: false, message: "Boş bilgi." };
+        const twin = brainRef.getTwinProfile();
+        if (!Array.isArray(twin.personalFacts)) twin.personalFacts = [];
+        if (!twin.personalFacts.includes(fact)) {
+          twin.personalFacts.unshift(fact);
+          twin.personalFacts = twin.personalFacts.slice(0, 20);
+          brainRef.saveTwinProfile();
+        }
+        addAutopilotLog("Kişisel Hafızaya Yazıldı", fact);
+        return { ok: true, message: `Hafıza kasasına kaydedildi: "${fact}"` };
+      }
+      case "trigger_codeword":
+        return executeCodeword(payload.code) || { ok: false, message: "Bilinmeyen kod." };
+      case "ram_boost":
+        return await systemMonitor.runRamBoost(addAutopilotLog);
+      case "cool_down":
+        return await systemMonitor.runThermalCoolDown(addAutopilotLog);
+      case "capture_clipboard":
+        return await notesService.captureClipboard();
+      case "save_note": {
+        const n = await notesService.addNote(payload.text, "ARGUS Not");
+        return n
+          ? { ok: true, message: `Not kasasına kaydedildi: "${n.text}"`, note: n }
+          : { ok: false, message: "Boş not." };
+      }
+      case "trader_status": return { ok: true, message: traderService ? traderService.getFormattedReport() : "Hazir degil." };
+      case "trader_buy": return traderService ? await traderService.manualBuy(payload.symbol, payload.amount) : { ok: false, message: "Kapali." };
+      case "trader_sell": return traderService ? await traderService.manualSell(payload.symbol) : { ok: false, message: "Kapali." };
+      case "trader_toggle": return traderService ? traderService.setAutoTrade(payload.enabled) : { ok: false, message: "Kapali." };
+      case "trader_add_coin": return traderService ? await traderService.addSymbol(payload.symbol) : { ok: false, message: "Kapali." };
+      case "status_voice_report": {
+        const tel = systemMonitor.getSystemTelemetry(activePort);
+        const activeAlarmsCount = alarms.filter((a) => a.enabled).length;
+        return {
+          ok: true,
+          message: `RAM %${tel.ramUsedPct} (Boş: ${tel.freeMemGb} GB), ${activeAlarmsCount} aktif alarm, ${plugins.length} özel modül var.`,
+        };
+      }
+      default:
+        return { ok: false, message: "Desteklenmeyen aksiyon." };
+    }
+  }
+
+  async function handleNaturalCommand(rawText) {
+    const text = String(rawText || "").trim();
+    const lower = text.toLocaleLowerCase("tr-TR");
+    if (!lower) return { ok: false, message: "Boş komut." };
+
+    const minMatch = lower.match(/(\d+)\s*(dk|dakika)/);
+    if (minMatch && (lower.includes("alarm") || lower.includes("hatır") || lower.includes("kur") || lower.includes("sonra"))) {
+      const mins = Math.max(1, Math.min(720, Number(minMatch[1])));
+      const alm = await createAlarmRecord({ type: "countdown", minutes: mins, label: `Komut (${mins} dk)` });
+      return { ok: true, message: `⏱️ ${mins} dk sonraya (${alm.time}) alarm kurdum!` };
+    }
+
+    const timeMatch = lower.match(/\b(\d{1,2})[:.](\d{2})\b/);
+    if (timeMatch && (lower.includes("alarm") || lower.includes("kur") || lower.includes("saat"))) {
+      const hh = String(Math.min(23, Number(timeMatch[1]))).padStart(2, "0");
+      const mm = String(Math.min(59, Number(timeMatch[2]))).padStart(2, "0");
+      const alm = await createAlarmRecord({ type: "daily", time: `${hh}:${mm}`, label: `Komut Alarmı (${hh}:${mm})` });
+      return { ok: true, message: `⏰ ${alm.time} alarmı hazır!` };
+    }
+
+    if (lower.includes("sabah") || lower.includes("günaydın")) return executeAction("morning");
+    if (lower.includes("odak") || lower.includes("pomodoro") || lower.includes("çalış")) return executeAction("focus");
+    if (lower.includes("müzik")) return executeAction("youtube_music");
+    if (lower.includes("youtube")) return executeAction("open_url", { url: "https://www.youtube.com" });
+    if (lower.includes("whatsapp")) return executeAction("open_url", { url: "https://web.whatsapp.com" });
+    if (lower.includes("hesap")) return executeAction("open_app", { app: "calc" });
+    if (lower.includes("not defter")) return executeAction("open_app", { app: "notepad" });
+    if (lower.includes("dosya")) return executeAction("open_app", { app: "explorer" });
+    if (lower.includes("temiz") || lower.includes("hızlan")) return automation.cleanTempFiles(addAutopilotLog);
+    if (lower.includes("indirilen") || lower.includes("düzenle")) return automation.organizeDownloads(addAutopilotLog);
+    if (lower.includes("kilitle")) return executeAction("lock_screen");
+    if (lower.includes("durum") || lower.includes("ram")) return executeAction("status_voice_report");
+    return { ok: false, message: `Komut anlaşılamadı: "${text}".` };
+  }
+
+  function getLiveContextSummary() {
+    const tel = systemMonitor.getSystemTelemetry(activePort);
+    const dl = automation.scanDownloads();
+    const activeAlarms = alarms.filter((a) => a.enabled);
+    return {
+      now: new Date().toLocaleString("tr-TR"),
+      hostname: tel.hostname,
+      ramUsedPct: tel.ramUsedPct,
+      freeGb: tel.freeMemGb,
+      totalGb: tel.totalMemGb,
+      activeAlarmsCount: activeAlarms.length,
+      alarmsPreview: activeAlarms.slice(0, 4).map((a) => `${a.time} (${a.label})`).join(", "),
+      downloadsCount: dl.totalFiles,
+      downloadsMb: dl.totalMb,
+      pluginsCount: plugins.length,
+      traderSummary: traderService ? traderService.getPromptSummary() : "Yukleniyor...",
+    };
+  }
+
+  function evaluateProactiveNudge(force = false) {
+    const now = Date.now();
+    if (!force && now - lastProactiveAt < 10 * 60 * 1000) return;
+    lastProactiveAt = now;
+
+    const hour = new Date().getHours();
+    const tel = systemMonitor.getSystemTelemetry(activePort);
+    const dl = automation.scanDownloads();
+
+    let msg = "";
+    if (tel.ramUsedPct >= 96) {
+      msg = `Dostum RAM %${tel.ramUsedPct} olmuş! "Fiziksel RAM Boşalt" butonuna bas veya birkaç sekmeyi kapat, roketleyelim.`;
+    } else if (dl.totalFiles >= 40) {
+      msg = `Dostum İndirilenler'de ${dl.totalFiles} dosya (${dl.totalMb} MB) birikmiş — "TEMİZLİK" yaz, tek hamlede dizeyim!`;
+    } else if (hour >= 0 && hour < 6) {
+      msg = `Saat ${new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })} ve PC ${tel.uptimeHrs} saattir ayakta. Yorulduysan "GECE" yaz!`;
+    } else if (tel.uptimeHrs >= 15) {
+      msg = `Makine ${tel.uptimeHrs} saattir kesintisiz çalışıyor, efsane tempo! Kısa bir su/mola alarmı kurayım mı?`;
+    }
+
+    if (msg) {
+      proactiveAlerts.unshift({ id: `pro_${now}`, time: new Date().toLocaleTimeString("tr-TR"), message: msg });
+      proactiveAlerts = proactiveAlerts.slice(0, 8);
+      addAutopilotLog("ARGUS Proaktif Dürtme", msg);
+      eventBus.broadcast("proactive_nudge", proactiveAlerts[0]);
+    }
+  }
+
+  function runAutonomousGuard() {
+    const tel = systemMonitor.getSystemTelemetry(activePort);
+    if (tel.ramUsedPct >= 96) {
+      addAutopilotLog(`Yüksek RAM Koruması (%${tel.ramUsedPct})`, "Bellek yoğunluğu tespit edildi; otomatik Temp temizliği çalıştırılıyor.");
+      automation.cleanTempFiles(addAutopilotLog);
+    }
+  }
+
+  function runAlarmTick() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    const currentHHMM = `${hh}:${mm}`;
+    const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${currentHHMM}`;
+
+    for (const [alarmId, key] of recentlyTriggered.entries()) {
+      if (key !== minuteKey) recentlyTriggered.delete(alarmId);
+    }
+
+    let changed = false;
+    for (const alarm of alarms) {
+      if (!alarm.enabled) continue;
+      let shouldTrigger = false;
+      if (alarm.type === "countdown" && alarm.triggerAtIso) {
+        if (Date.now() >= new Date(alarm.triggerAtIso).getTime()) shouldTrigger = true;
+      } else if (alarm.time === currentHHMM) {
+        if (recentlyTriggered.get(alarm.id) !== minuteKey) shouldTrigger = true;
+      }
+
+      if (shouldTrigger) {
+        recentlyTriggered.set(alarm.id, minuteKey);
+        alarm.lastTriggeredAt = now.toISOString();
+        if (alarm.oneShot || alarm.type === "countdown") alarm.enabled = false;
+        changed = true;
+
+        addAutopilotLog("Alarm Tetiklendi", `${alarm.time} — ${alarm.label}`);
+        speechQueue.enqueueSpeech(`Alarm zamani! ${alarm.label || "Hatirlatici"}`, true);
+        eventBus.broadcast("alarm_triggered", { alarm });
+
+        if (alarm.autoAction === "morning") executeAction("morning");
+        else if (alarm.autoAction === "focus") executeAction("focus");
+        else if (alarm.autoAction === "youtube_music") executeAction("youtube_music");
+        else if (alarm.autoAction === "notepad") automation.runWindowsApp("notepad");
+        else if (alarm.autoAction === "temp_clean") automation.cleanTempFiles(addAutopilotLog);
+        else if (alarm.autoAction === "organize_downloads") automation.organizeDownloads(addAutopilotLog);
+        else if (alarm.autoAction === "lock_screen") executeAction("lock_screen");
+        else if (alarm.autoAction === "custom_url" && alarm.customUrl) automation.openUrlInBrowser(alarm.customUrl);
+      }
+    }
+    if (changed) {
+      storage.writeJsonQueued(ALARMS_FILE, alarms).catch((err) => {
+        console.error("[ARGUS] alarm write failed:", err.message);
+      });
+    }
+  }
+
+  function initState() {
+    if (initialized) return;
+    initialized = true;
+
+    const loadedLog = storage.readJson(AUTOPILOT_LOG_FILE, []);
+    autopilotLog = Array.isArray(loadedLog) ? loadedLog : [];
+
+    const loadedPlugins = storage.readJson(PLUGINS_FILE, []);
+    if (!Array.isArray(loadedPlugins) || loadedPlugins.length === 0) {
+      plugins = cloneDefaults(DEFAULT_PLUGINS);
+      storage.writeJsonAtomic(PLUGINS_FILE, plugins);
+    } else {
+      plugins = loadedPlugins;
+    }
+
+    const loadedAlarms = storage.readJson(ALARMS_FILE, []);
+    if (!Array.isArray(loadedAlarms) || loadedAlarms.length === 0) {
+      alarms = cloneDefaults(DEFAULT_ALARMS);
+      storage.writeJsonAtomic(ALARMS_FILE, alarms);
+    } else {
+      alarms = loadedAlarms;
+    }
+
+    notesService = createNotesService({
+      notesFile: NOTES_FILE,
+      storage,
+      eventBus,
+      automation,
+      addAutopilotLog,
+    });
+
+    securityGuard = createSecurityGuard({
+      securityFile: SECURITY_FILE,
+      storage,
+      initialConfig: options.security || {},
+    });
+
+    traderService = createTraderService({ dataDir, storage, eventBus, speechQueue, addAutopilotLog });
+    staticCache = createStaticCache(indexFile);
+
+    brainRef = createAiBrain({
+      baseDir: dataDir,
+      getLiveContextSummary,
+      executeCodeword,
+      handleNaturalCommand,
+    });
+
+    requestHandler = createRouter({
+      staticCache,
+      eventBus,
+      storage,
+      systemMonitor,
+      automation,
+      speechQueue,
+      notesService,
+      securityGuard,
+      getBrain: () => brainRef,
+      getActivePort: () => activePort,
+      getAutopilotLog: () => autopilotLog,
+      addAutopilotLog,
+      getProactiveAlerts: (refresh) => {
+        if (refresh) evaluateProactiveNudge(true);
+        return proactiveAlerts;
+      },
+      getPlugins: () => plugins,
+      createCustomSkill,
+      deletePlugin,
+      runPluginById,
+      getAlarms: () => alarms,
+      createAlarmRecord,
+      toggleAlarm,
+      deleteAlarm,
+      executeCodeword,
+      executeAction,
+      handleNaturalCommand,
+      batPath,
+    });
+  }
+
+  const server = http.createServer((req, res) => {
+    if (!requestHandler) {
+      res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "Server not started" }));
+      return;
+    }
+    return requestHandler(req, res);
+  });
+
+  function startTimers() {
+    if (!enableBackgroundTimers || timers.length > 0) return;
+    evaluateProactiveNudge(true);
+    const guardTimer = setInterval(runAutonomousGuard, 30 * 60 * 1000);
+    const proactiveTimer = setInterval(() => evaluateProactiveNudge(false), 30 * 60 * 1000);
+    const telemetryTimer = setInterval(() => {
+      if (eventBus.getStats().activeSseClients > 0) {
+        eventBus.broadcast("telemetry_tick", systemMonitor.getSystemTelemetry(activePort));
+      }
+    }, 15000);
+    const alarmTimer = setInterval(runAlarmTick, 5000);
+    if (traderService) traderService.start();
+
+    for (const t of [guardTimer, proactiveTimer, telemetryTimer, alarmTimer]) {
+      t.unref?.();
+      timers.push(t);
+    }
+  }
+
+  async function start(overridePort) {
+    if (started) return { port: activePort, server };
+    const targetPort = overridePort !== undefined ? Number(overridePort) : initialPort;
+
+    if (enableInstanceLock) {
+      const lock = storage.acquireInstanceLock(lockPath, targetPort);
+      if (!lock.acquired) {
+        const err = new Error(
+          `[ARGUS] Zaten çalışan bir örnek var (PID: ${lock.existingPid}, Port: ${lock.existingPort ?? "?"}). Çift yazma önlendi.`
+        );
+        err.code = "EINSTANCE_LOCKED";
+        err.lock = lock;
+        throw err;
+      }
+      lockAcquired = true;
+    }
+
+    try {
+      initState();
+
+      if (enableAutoStart && !automation.isAutoStartEnabled()) {
+        automation.setAutoStart(true, batPath, addAutopilotLog);
+      }
+
+      await new Promise((resolve, reject) => {
+        const onError = (err) => {
+          server.off("listening", onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          server.off("error", onError);
+          const addr = server.address();
+          activePort = addr && typeof addr === "object" ? addr.port : targetPort;
+          if (lockAcquired && targetPort === 0) {
+            storage.updateInstanceLockPort?.(lockPath, activePort);
+          }
+          started = true;
+          startTimers();
+          if (enableDesktopShortcut) {
+            automation.ensureDesktopShortcut(activePort);
+          }
+          resolve();
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+        server.listen(targetPort, host);
+      });
+
+      return { port: activePort, server };
+    } catch (err) {
+      if (lockAcquired) {
+        storage.releaseInstanceLock(lockPath);
+        lockAcquired = false;
+      }
+      throw err;
+    }
+  }
+
+  async function stop() {
+    if (closed) return;
+    closed = true;
+
+    while (timers.length > 0) {
+      clearInterval(timers.pop());
+    }
+    recentlyTriggered.clear();
+    if (traderService) traderService.stop();
+
+    if (typeof eventBus.closeAllClients === "function") {
+      eventBus.closeAllClients({ destroy: false });
+    } else if (typeof eventBus.shutdown === "function") {
+      eventBus.shutdown();
+    }
+
+    if (server.listening) {
+      server.closeIdleConnections?.();
+      await new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
+    }
+
+    await storage.flushWriteQueues?.();
+
+    if (lockAcquired) {
+      storage.releaseInstanceLock(lockPath);
+      lockAcquired = false;
+    }
+    started = false;
+  }
+
+  return {
+    server,
+    start,
+    stop,
+    close: stop,
+    shutdown: stop,
+    getPort: () => activePort,
+    getRouter: () => requestHandler,
+    getEventBus: () => eventBus,
+    getStorage: () => storage,
+    getRecentlyTriggeredSize: () => recentlyTriggered.size,
+  };
+}
+
+async function startServer(options = {}) {
+  const app = createApp(options);
+  await app.start(options.port);
+  return app;
+}
+
+if (require.main === module) {
+  process.on("uncaughtException", (err) => {
+    console.error("[ARGUS Guard uncaughtException]", err.message);
+  });
+  process.on("unhandledRejection", (reason) => {
+    console.error("[ARGUS Guard unhandledRejection]", reason);
+  });
+
+  let activeApp = null;
+  let shuttingDown = false;
+
+  const gracefulShutdown = async (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[ARGUS] ${signal} alındı, temiz kapatılıyor...`);
+    const forceTimer = setTimeout(() => process.exit(1), 5000);
+    forceTimer.unref?.();
+    try {
+      if (activeApp) {
+        await activeApp.stop();
+      }
+      process.exit(0);
+    } catch (err) {
+      console.error("[ARGUS] Kapatma hatası:", err);
+      process.exit(1);
+    }
+  };
+
+  process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+  process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+  process.on("exit", () => {
+    if (activeApp) {
+      defaultStorage.releaseInstanceLock();
+    }
+  });
+
+  startServer()
+    .then((app) => {
+      activeApp = app;
+      const port = app.getPort();
+      const tel = defaultSystemMonitor.getSystemTelemetry(port);
+      console.log(
+        `ARGUS v8.0 GERCEK BINANCE OTONOM TRADER aktif: http://localhost:${port} | Mobil Wi-Fi: http://${tel.lanIp}:${port}`
+      );
+    })
+    .catch((err) => {
+      if (err && err.code === "EINSTANCE_LOCKED") {
+        console.log(err.message);
+        process.exit(0);
+      }
+      console.error("[ARGUS] Başlatma hatası:", err);
+      process.exit(1);
+    });
+}
+
+module.exports = {
+  createApp,
+  createServerInstance: createApp,
+  startServer,
+};
