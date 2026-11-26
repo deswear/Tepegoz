@@ -1,8 +1,11 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { CoinRiskPlanner } = require("./coin-risk-planner");
 
 const API_BASES = ["https://api.binance.com", "https://api1.binance.com"];
+const FAPI_BASE = "https://fapi.binance.com";
+const BUNDLED_PLAN_FILE = path.join(__dirname, "coin-risk-plans.json");
 const USDT_PAIRS = ["SOLUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "PAXGUSDT"];
 const TRY_PAIRS = ["DOGETRY", "XRPTRY", "TRXTRY", "ADATRY", "SOLTRY"];
 // 2026-11-24 düzeltmesi: Kör RSI dip alımları trend karşıtı çalışıp zarar ettirdiği için kapatıldı;
@@ -763,6 +766,9 @@ function evaluateSymbolSnapshot(symbol, rows, strategyMode = "auto", options = {
     },
     dynamicTpPct,
     dynamicSlPct,
+    barOpen: open,
+    barHigh: high,
+    barLow: low,
     sample: Boolean(options.sample),
   };
 }
@@ -2135,6 +2141,59 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   if (!state.cooldowns) state.cooldowns = {};
   if (!state.paperCash || typeof state.paperCash !== "object") state.paperCash = { ...SAMPLE_WALLET };
   if (!VALID_STRATEGY_MODES.includes(state.strategyMode)) state.strategyMode = "auto";
+  if (!state.orderIntents || typeof state.orderIntents !== "object") state.orderIntents = {};
+  if (!state.dailyRisk || typeof state.dailyRisk !== "object") state.dailyRisk = { day: "", grossLoss: 0, startEquity: 0 };
+
+  let bundledPlans = null;
+  let planMemo = null;
+  function coinPlans() {
+    if (planMemo) return planMemo;
+    if (!bundledPlans) bundledPlans = CoinRiskPlanner.readPlans(BUNDLED_PLAN_FILE);
+    const runtime = CoinRiskPlanner.readPlans(path.join(dataDir, "coin-risk-plans.json"));
+    planMemo = Object.assign({}, bundledPlans.coins || {}, runtime.coins || {});
+    return planMemo;
+  }
+
+  function appliedRisk(symbol) {
+    const plan = coinPlans()[symbol];
+    if (plan && plan.trade && plan.stopBeforeLiquidation !== false) {
+      const leverage = Math.max(1, Number(plan.leverage) || 1);
+      return {
+        trade: true,
+        leverage,
+        marginFraction: Number(plan.marginFraction) || MAX_CASH_FRACTION,
+        stopLossPct: Number(plan.stopLossPct) || state.stopLossPct,
+        takeProfitPct: Number(plan.takeProfitPct) || state.takeProfitPct,
+        strategyMode: plan.strategyMode || state.strategyMode,
+        market: plan.market === "futures-um" && leverage > 1 ? "futures" : "spot",
+      };
+    }
+    return {
+      trade: false,
+      leverage: 1,
+      marginFraction: MAX_CASH_FRACTION,
+      stopLossPct: state.stopLossPct,
+      takeProfitPct: state.takeProfitPct,
+      strategyMode: state.strategyMode,
+      market: "spot",
+    };
+  }
+
+  function currentEquity() {
+    if (isPaperMode()) {
+      let eq = Number(state.paperCash.TRY || 0) + Number(state.paperCash.USDT || 0);
+      for (const pos of Object.values(state.positions)) eq += Number(pos.margin || pos.spentQuote || 0);
+      return eq;
+    }
+    return Number(wallet.TRY || 0) + Number(wallet.USDT || 0) + Number(wallet.futuresUSDT || 0);
+  }
+
+  function rollDay() {
+    const day = new Date().toISOString().slice(0, 10);
+    if (!state.dailyRisk || state.dailyRisk.day !== day) {
+      state.dailyRisk = { day, grossLoss: 0, startEquity: Math.max(currentEquity(), 0) };
+    }
+  }
 
   const market = {};
   const rulesCache = {};
@@ -2206,7 +2265,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     }
   }
 
-  async function signedFetch(method, ep, params) {
+  async function signedFetch(method, ep, params, base) {
     const creds = getCreds();
     if (!creds.key || !creds.secret) throw new Error("Binance API anahtari eksik.");
     if (Date.now() - timeSyncedAt > 600000) await syncTime();
@@ -2221,13 +2280,17 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 8000);
     try {
-      const res = await fetch(API_BASES[0] + ep + "?" + qs + "&signature=" + sig, {
+      const res = await fetch((base || API_BASES[0]) + ep + "?" + qs + "&signature=" + sig, {
         method,
         headers: { "X-MBX-APIKEY": creds.key },
         signal: ctrl.signal
       });
       const data = await res.json();
-      if (!res.ok) throw new Error((data && data.msg) || ("HTTP " + res.status));
+      if (!res.ok) {
+        const err = new Error((data && data.msg) || ("HTTP " + res.status));
+        err.code = data && data.code;
+        throw err;
+      }
       return data;
     } finally {
       clearTimeout(t);
@@ -2304,24 +2367,110 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   }
 
   async function refreshSymbol(symbol) {
+    const risk = appliedRisk(symbol);
     let rows = null;
     if (!isPaperMode()) {
-      rows = await publicFetch("/api/v3/klines?symbol=" + symbol + "&interval=3m&limit=55");
-    }
-    if (!Array.isArray(rows) || rows.length < 25) {
+      if (risk.market === "futures") {
+        try {
+          const res = await fetch(FAPI_BASE + "/fapi/v1/klines?symbol=" + symbol + "&interval=3m&limit=55");
+          if (res.ok) rows = await res.json();
+        } catch {
+          rows = null;
+        }
+      } else {
+        rows = await publicFetch("/api/v3/klines?symbol=" + symbol + "&interval=3m&limit=55");
+      }
+      if (!Array.isArray(rows) || rows.length < 25) {
+        console.warn("[RISK] " + symbol + " canli mum yok, ornek fiyatla emir acilmayacak.");
+        return market[symbol] && market[symbol].sample !== true ? market[symbol] : null;
+      }
+    } else {
       rows = buildSampleKlines(symbol, 55);
       usingSampleMarket = true;
     }
-    const snap = evaluateSymbolSnapshot(symbol, rows, state.strategyMode, {
-      takeProfitPct: state.takeProfitPct,
-      stopLossPct: state.stopLossPct,
-      sample: usingSampleMarket || isPaperMode(),
+    const snap = evaluateSymbolSnapshot(symbol, rows, risk.trade ? risk.strategyMode : state.strategyMode, {
+      takeProfitPct: risk.takeProfitPct,
+      stopLossPct: risk.stopLossPct,
+      sample: isPaperMode(),
     });
     market[symbol] = snap;
     return snap;
   }
 
-  async function executeRealBuy(symbol, quoteAmount, reason, snapMeta = null) {
+  function roundPriceUp(price, tick) {
+    const t = Number(tick);
+    if (!(t > 0)) return Number(price).toFixed(4);
+    const n = Math.ceil((Number(price) - 1e-12) / t) * t;
+    const decimals = Math.min(8, (String(tick).split(".")[1] || "0000").length);
+    return n.toFixed(decimals);
+  }
+
+  async function placeFuturesLong(symbol, margin, leverage, stopPct, rule) {
+    const snap = market[symbol];
+    const price = snap && snap.price;
+    if (!(price > 0)) return { ok: false, code: "price_unavailable", message: "Futures fiyat yok." };
+    const qtyStr = roundStepDown((margin * leverage) / price, rule.stepSize);
+    if (!(Number(qtyStr) > 0)) return { ok: false, code: "max_loss_per_trade", message: "Futures adet alt limitin altinda." };
+    const slot = symbol + ":BUY";
+    if (state.orderIntents[slot] && state.orderIntents[slot].status === "inflight") {
+      return { ok: false, code: "order_inflight", message: "Ayni alim emri zaten yolda, ikinci emir yok." };
+    }
+    const entryId = CoinRiskPlanner.clientOrderId(symbol, "BUY", slot);
+    state.orderIntents[slot] = { status: "inflight", clientOrderId: entryId, at: Date.now() };
+    saveState();
+    try {
+      try {
+        await signedFetch("POST", "/fapi/v1/marginType", { symbol, marginType: "ISOLATED" }, FAPI_BASE);
+      } catch (err) {
+        if (err.code !== -4046) throw err;
+      }
+      await signedFetch("POST", "/fapi/v1/leverage", { symbol, leverage: String(leverage) }, FAPI_BASE);
+      const order = await signedFetch("POST", "/fapi/v1/order", {
+        symbol, side: "BUY", type: "MARKET", quantity: qtyStr, newClientOrderId: entryId,
+      }, FAPI_BASE);
+      const execQty = Number(order.executedQty || 0);
+      const quote = Number(order.cumQuote || order.cummulativeQuoteQty || 0);
+      const avgPrice = execQty > 0 && quote > 0 ? quote / execQty : price;
+      if (!(execQty > 0) || !(avgPrice > 0)) throw new Error("Futures dolum yok.");
+      const placed = CoinRiskPlanner.planProtectiveStop(avgPrice, leverage, stopPct);
+      if (!placed.ok || !(placed.stopPrice < avgPrice)) throw new Error("Stop likidasyondan once degil.");
+      const stopQty = roundStepDown(execQty, rule.stepSize);
+      const stopId = CoinRiskPlanner.clientOrderId(symbol, "STOP", entryId);
+      try {
+        await signedFetch("POST", "/fapi/v1/order", {
+          symbol,
+          side: "SELL",
+          type: "STOP_MARKET",
+          quantity: stopQty,
+          stopPrice: roundPriceUp(placed.stopPrice, rule.tickSize || "0.0001"),
+          reduceOnly: "true",
+          workingType: "MARK_PRICE",
+          newClientOrderId: stopId,
+        }, FAPI_BASE);
+      } catch (stopErr) {
+        console.error("[RISK] stop emri yok, pozisyon kapatiliyor", stopErr.message);
+        await signedFetch("POST", "/fapi/v1/order", {
+          symbol,
+          side: "SELL",
+          type: "MARKET",
+          quantity: stopQty,
+          reduceOnly: "true",
+          newClientOrderId: CoinRiskPlanner.clientOrderId(symbol, "SELL", entryId),
+        }, FAPI_BASE);
+        state.orderIntents[slot] = { status: "flattened", at: Date.now() };
+        saveState();
+        return { ok: false, code: "stop_failed", message: "Koruyucu stop konulamadi, pozisyon kapatildi." };
+      }
+      state.orderIntents[slot] = { status: "done", at: Date.now() };
+      return { ok: true, execQty, spentQuote: margin, avgPrice, placed, leverage };
+    } catch (err) {
+      if (err && err.code) state.orderIntents[slot] = { status: "rejected", at: Date.now(), code: err.code };
+      console.error("[RISK] futures alim hatasi", err.message);
+      return { ok: false, code: "order_failed", message: "Futures alim hatasi: " + err.message };
+    }
+  }
+
+  async function executeRealBuy(symbol, quoteAmount, reason, snapMeta = null, entryOpts = {}) {
     if (!Number.isFinite(Number(quoteAmount)) || Number(quoteAmount) <= 0) {
       return { ok: false, message: "Gecersiz alim tutari: " + quoteAmount };
     }
@@ -2335,24 +2484,80 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     let execQty;
     let spentQuote;
     let avgPrice;
+    let protective = null;
     const snap = snapMeta || market[symbol] || (await refreshSymbol(symbol));
+    const risk = appliedRisk(symbol);
+    const leverage = risk.leverage > 1 && (entryOpts.manual ? risk.trade : true) ? risk.leverage : 1;
+    const equity = currentEquity();
+    const gate = CoinRiskPlanner.assessEntry({
+      price: snap && snap.price,
+      leverage,
+      marginFraction: equity > 0 ? spend / equity : 1,
+      stopPct: risk.stopLossPct,
+      equity,
+      openPositions: Object.keys(state.positions).length,
+      sameSymbolOpen: Boolean(state.positions[symbol]),
+      nowMs: Date.now(),
+      riskHaltUntil: state.riskHaltUntil,
+      dayGrossLoss: state.dailyRisk && state.dailyRisk.grossLoss,
+      dayStartEquity: state.dailyRisk && state.dailyRisk.startEquity,
+    });
+    if (!gate.ok) {
+      console.warn("[RISK] " + gate.code + " " + symbol + " " + gate.reason);
+      return { ok: false, code: gate.code, message: gate.reason || "Risk kilidi." };
+    }
 
     if (isPaperMode()) {
       avgPrice = (snap && snap.price) || SAMPLE_BASE_PRICES[symbol] || 1;
-      execQty = (spend * (1 - TRADE_FEE)) / avgPrice;
+      const notional = spend * leverage;
+      execQty = (notional * (1 - TRADE_FEE)) / avgPrice;
       spentQuote = spend;
       const cashKey = rule.quoteAsset;
       if (Number(state.paperCash[cashKey] || 0) < spend) {
         return { ok: false, message: "Örnek kasada yetersiz " + cashKey };
       }
       state.paperCash[cashKey] = Number((state.paperCash[cashKey] - spend).toFixed(2));
+      protective = CoinRiskPlanner.planProtectiveStop(avgPrice, leverage, risk.stopLossPct);
+    } else if (risk.market === "futures" && leverage > 1) {
+      const futures = await placeFuturesLong(symbol, spend, leverage, risk.stopLossPct, rule);
+      if (!futures.ok) return futures;
+      execQty = futures.execQty;
+      spentQuote = futures.spentQuote;
+      avgPrice = futures.avgPrice;
+      protective = futures.placed;
     } else {
-      const order = await signedFetch("POST", "/api/v3/order", {
-        symbol, side: "BUY", type: "MARKET", quoteOrderQty: spend.toFixed(2)
-      });
+      const slot = symbol + ":BUY";
+      if (state.orderIntents[slot] && state.orderIntents[slot].status === "inflight") {
+        return { ok: false, code: "order_inflight", message: "Ayni alim emri zaten yolda, ikinci emir yok." };
+      }
+      const entryId = CoinRiskPlanner.clientOrderId(symbol, "BUY", slot + ":" + Math.floor(Date.now() / 60000));
+      state.orderIntents[slot] = { status: "inflight", clientOrderId: entryId, at: Date.now() };
+      saveState();
+      let order;
+      try {
+        order = await signedFetch("POST", "/api/v3/order", {
+          symbol, side: "BUY", type: "MARKET", quoteOrderQty: spend.toFixed(2), newClientOrderId: entryId
+        });
+      } catch (err) {
+        if (err && err.code) state.orderIntents[slot] = { status: "rejected", at: Date.now(), code: err.code };
+        console.error("[RISK] spot alim hatasi", err.message);
+        return { ok: false, code: "order_failed", message: "Alim emri dogrulanamadi: " + err.message };
+      }
       execQty = Number(order.executedQty || 0);
       spentQuote = Number(order.cummulativeQuoteQty || spend);
-      avgPrice = execQty > 0 ? spentQuote / execQty : ((snap && snap.price) || 0);
+      avgPrice = execQty > 0 ? spentQuote / execQty : 0;
+      if (!(execQty > 0) || !(avgPrice > 0)) {
+        return { ok: false, code: "order_failed", message: "Alim dolmadi, pozisyon acilmadi." };
+      }
+      protective = CoinRiskPlanner.planProtectiveStop(avgPrice, 1, risk.stopLossPct);
+      state.orderIntents[slot] = { status: "done", at: Date.now() };
+    }
+    if (!protective || !protective.ok) {
+      if (isPaperMode()) {
+        const cashKey = rule.quoteAsset;
+        state.paperCash[cashKey] = Number((Number(state.paperCash[cashKey] || 0) + spend).toFixed(2));
+      }
+      return { ok: false, code: "liquidation_distance", message: "Stop likidasyon fiyatindan once konulamadi." };
     }
 
     state.positions[symbol] = {
@@ -2361,8 +2566,15 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       regime: (snap && snap.regime) || "YATAY_RANGE",
       isSideways: snap ? Boolean(snap.isSideways) : true,
       strategy: (snap && snap.activeStrategy) || state.strategyMode,
-      dynamicTpPct: (snap && snap.dynamicTpPct) || state.takeProfitPct,
-      dynamicSlPct: (snap && snap.dynamicSlPct) || state.stopLossPct,
+      dynamicTpPct: (snap && snap.dynamicTpPct) || risk.takeProfitPct,
+      dynamicSlPct: protective.stopPct,
+      stopLossPct: protective.stopPct,
+      stopPrice: protective.stopPrice,
+      liqPrice: protective.liqPrice,
+      tpPrice: avgPrice * (1 + Number(risk.takeProfitPct || state.takeProfitPct) / 100),
+      leverage,
+      margin: spentQuote,
+      market: risk.market === "futures" && leverage > 1 ? "futures" : "spot",
       grid: (snap && snap.grid) || null,
       openedAt: new Date().toISOString(),
       paper: isPaperMode()
@@ -2386,34 +2598,83 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     let execQty;
     let exitPrice;
 
+    let pnlOverride = null;
     if (isPaperMode()) {
       const snap = market[symbol] || (await refreshSymbol(symbol));
       exitPrice = (snap && snap.price) || pos.entryPrice;
       execQty = Number(pos.qty || 0);
-      receivedQuote = exitPrice * execQty;
-      state.paperCash[pos.quoteAsset] = Number((Number(state.paperCash[pos.quoteAsset] || 0) + receivedQuote * (1 - TRADE_FEE)).toFixed(2));
+      if ((pos.leverage || 1) > 1) {
+        const notional = Number(pos.margin || pos.spentQuote) * Number(pos.leverage);
+        const gross = notional * (exitPrice / pos.entryPrice - 1);
+        const exitFee = notional * TRADE_FEE;
+        pnlOverride = Number((gross - exitFee).toFixed(2));
+        receivedQuote = Number(pos.margin || pos.spentQuote) + pnlOverride;
+        state.paperCash[pos.quoteAsset] = Number((Number(state.paperCash[pos.quoteAsset] || 0) + receivedQuote).toFixed(2));
+      } else {
+        receivedQuote = exitPrice * execQty;
+        state.paperCash[pos.quoteAsset] = Number((Number(state.paperCash[pos.quoteAsset] || 0) + receivedQuote * (1 - TRADE_FEE)).toFixed(2));
+      }
     } else {
       await refreshWallet();
+      if (pos.market === "futures") {
+        const qtyStr = roundStepDown(pos.qty, rule.stepSize);
+        if (!(Number(qtyStr) > 0)) {
+          return { ok: false, code: "reduce_only", message: symbol + " futures adedi satilamaz, cuzdan dokunulmadi." };
+        }
+        const order = await signedFetch("POST", "/fapi/v1/order", {
+          symbol,
+          side: "SELL",
+          type: "MARKET",
+          quantity: qtyStr,
+          reduceOnly: "true",
+          newClientOrderId: CoinRiskPlanner.clientOrderId(symbol, "SELL", pos.openedAt || symbol),
+        }, FAPI_BASE);
+        receivedQuote = Number(order.cumQuote || order.cummulativeQuoteQty || 0);
+        execQty = Number(order.executedQty || Number(qtyStr));
+        exitPrice = execQty > 0 && receivedQuote > 0 ? receivedQuote / execQty : ((market[symbol] && market[symbol].price) || pos.entryPrice);
+      } else {
       const balObj = (wallet.raw || []).find((b) => b.asset === rule.baseAsset);
       const freeBase = Number((balObj && balObj.free) || 0);
-      const rawSellQty = Math.min(pos.qty, freeBase) > 0 ? Math.min(pos.qty, freeBase) : freeBase;
-      const qtyStr = roundStepDown(rawSellQty, rule.stepSize);
+      const lockedBase = Number((balObj && balObj.locked) || 0);
+      const decision = CoinRiskPlanner.reduceOnlyQuantity(pos.qty, freeBase);
+      if (decision.action !== "sell") {
+        if (!(freeBase > 0) && !(lockedBase > 0)) {
+          delete state.positions[symbol];
+          saveState();
+        }
+        return { ok: false, code: "reduce_only", message: symbol + " kayitli adedin disi satilmadi." };
+      }
+      const qtyStr = roundStepDown(decision.quantity, rule.stepSize);
 
       if (Number(qtyStr) <= 0 || Number(qtyStr) < rule.minQty) {
-        delete state.positions[symbol];
-        saveState();
-        return { ok: false, message: symbol + " satilabilir adet kalmamis, kayit temizlendi." };
+        return { ok: false, code: "reduce_only", message: symbol + " satilabilir bot adedi yok." };
       }
       const order = await signedFetch("POST", "/api/v3/order", {
-        symbol, side: "SELL", type: "MARKET", quantity: qtyStr
+        symbol, side: "SELL", type: "MARKET", quantity: qtyStr,
+        newClientOrderId: CoinRiskPlanner.clientOrderId(symbol, "SELL", pos.openedAt || symbol),
       });
       receivedQuote = Number(order.cummulativeQuoteQty || 0);
       execQty = Number(order.executedQty || Number(qtyStr));
       exitPrice = execQty > 0 ? receivedQuote / execQty : ((market[symbol] && market[symbol].price) || pos.entryPrice);
+      }
     }
 
-    const pnl = Number((receivedQuote * (1 - TRADE_FEE) - pos.spentQuote).toFixed(2));
-    const pnlPct = Number(((pnl / pos.spentQuote) * 100).toFixed(2));
+    if (pnlOverride === null && (pos.leverage || 1) > 1 && pos.entryPrice > 0 && exitPrice > 0) {
+      const notional = Number(pos.margin || pos.spentQuote) * Number(pos.leverage);
+      const gross = notional * (exitPrice / pos.entryPrice - 1);
+      pnlOverride = Number((gross - notional * TRADE_FEE).toFixed(2));
+    }
+
+    const pnl = pnlOverride !== null
+      ? pnlOverride
+      : Number((receivedQuote * (1 - TRADE_FEE) - pos.spentQuote).toFixed(2));
+    const pnlPct = Number(((pnl / (pos.spentQuote || 1)) * 100).toFixed(2));
+    rollDay();
+    const halt = CoinRiskPlanner.noteRealizedLoss(state, pnl, state.dailyRisk.startEquity || currentEquity(), Date.now());
+    if (halt.halted) {
+      console.warn("[RISK] daily_loss_halt " + symbol + " gross=" + halt.grossLoss + " limit=" + halt.limit);
+      notifyUi("GUNLUK ZARAR KILIDI", "Yeni alimlar sonraki UTC gunune kadar kapali.");
+    }
 
     if (pnl >= 0) {
       state.stats.wins += 1;
@@ -2454,6 +2715,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       let r = null;
       if (!isPaperMode()) {
         r = await publicFetch("/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=60");
+        if (!Array.isArray(r) || r.length < 52) {
+          return { ts: now, safe: false, reason: "BTC mum verisi yok" };
+        }
       }
       if (!Array.isArray(r) || r.length < 52) r = buildSampleKlines("BTCUSDT", 60);
       const cl = r.map((x) => Number(x[4])), op = r.map((x) => Number(x[1])), L = cl.length - 1;
@@ -2484,6 +2748,28 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
           if (!snap) continue;
           const pos = state.positions[sym];
           if (pos) {
+            const protective = CoinRiskPlanner.shouldExit({
+              entry: pos.entryPrice,
+              price: snap.price,
+              open: snap.barOpen || snap.price,
+              high: snap.barHigh || snap.price,
+              low: snap.barLow || snap.price,
+              stopPrice: pos.stopPrice,
+              liqPrice: pos.liqPrice || CoinRiskPlanner.liquidationPrice(pos.entryPrice, pos.leverage || 1),
+              tpPrice: pos.tpPrice,
+            });
+            if (protective.exit && (protective.code === "stop_loss" || protective.code === "liquidation")) {
+              await executeRealSell(sym, protective.code === "liquidation" ? "Likidasyon oncesi cikis" : "Zorunlu zarar kes");
+              continue;
+            }
+            if (protective.exit && protective.code === "take_profit") {
+              await executeRealSell(sym, "Plan hedef kar");
+              continue;
+            }
+            const openPlan = coinPlans()[sym];
+            if (openPlan && openPlan.exitMode === "fixed" && pos.stopPrice && pos.tpPrice) {
+              continue;
+            }
             if (snap.price > (pos.highestPrice || 0)) pos.highestPrice = snap.price;
             const movePct = ((snap.price - pos.entryPrice) / pos.entryPrice) * 100;
             const peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
@@ -2537,10 +2823,14 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
             }
             continue;
           }
+          rollDay();
+          if (CoinRiskPlanner.haltActive(state, Date.now())) continue;
           if (!state.enabled || Date.now() < (state.pauseUntil || 0)) continue;
           if (state.cooldowns[sym] && Date.now() < state.cooldowns[sym]) continue;
           if (Object.keys(state.positions).length >= 1) continue;
-          if (state.quoteAsset === "USDT" && sym !== (state.focusSymbol || "SOLUSDT")) continue;
+          const risk = appliedRisk(sym);
+          if (!risk.trade) continue;
+          if (risk.market !== "futures" && state.quoteAsset === "USDT" && sym !== (state.focusSymbol || "SOLUSDT")) continue;
 
           const symQuote = sym.endsWith("TRY") ? "TRY" : "USDT";
           if (symQuote !== state.quoteAsset) continue;
@@ -2548,10 +2838,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
           const minReq = symQuote === "TRY" ? 11 : 5.2;
           if (freeCash < minReq) continue;
 
-          const activeFraction =
-            state.strategyMode === "agresif"
-              ? (snap.cashFraction || AGRESIF_MAX_CASH_FRACTION)
-              : MAX_CASH_FRACTION;
+          const activeFraction = risk.marginFraction;
           const budget = freeCash * activeFraction;
           const isBuySignal =
             snap.signal === "AL_DIP" ||
@@ -2875,6 +3162,10 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       ok: true,
       paperMode: isPaperMode(),
       sampleData: isPaperMode() || usingSampleMarket,
+      riskHaltUntil: state.riskHaltUntil || 0,
+      dailyGrossLoss: state.dailyRisk ? state.dailyRisk.grossLoss : 0,
+      dailyLossPct: CoinRiskPlanner.DAILY_LOSS_PCT,
+      tradableCoins: Object.values(coinPlans()).filter((c) => c && c.trade).length,
       enabled: Boolean(state.enabled),
       strategyMode: state.strategyMode,
       takeProfitPct: state.takeProfitPct,
@@ -2917,7 +3208,8 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       state.takeProfitPct = Number(Number(configPatch.takeProfitPct).toFixed(2));
     }
     if (configPatch && Number.isFinite(Number(configPatch.stopLossPct)) && Number(configPatch.stopLossPct) >= 0.3) {
-      state.stopLossPct = Number(Number(configPatch.stopLossPct).toFixed(2));
+      const capped = Math.min(Number(configPatch.stopLossPct), CoinRiskPlanner.maxStopPct(1));
+      state.stopLossPct = Number(capped.toFixed(2));
     }
     // Mevcut market snapshot'larını yeni strateji moduna göre güncelle
     for (const sym of Object.keys(market)) {
@@ -3023,9 +3315,12 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     state.enabled = Boolean(enabled);
     state.pauseUntil = 0;
     saveState();
-    const msg = state.enabled
+    let msg = state.enabled
       ? (isPaperMode() ? "Örnek (paper) otonom trader AKTIF." : "7/24 Tam Otonom Gercek Binance Trader AKTIF.")
       : "Otonom Trader DURAKLATILDI.";
+    if (state.enabled && CoinRiskPlanner.haltActive(state, Date.now())) {
+      msg += " Gunluk zarar kilidi suruyor, yeni alim yok.";
+    }
     notifyUi("OTONOM MOD", msg);
     return { ok: true, message: msg, sampleData: isPaperMode() };
   }
@@ -3056,6 +3351,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     state.cooldowns = {};
     state.consecutiveLosses = 0;
     state.pauseUntil = 0;
+    state.dailyRisk = { day: "", grossLoss: 0, startEquity: 0 };
+    state.riskHaltUntil = 0;
+    state.orderIntents = {};
     saveState();
     return { ok: true, message: `Örnek kasa sıfırlandı (TRY ${state.paperCash.TRY} / USDT ${state.paperCash.USDT}).`, sampleData: true };
   }
@@ -3078,9 +3376,34 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     if (timer) { clearInterval(timer); timer = null; }
   }
 
+  async function refreshCoinPlan(symbol) {
+    const sym = String(symbol || "").trim().toUpperCase();
+    const plan = await CoinRiskPlanner.prepareSymbol(sym, {
+      market: sym.endsWith("USDT") ? "futures-um" : "spot",
+      cacheDir: path.join(dataDir, "kline-cache"),
+      signalFn(window, mode) {
+        const snap = evaluateSymbolSnapshot(sym, window, mode, {});
+        return Boolean(snap && String(snap.signal || "").startsWith("AL_"));
+      },
+      baselineFn: simulateStrategyOnKlines,
+      mcPaths: 20,
+    });
+    const file = path.join(dataDir, "coin-risk-plans.json");
+    const doc = CoinRiskPlanner.readPlans(file);
+    doc.version = 1;
+    doc.generatedAt = new Date().toISOString();
+    doc.coins = doc.coins || {};
+    doc.coins[sym] = plan;
+    fs.writeFileSync(file, JSON.stringify(doc));
+    bundledPlans = null;
+    planMemo = null;
+    return plan;
+  }
+
   return {
     start, stop, tick, getPromptSummary, getFormattedReport, getStatus,
     manualBuy, manualSell, setAutoTrade, addSymbol, resetPaperAccount,
+    refreshCoinPlan,
     setStrategyMode, backtestSymbol, rankOpportunities,
     runPortfolioBacktest: runPortfolioBacktestService,
     runTournament: runTournamentService,
@@ -3112,5 +3435,9 @@ module.exports = {
   optimizeSymbolParameters,
   runStrategyTournament,
   runWalkForwardValidation,
+  simulateStrategyOnKlines,
   VALID_STRATEGY_MODES,
+  USDT_PAIRS,
+  TRY_PAIRS,
+  evaluateSymbolSnapshot,
 };
