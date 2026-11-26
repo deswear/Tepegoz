@@ -41,6 +41,7 @@ const VALID_RUN_ACTIONS = new Set([
   "trader_portfolio_backtest",
   "trader_tournament",
   "trader_optimize",
+  "trader_walk_forward",
   "ops_run_command",
   "ops_check_url",
 ]);
@@ -388,8 +389,9 @@ function createRouter(deps) {
         else if (action === "portfolio_backtest") result = await traderService.runPortfolioBacktest(body);
         else if (action === "tournament") result = await traderService.runTournament(body);
         else if (action === "optimize") result = await traderService.optimizeParameters(body);
+        else if (action === "walk_forward") result = await traderService.runWalkForward(body);
         else if (action === "report") result = { ok: true, message: traderService.getFormattedReport(), sampleData: traderService.isPaperMode() };
-        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|tournament|optimize|report).");
+        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|tournament|optimize|walk_forward|report).");
         sendJson(res, 200, result);
       },
     },

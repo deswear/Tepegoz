@@ -96,6 +96,7 @@ const READ_ONLY_WORKER_TOOLS = Object.freeze(
     "phone_status",
     "trader_status",
     "trader_backtest",
+    "trader_walk_forward",
     "ops_check_url",
   ])
 );

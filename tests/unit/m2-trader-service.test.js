@@ -18,14 +18,18 @@ const {
   calcAdx,
   calcStochRsi,
   calcGridLevels,
+  calcVwapAndPivots,
+  computeTradeJournalMetrics,
   detectMarketRegime,
   buildSampleKlines,
   buildSidewaysKlines,
+  buildMultiRegimeKlines,
   rankCoinOpportunities,
   runPortfolioBacktest,
   runBacktest,
   optimizeSymbolParameters,
   runStrategyTournament,
+  runWalkForwardValidation,
 } = require("../../src/services/trader-service");
 const { createAgentOps, BLOCKED_RE } = require("../../src/services/agent-ops");
 const { createApp } = require("../../server");
@@ -458,6 +462,190 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
       const postReset = await httpReq(port, "POST", "/api/trader", { action: "reset_paper" });
       assert.equal(postReset.status, 200);
       assert.equal(postReset.json.ok, true);
+    } finally {
+      await app.stop();
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it("calcVwapAndPivots computes VWAP and classical S1/S2/Pivot/R1/R2 and surfaces telemetry in getStatus()", () => {
+    const emptyVp = calcVwapAndPivots([]);
+    assert.deepEqual(emptyVp, { vwap: 0, vwapDistPct: 0, pivot: 0, r1: 0, r2: 0, s1: 0, s2: 0 });
+
+    const single = [[1, "10", "12", "8", "10", "100"]];
+    const vpSingle = calcVwapAndPivots(single);
+    assert.equal(vpSingle.vwap, 10);
+    assert.equal(vpSingle.vwapDistPct, 0);
+    assert.equal(vpSingle.pivot, 10);
+    assert.equal(vpSingle.r1, 12);
+    assert.equal(vpSingle.r2, 14);
+    assert.equal(vpSingle.s1, 8);
+    assert.equal(vpSingle.s2, 6);
+
+    const klines = buildSidewaysKlines("DOGETRY", 60);
+    const vp = calcVwapAndPivots(klines);
+    assert.ok(vp.vwap > 0);
+    assert.ok(Number.isFinite(vp.vwapDistPct));
+    assert.ok(vp.s2 <= vp.s1 && vp.s1 <= vp.pivot && vp.pivot <= vp.r1 && vp.r1 <= vp.r2);
+
+    const zeroVol = klines.map((r) => [r[0], r[1], r[2], r[3], r[4], "0"]);
+    const vpZero = calcVwapAndPivots(zeroVol);
+    assert.equal(vpZero.vwap, Number(Number(klines[klines.length - 1][4]).toFixed(6)));
+    assert.equal(vpZero.vwapDistPct, 0);
+
+    const trader = createTraderService({
+      dataDir: tmpDir,
+      storage,
+      eventBus: { broadcast() {} },
+      speechQueue: null,
+      addAutopilotLog() {},
+    });
+    const status = trader.getStatus();
+    assert.ok(status.vwapSummary && status.vwapSummary.trackedCount >= 1);
+    const doge = status.market.find((m) => m.symbol === "DOGETRY");
+    assert.ok(doge && typeof doge.vwap === "number" && doge.vwap > 0);
+    assert.ok(typeof doge.vwapDistPct === "number");
+    assert.ok(doge.pivots && doge.pivots.s2 <= doge.pivots.s1 && doge.pivots.pivot <= doge.pivots.r1 && doge.pivots.r1 <= doge.pivots.r2);
+  });
+
+  it("computeTradeJournalMetrics calculates expectancy, payoffRatio, streaks, and sharpeProxy and integrates with backtests", () => {
+    const emptyJm = computeTradeJournalMetrics([], 5000);
+    assert.equal(emptyJm.totalTrades, 0);
+    assert.equal(emptyJm.profitFactor, 0);
+    assert.equal(emptyJm.sharpeProxy, 0);
+
+    const sampleTrades = [
+      { pnl: 120, pnlPct: 2.4 },
+      { pnl: 180, pnlPct: 3.6 },
+      { pnl: -50, pnlPct: -1.0 },
+      { pnl: -50, pnlPct: -1.0 },
+      { pnl: -50, pnlPct: -1.0 },
+      { pnl: 150, pnlPct: 3.0 },
+    ];
+    const jm = computeTradeJournalMetrics(sampleTrades, 5000);
+    assert.equal(jm.totalTrades, 6);
+    assert.equal(jm.wins, 3);
+    assert.equal(jm.losses, 3);
+    assert.equal(jm.avgWin, 150);
+    assert.equal(jm.avgLoss, 50);
+    assert.equal(jm.profitFactor, 3);
+    assert.equal(jm.payoffRatio, 3);
+    assert.equal(jm.expectancyPerTrade, 50);
+    assert.equal(jm.maxConsecutiveWins, 2);
+    assert.equal(jm.maxConsecutiveLosses, 3);
+    assert.ok(Number.isFinite(jm.sharpeProxy) && jm.sharpeProxy > 0);
+
+    const bt = runBacktest({ symbol: "DOGETRY", bars: 120, strategyMode: "agresif" });
+    assert.ok(bt.journalMetrics);
+    assert.equal(bt.journalMetrics.totalTrades, bt.totalTrades);
+    assert.equal(bt.journalMetrics.profitFactor, bt.profitFactor);
+    assert.ok(bt.journalMetrics.expectancyPerTrade > 0);
+    assert.ok(bt.journalMetrics.sharpeProxy > 0);
+
+    const pBt = runPortfolioBacktest({ symbols: ["DOGETRY", "XRPTRY", "TRXTRY", "ADATRY"], bars: 120, strategyMode: "agresif" });
+    assert.ok(pBt.journalMetrics);
+    assert.equal(pBt.journalMetrics.totalTrades, pBt.totalTrades);
+    assert.ok(pBt.journalMetrics.expectancyPerTrade > 0);
+  });
+
+  it("buildMultiRegimeKlines and runWalkForwardValidation prove out-of-sample profitability after 0.20% round-trip commission", async () => {
+    const multi = buildMultiRegimeKlines({ symbol: "DOGETRY", bars: 160 });
+    assert.equal(multi.length, 160);
+    assert.equal(multi[0].length, 6);
+
+    for (const mode of ["agresif", "auto"]) {
+      const wf = runWalkForwardValidation({ symbol: "DOGETRY", bars: 160, strategyMode: mode });
+      assert.equal(wf.ok, true);
+      assert.equal(wf.commissionRoundTripPct, 0.2);
+      assert.ok(wf.regimesDetected.includes("YATAY_RANGE"));
+      assert.ok(wf.regimesDetected.includes("SIKISMA_SQUEEZE"));
+      assert.ok(wf.regimesDetected.includes("TREND_YUKARI"));
+      assert.ok(wf.inSample.netPnl > 0);
+      assert.ok(wf.outOfSample.netPnl > 0, `Expected positive OOS PnL for ${mode}, got ${wf.outOfSample.netPnl}`);
+      assert.ok(wf.outOfSample.netPnl >= wf.baselineOutOfSample.netPnl);
+      assert.ok(wf.outOfSample.journalMetrics && wf.outOfSample.journalMetrics.expectancyPerTrade > 0);
+      assert.ok(wf.overfitScore >= 0 && wf.overfitScore <= 0.6);
+      assert.equal(wf.walkForwardPassed, true);
+      assert.ok(wf.vwapAndPivots && wf.vwapAndPivots.vwap > 0);
+    }
+
+    // Failing / non-profitable OOS edge case (steady downtrend in OOS -> 0 OOS trades / walkForwardPassed === false)
+    const isChop = buildSidewaysKlines("DOGETRY", 60);
+    const oosCrash = [];
+    let p = Number(isChop[isChop.length - 1][4]);
+    for (let i = 0; i < 60; i++) {
+      const open = p;
+      const close = open * 0.992;
+      oosCrash.push([Date.now() + i * 180000, String(open), String(open * 1.001), String(close * 0.999), String(close), "1200"]);
+      p = close;
+    }
+    const wfCrash = runWalkForwardValidation({ symbol: "DOGETRY", klines: isChop.concat(oosCrash), inSampleRatio: 0.5, strategyMode: "auto" });
+    assert.equal(wfCrash.walkForwardPassed, false);
+    assert.equal(wfCrash.overfitScore, 1);
+
+    const trader = createTraderService({
+      dataDir: tmpDir,
+      storage,
+      eventBus: { broadcast() {} },
+      speechQueue: null,
+      addAutopilotLog() {},
+    });
+    const wfSvc = await trader.runWalkForward({ symbol: "DOGETRY", bars: 160, strategyMode: "agresif" });
+    assert.equal(wfSvc.ok, true);
+    assert.equal(wfSvc.walkForwardPassed, true);
+    assert.ok(trader.getStatus().lastWalkForward);
+  });
+
+  it("exposes walk_forward on POST /api/trader, trader_walk_forward on POST /api/run, and Walk-Forward UI elements in index.html", async () => {
+    const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "argus-wave4-http-"));
+    const app = createApp({
+      baseDir: path.resolve(__dirname, "../.."),
+      dataDir: appDir,
+      indexFile: path.resolve(__dirname, "../../index.html"),
+      port: 0,
+      enableAutoStart: false,
+      enableBackgroundTimers: false,
+      enableDesktopShortcut: false,
+      enableInstanceLock: true,
+    });
+    await app.start();
+    try {
+      const port = app.getPort();
+      const home = await httpReq(port, "GET", "/");
+      assert.equal(home.status, 200);
+      assert.match(home.text, /Walk-Forward Doğrulama &amp; VWAP\/Pivot|Walk-Forward Doğrulama & VWAP\/Pivot/);
+      assert.match(home.text, /id="traderWalkForwardBox"/);
+      assert.match(home.text, /VWAP &amp; Pivot S\/R/);
+
+      const wfApi = await httpReq(port, "POST", "/api/trader", {
+        action: "walk_forward",
+        symbol: "DOGETRY",
+        strategyMode: "agresif",
+        bars: 160,
+      });
+      assert.equal(wfApi.status, 200);
+      assert.equal(wfApi.json.ok, true);
+      assert.equal(wfApi.json.walkForwardPassed, true);
+      assert.ok(wfApi.json.outOfSample.netPnl > 0);
+      assert.ok(wfApi.json.vwapAndPivots.vwap > 0);
+
+      const wfRun = await httpReq(port, "POST", "/api/run", {
+        action: "trader_walk_forward",
+        symbol: "XRPTRY",
+        strategyMode: "auto",
+        bars: 160,
+      });
+      assert.equal(wfRun.status, 200);
+      assert.equal(wfRun.json.ok, true);
+      assert.equal(wfRun.json.symbol, "XRPTRY");
+      assert.equal(wfRun.json.walkForwardPassed, true);
+
+      const statusAfter = await httpReq(port, "GET", "/api/trader");
+      assert.equal(statusAfter.status, 200);
+      assert.ok(statusAfter.json.lastWalkForward);
+      assert.equal(statusAfter.json.lastWalkForward.symbol, "XRPTRY");
+      assert.ok(statusAfter.json.vwapSummary && statusAfter.json.vwapSummary.trackedCount >= 1);
+      assert.ok(statusAfter.json.market.some((m) => m.vwap > 0 && m.pivots && m.pivots.pivot > 0));
     } finally {
       await app.stop();
       fs.rmSync(appDir, { recursive: true, force: true });

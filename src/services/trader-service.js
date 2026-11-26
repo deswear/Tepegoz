@@ -246,6 +246,192 @@ function calcGridLevels(bb, atr = 0, levelsCount = 5) {
   };
 }
 
+function calcVwapAndPivots(candles) {
+  if (!Array.isArray(candles) || candles.length === 0) {
+    return {
+      vwap: 0,
+      vwapDistPct: 0,
+      pivot: 0,
+      r1: 0,
+      r2: 0,
+      s1: 0,
+      s2: 0,
+    };
+  }
+  const validRows = candles.filter(
+    (r) =>
+      Array.isArray(r) &&
+      r.length >= 5 &&
+      Number.isFinite(Number(r[2])) &&
+      Number.isFinite(Number(r[3])) &&
+      Number.isFinite(Number(r[4]))
+  );
+  if (validRows.length === 0) {
+    return {
+      vwap: 0,
+      vwapDistPct: 0,
+      pivot: 0,
+      r1: 0,
+      r2: 0,
+      s1: 0,
+      s2: 0,
+    };
+  }
+
+  let pvSum = 0;
+  let volSum = 0;
+  for (let i = 0; i < validRows.length; i++) {
+    const high = Number(validRows[i][2]);
+    const low = Number(validRows[i][3]);
+    const close = Number(validRows[i][4]);
+    const vol = Math.max(0, Number(validRows[i][5] || 0));
+    const typical = (high + low + close) / 3;
+    if (vol > 0) {
+      pvSum += typical * vol;
+      volSum += vol;
+    }
+  }
+
+  const lastClose = Number(validRows[validRows.length - 1][4]);
+  const vwapRaw = volSum > 0 ? pvSum / volSum : lastClose;
+  const vwapDistPct = vwapRaw > 0 ? Number((((lastClose - vwapRaw) / vwapRaw) * 100).toFixed(3)) : 0;
+
+  const pivotWindow = validRows.slice(-Math.min(24, validRows.length));
+  let highMax = -Infinity;
+  let lowMin = Infinity;
+  for (const r of pivotWindow) {
+    const h = Number(r[2]);
+    const l = Number(r[3]);
+    if (h > highMax) highMax = h;
+    if (l < lowMin) lowMin = l;
+  }
+  if (!Number.isFinite(highMax)) highMax = lastClose;
+  if (!Number.isFinite(lowMin)) lowMin = lastClose;
+
+  const pivotRaw = (highMax + lowMin + lastClose) / 3;
+  const r1Raw = 2 * pivotRaw - lowMin;
+  const s1Raw = 2 * pivotRaw - highMax;
+  const r2Raw = pivotRaw + (highMax - lowMin);
+  const s2Raw = pivotRaw - (highMax - lowMin);
+
+  return {
+    vwap: Number(vwapRaw.toFixed(6)),
+    vwapDistPct,
+    pivot: Number(pivotRaw.toFixed(6)),
+    r1: Number(r1Raw.toFixed(6)),
+    r2: Number(r2Raw.toFixed(6)),
+    s1: Number(Math.max(0, s1Raw).toFixed(6)),
+    s2: Number(Math.max(0, s2Raw).toFixed(6)),
+  };
+}
+
+function computeTradeJournalMetrics(trades, initialCapital = 5000) {
+  if (!Array.isArray(trades) || trades.length === 0) {
+    return {
+      totalTrades: 0,
+      wins: 0,
+      losses: 0,
+      winRatePct: 0,
+      profitFactor: 0,
+      payoffRatio: 0,
+      expectancyPerTrade: 0,
+      expectancyPct: 0,
+      avgWin: 0,
+      avgLoss: 0,
+      grossProfit: 0,
+      grossLoss: 0,
+      maxConsecutiveWins: 0,
+      maxConsecutiveLosses: 0,
+      sharpeProxy: 0,
+    };
+  }
+
+  const cap = Number.isFinite(Number(initialCapital)) && Number(initialCapital) > 0 ? Number(initialCapital) : 5000;
+  const pnls = [];
+  const returns = [];
+  const winPnls = [];
+  const lossPnls = [];
+
+  let curWinStreak = 0;
+  let curLossStreak = 0;
+  let maxConsecutiveWins = 0;
+  let maxConsecutiveLosses = 0;
+
+  for (const t of trades) {
+    const pnl = Number.isFinite(Number(t?.pnl)) ? Number(t.pnl) : Number(t?.netPnl || 0);
+    const spent = Number(t?.spentQuote || 0);
+    const retPct = Number.isFinite(Number(t?.pnlPct))
+      ? Number(t.pnlPct)
+      : spent > 0
+      ? (pnl / spent) * 100
+      : (pnl / cap) * 100;
+
+    pnls.push(pnl);
+    returns.push(retPct);
+
+    if (pnl > 0) {
+      winPnls.push(pnl);
+      curWinStreak += 1;
+      curLossStreak = 0;
+      if (curWinStreak > maxConsecutiveWins) maxConsecutiveWins = curWinStreak;
+    } else if (pnl < 0) {
+      lossPnls.push(Math.abs(pnl));
+      curLossStreak += 1;
+      curWinStreak = 0;
+      if (curLossStreak > maxConsecutiveLosses) maxConsecutiveLosses = curLossStreak;
+    } else {
+      curWinStreak = 0;
+      curLossStreak = 0;
+    }
+  }
+
+  const totalTrades = pnls.length;
+  const wins = winPnls.length;
+  const losses = pnls.filter((p) => p <= 0).length;
+  const winRatePct = totalTrades > 0 ? Number(((wins / totalTrades) * 100).toFixed(1)) : 0;
+
+  const grossProfit = Number(winPnls.reduce((a, b) => a + b, 0).toFixed(2));
+  const grossLoss = Number(lossPnls.reduce((a, b) => a + b, 0).toFixed(2));
+  const totalNet = pnls.reduce((a, b) => a + b, 0);
+
+  const avgWin = wins > 0 ? Number((grossProfit / wins).toFixed(2)) : 0;
+  const avgLoss = lossPnls.length > 0 ? Number((grossLoss / lossPnls.length).toFixed(2)) : 0;
+  const profitFactor = grossLoss > 0 ? Number((grossProfit / grossLoss).toFixed(2)) : grossProfit > 0 ? 99 : 0;
+  const payoffRatio = avgLoss > 0 ? Number((avgWin / avgLoss).toFixed(2)) : avgWin > 0 ? 99 : 0;
+  const expectancyPerTrade = Number((totalNet / totalTrades).toFixed(2));
+  const expectancyPct = cap > 0 ? Number(((expectancyPerTrade / cap) * 100).toFixed(3)) : 0;
+
+  const meanRet = returns.reduce((a, b) => a + b, 0) / returns.length;
+  const variance = returns.reduce((acc, r) => acc + Math.pow(r - meanRet, 2), 0) / returns.length;
+  const stdRet = Math.sqrt(variance);
+  let sharpeProxy = 0;
+  if (stdRet > 1e-6) {
+    sharpeProxy = Number(Math.max(-20, Math.min(20, meanRet / stdRet)).toFixed(2));
+  } else if (meanRet > 0) {
+    sharpeProxy = 5;
+  } else if (meanRet < 0) {
+    sharpeProxy = -5;
+  }
+
+  return {
+    totalTrades,
+    wins,
+    losses,
+    winRatePct,
+    profitFactor,
+    payoffRatio,
+    expectancyPerTrade,
+    expectancyPct,
+    avgWin,
+    avgLoss,
+    grossProfit,
+    grossLoss,
+    maxConsecutiveWins,
+    maxConsecutiveLosses,
+    sharpeProxy,
+  };
+}
+
 function detectMarketRegime(rows) {
   if (!Array.isArray(rows) || rows.length < 15) {
     return {
@@ -333,6 +519,7 @@ function evaluateSymbolSnapshot(symbol, rows, strategyMode = "auto", options = {
   const bb = calcBollingerBands(closes, 20, 2);
   const atrObj = calcAtr(rows, 14);
   const grid = calcGridLevels(bb, atrObj.atr, 5);
+  const vwapPivots = calcVwapAndPivots(rows);
   const regimeInfo = detectMarketRegime(rows);
 
   const volSlice = vols.length > 22 ? vols.slice(-22, -2) : vols.slice(0, Math.max(1, vols.length - 1));
@@ -565,6 +752,15 @@ function evaluateSymbolSnapshot(symbol, rows, strategyMode = "auto", options = {
     atrPct: atrObj.atrPct,
     bb,
     grid,
+    vwap: vwapPivots.vwap,
+    vwapDistPct: vwapPivots.vwapDistPct,
+    pivots: {
+      pivot: vwapPivots.pivot,
+      r1: vwapPivots.r1,
+      r2: vwapPivots.r2,
+      s1: vwapPivots.s1,
+      s2: vwapPivots.s2,
+    },
     dynamicTpPct,
     dynamicSlPct,
     sample: Boolean(options.sample),
@@ -639,6 +835,89 @@ function buildSidewaysKlines(symbol = "DOGETRY", limit = 120, options = {}) {
   return rows;
 }
 
+function buildMultiRegimeKlines(symbolOrOpts = "DOGETRY", barsArg = 160, extraOpts = {}) {
+  let symbol = "DOGETRY";
+  let opts = extraOpts || {};
+  let bars = barsArg;
+  if (symbolOrOpts && typeof symbolOrOpts === "object" && !Array.isArray(symbolOrOpts)) {
+    opts = symbolOrOpts;
+    symbol = String(opts.symbol || "DOGETRY").trim().toUpperCase() || "DOGETRY";
+    bars = Number(opts.bars || opts.limit) || 160;
+  } else {
+    symbol = String(symbolOrOpts || "DOGETRY").trim().toUpperCase() || "DOGETRY";
+    bars = Number(barsArg) || 160;
+  }
+
+  const totalBars = Math.max(80, Math.min(400, Math.round(bars)));
+  const base = Number(opts.basePrice) || SAMPLE_BASE_PRICES[symbol] || 10;
+  const rows = [];
+  const now = Date.now();
+  let prevClose = base;
+
+  const p1Len = Math.max(24, Math.round(totalBars * 0.30));
+  const p2Len = Math.max(18, Math.round(totalBars * 0.17));
+  const p3Len = Math.max(20, Math.round(totalBars * 0.23));
+  const p4Len = Math.max(22, totalBars - p1Len - p2Len - p3Len);
+
+  // Faz 1: Sideways Chop (Yatay Dalgalı Kanal)
+  for (let i = 0; i < p1Len; i++) {
+    const phase = (2 * Math.PI * i) / 13;
+    const offsetPct = (Math.sin(phase) + Math.cos((2 * Math.PI * i) / 32) * 0.16) * 0.0098;
+    const close = Number((base * (1 + offsetPct)).toFixed(6));
+    const open = i === 0 ? base : prevClose;
+    const isBottomTurn = Math.sin(phase) <= -0.55 && close >= open;
+    const high = Number((Math.max(open, close) * 1.0018).toFixed(6));
+    const low = Number((Math.min(open, close) * (1 - (isBottomTurn ? 0.0035 : 0.0018))).toFixed(6));
+    const vol = Math.round(1000 + (isBottomTurn ? 130 : 35) + (i % 4) * 15);
+    rows.push([now - (totalBars - rows.length) * 180000, String(open), String(high), String(low), String(close), String(vol)]);
+    prevClose = close;
+  }
+
+  // Faz 2: Squeeze (Bollinger-Keltner Sıkışma)
+  const sqBase = prevClose;
+  for (let i = 0; i < p2Len; i++) {
+    const delta = Math.sin(i * 0.7) * 0.0007;
+    const open = prevClose;
+    const close = Number((sqBase * (1 + delta)).toFixed(6));
+    const high = Number((Math.max(open, close) * 1.004).toFixed(6));
+    const low = Number((Math.min(open, close) * 0.996).toFixed(6));
+    const vol = Math.round(980 + (i % 4) * 20);
+    rows.push([now - (totalBars - rows.length) * 180000, String(open), String(high), String(low), String(close), String(vol)]);
+    prevClose = close;
+  }
+
+  // Faz 3: Trend Breakout (Sağlıklı Geri Çekilmeli Yükseliş Kırılımı)
+  for (let i = 0; i < p3Len; i++) {
+    const mod = i % 5;
+    const isPullback = i > 2 && (mod === 1 || mod === 3);
+    const step = isPullback ? -0.0035 : 0.0062;
+    const open = prevClose;
+    const close = Number((open * (1 + step)).toFixed(6));
+    const high = Number((Math.max(open, close) * 1.0018).toFixed(6));
+    const low = Number((Math.min(open, close) * 0.9982).toFixed(6));
+    const vol = Math.round(!isPullback && mod === 4 ? 2100 : 1050);
+    rows.push([now - (totalBars - rows.length) * 180000, String(open), String(high), String(low), String(close), String(vol)]);
+    prevClose = close;
+  }
+
+  // Faz 4: Range Recovery (Üst Bölgede Yatay Konsolidasyon & Mean-Reversion Hasadı)
+  const recBase = prevClose;
+  for (let i = 0; i < p4Len; i++) {
+    const phase = (2 * Math.PI * i) / 13;
+    const offsetPct = (Math.sin(phase) + Math.cos((2 * Math.PI * i) / 30) * 0.16) * 0.0102;
+    const close = Number((recBase * (1 + offsetPct)).toFixed(6));
+    const open = prevClose;
+    const isBottomTurn = Math.sin(phase) <= -0.55 && close >= open;
+    const high = Number((Math.max(open, close) * 1.0018).toFixed(6));
+    const low = Number((Math.min(open, close) * (1 - (isBottomTurn ? 0.0035 : 0.0018))).toFixed(6));
+    const vol = Math.round(1020 + (isBottomTurn ? 135 : 35) + (i % 4) * 15);
+    rows.push([now - (totalBars - rows.length) * 180000, String(open), String(high), String(low), String(close), String(vol)]);
+    prevClose = close;
+  }
+
+  return rows;
+}
+
 function rankCoinOpportunities(symbolsInput, options = {}) {
   let symbols = symbolsInput;
   let opts = options || {};
@@ -689,6 +968,9 @@ function rankCoinOpportunities(symbolsInput, options = {}) {
       percentB: snap.bb ? snap.bb.percentB : 0.5,
       bandwidthPct: snap.bb ? snap.bb.bandwidthPct : 0,
       atrPct: snap.atrPct,
+      vwap: snap.vwap ?? null,
+      vwapDistPct: snap.vwapDistPct ?? 0,
+      pivots: snap.pivots || null,
       dynamicTpPct: snap.dynamicTpPct,
       dynamicSlPct: snap.dynamicSlPct,
       cashFraction: snap.cashFraction,
@@ -984,6 +1266,7 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
   const grossProfit = trades.filter((t) => t.pnl > 0).reduce((a, t) => a + t.pnl, 0);
   const grossLoss = Math.abs(trades.filter((t) => t.pnl < 0).reduce((a, t) => a + t.pnl, 0));
   const profitFactor = grossLoss > 0 ? Number((grossProfit / grossLoss).toFixed(2)) : (grossProfit > 0 ? 99 : 0);
+  const journalMetrics = computeTradeJournalMetrics(trades, initialCapital);
 
   return {
     initialCapital,
@@ -996,6 +1279,7 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
     winRatePct,
     maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
     profitFactor,
+    journalMetrics,
     scaleInCount,
     partialScaleOutCount,
     trades,
@@ -1267,6 +1551,7 @@ function runPortfolioBacktest(options = {}) {
   const grossProfit = trades.filter((t) => t.pnl > 0).reduce((a, t) => a + t.pnl, 0);
   const grossLoss = Math.abs(trades.filter((t) => t.pnl < 0).reduce((a, t) => a + t.pnl, 0));
   const profitFactor = grossLoss > 0 ? Number((grossProfit / grossLoss).toFixed(2)) : (grossProfit > 0 ? 99 : 0);
+  const journalMetrics = computeTradeJournalMetrics(trades, initialCapital);
 
   // Tek coin (DOGETRY) backtest ile karşılaştırma
   const singleCoinBt = runBacktest(klinesBySymbol[symbols[0]], {
@@ -1296,6 +1581,7 @@ function runPortfolioBacktest(options = {}) {
     winRatePct,
     maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
     profitFactor,
+    journalMetrics,
     scaleInCount,
     rotationHarvestCount: partialScaleOutCount,
     perCoinStats: Object.values(perCoinStats),
@@ -1351,6 +1637,7 @@ function runBacktest(klines, options = {}) {
     winRatePct: enhanced.winRatePct,
     maxDrawdownPct: enhanced.maxDrawdownPct,
     profitFactor: enhanced.profitFactor,
+    journalMetrics: enhanced.journalMetrics,
     trades: enhanced.trades,
     agresifComparison: {
       netPnl: agresifSim.netPnl,
@@ -1663,6 +1950,160 @@ function runStrategyTournament(options = {}) {
   };
 }
 
+function runWalkForwardValidation(options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const symbol = String(opts.symbol || "DOGETRY").trim().toUpperCase() || "DOGETRY";
+  const barsCount = Math.max(80, Math.min(400, Number(opts.bars || opts.limit) || 160));
+  const initialCapital = Number(opts.initialCapital || opts.initialCash) || (symbol.endsWith("USDT") ? 250 : 5000);
+  const rawMode = String(opts.strategyMode || opts.mode || "agresif").trim().toLowerCase();
+  const strategyMode = VALID_STRATEGY_MODES.includes(rawMode) ? rawMode : "agresif";
+  const rawRatio = Number(opts.inSampleRatio);
+  const inSampleRatio = Number.isFinite(rawRatio) && rawRatio >= 0.45 && rawRatio <= 0.75 ? rawRatio : 0.6;
+  const feePctPerSide = Number.isFinite(Number(opts.feePct)) && Number(opts.feePct) >= 0
+    ? Number(opts.feePct)
+    : TRADE_FEE * 100;
+
+  const rows = Array.isArray(opts.klines) && opts.klines.length >= 60
+    ? opts.klines
+    : buildMultiRegimeKlines({ symbol, bars: barsCount, basePrice: opts.basePrice });
+
+  const splitIdx = Math.max(40, Math.min(rows.length - 35, Math.floor(rows.length * inSampleRatio)));
+  const inSampleKlines = rows.slice(0, splitIdx);
+  const outOfSampleKlines = rows.slice(splitIdx);
+
+  const p1Len = Math.max(24, Math.round(rows.length * 0.30));
+  const p2Len = Math.max(18, Math.round(rows.length * 0.17));
+  const p3Len = Math.max(20, Math.round(rows.length * 0.23));
+  const phaseSlices = [
+    { phase: "sideways_chop", slice: rows.slice(0, p1Len) },
+    { phase: "squeeze", slice: rows.slice(p1Len, p1Len + p2Len) },
+    { phase: "trend_breakout", slice: rows.slice(p1Len + p2Len, p1Len + p2Len + p3Len) },
+    { phase: "range_recovery", slice: rows.slice(p1Len + p2Len + p3Len) },
+  ].filter((p) => p.slice.length >= 15);
+
+  const regimePhases = phaseSlices.map((p) => ({
+    phase: p.phase,
+    bars: p.slice.length,
+    regime: detectMarketRegime(p.slice).regime,
+  }));
+  const regimesDetected = regimePhases.map((p) => p.regime);
+
+  const opt = optimizeSymbolParameters({
+    ...opts,
+    symbol,
+    klines: inSampleKlines,
+    strategyMode,
+    initialCapital,
+    feePct: feePctPerSide,
+  });
+
+  const inSampleSim = simulateStrategyOnKlines(inSampleKlines, "enhanced", {
+    ...opt.bestParams,
+    symbol,
+    strategyMode,
+    initialCapital,
+    feePct: feePctPerSide,
+  });
+
+  const oosSim = simulateStrategyOnKlines(outOfSampleKlines, "enhanced", {
+    ...opt.bestParams,
+    symbol,
+    strategyMode,
+    initialCapital,
+    feePct: feePctPerSide,
+  });
+
+  const baselineOosSim = simulateStrategyOnKlines(outOfSampleKlines, "baseline", {
+    symbol,
+    strategyMode,
+    initialCapital,
+    feePct: feePctPerSide,
+  });
+
+  const isWarmup = Math.min(24, Math.max(15, Math.floor(inSampleKlines.length * 0.2)));
+  const oosWarmup = Math.min(24, Math.max(15, Math.floor(outOfSampleKlines.length * 0.2)));
+  const isActiveBars = Math.max(1, inSampleKlines.length - isWarmup);
+  const oosActiveBars = Math.max(1, outOfSampleKlines.length - oosWarmup);
+  const isRatePerBar = inSampleSim.netPnlPct / isActiveBars;
+  const oosRatePerBar = oosSim.netPnlPct / oosActiveBars;
+
+  let overfitScore = 0;
+  if (oosSim.netPnl <= 0 || oosSim.totalTrades === 0) {
+    overfitScore = 1;
+  } else if (isRatePerBar > 0) {
+    const returnDecay = Math.max(0, (isRatePerBar - oosRatePerBar) / isRatePerBar);
+    const winDrop = Math.max(0, (inSampleSim.winRatePct - oosSim.winRatePct) / 100);
+    overfitScore = Number(Math.min(1, Math.max(0, returnDecay * 0.75 + winDrop * 0.25)).toFixed(3));
+  }
+
+  const outperformanceOosPnl = Number((oosSim.netPnl - baselineOosSim.netPnl).toFixed(2));
+  const outperformanceOosPct = Number((oosSim.netPnlPct - baselineOosSim.netPnlPct).toFixed(2));
+  const walkForwardPassed =
+    oosSim.netPnl > 0 &&
+    oosSim.totalTrades >= 2 &&
+    oosSim.netPnl >= baselineOosSim.netPnl &&
+    overfitScore <= 0.60 &&
+    oosSim.maxDrawdownPct < 10;
+
+  return {
+    ok: true,
+    symbol,
+    candlesCount: rows.length,
+    inSampleBars: inSampleKlines.length,
+    outOfSampleBars: outOfSampleKlines.length,
+    inSampleRatio: Number((inSampleKlines.length / rows.length).toFixed(2)),
+    strategyMode,
+    initialCapital,
+    commissionRoundTripPct: Number((feePctPerSide * 2).toFixed(2)),
+    bestParams: opt.bestParams,
+    testedCombinations: opt.testedCombinations,
+    regimePhases,
+    regimesDetected,
+    vwapAndPivots: calcVwapAndPivots(rows),
+    inSample: {
+      netPnl: inSampleSim.netPnl,
+      netPnlPct: inSampleSim.netPnlPct,
+      finalCapital: inSampleSim.finalCapital,
+      totalTrades: inSampleSim.totalTrades,
+      wins: inSampleSim.wins,
+      losses: inSampleSim.losses,
+      winRatePct: inSampleSim.winRatePct,
+      maxDrawdownPct: inSampleSim.maxDrawdownPct,
+      profitFactor: inSampleSim.profitFactor,
+      journalMetrics: inSampleSim.journalMetrics,
+    },
+    outOfSample: {
+      netPnl: oosSim.netPnl,
+      netPnlPct: oosSim.netPnlPct,
+      finalCapital: oosSim.finalCapital,
+      totalTrades: oosSim.totalTrades,
+      wins: oosSim.wins,
+      losses: oosSim.losses,
+      winRatePct: oosSim.winRatePct,
+      maxDrawdownPct: oosSim.maxDrawdownPct,
+      profitFactor: oosSim.profitFactor,
+      journalMetrics: oosSim.journalMetrics,
+      trades: oosSim.trades,
+    },
+    baselineOutOfSample: {
+      netPnl: baselineOosSim.netPnl,
+      netPnlPct: baselineOosSim.netPnlPct,
+      finalCapital: baselineOosSim.finalCapital,
+      totalTrades: baselineOosSim.totalTrades,
+      wins: baselineOosSim.wins,
+      losses: baselineOosSim.losses,
+      winRatePct: baselineOosSim.winRatePct,
+      maxDrawdownPct: baselineOosSim.maxDrawdownPct,
+      profitFactor: baselineOosSim.profitFactor,
+      journalMetrics: baselineOosSim.journalMetrics,
+    },
+    outperformanceOosPnl,
+    outperformanceOosPct,
+    overfitScore,
+    walkForwardPassed,
+  };
+}
+
 function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutopilotLog }) {
   const PORTFOLIO_FILE = path.join(dataDir, "live-trader-state.json");
   const AI_CFG_FILE = path.join(dataDir, "ai-config.json");
@@ -1685,6 +2126,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     lastPortfolioBacktest: null,
     lastTournament: null,
     lastOptimization: null,
+    lastWalkForward: null,
   };
 
   let state = Object.assign({}, defaultState, storage.readJson(PORTFOLIO_FILE, defaultState));
@@ -2378,6 +2820,45 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     };
   }
 
+  async function runWalkForwardService(options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    let sym = String(opts.symbol || "DOGETRY").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!sym) sym = "DOGETRY";
+    if (!sym.endsWith("TRY") && !sym.endsWith("USDT")) sym += state.quoteAsset;
+
+    const report = runWalkForwardValidation({
+      ...opts,
+      symbol: sym,
+      strategyMode: opts.strategyMode || opts.mode || state.strategyMode,
+      initialCapital: opts.initialCapital || opts.initialCash || (sym.endsWith("USDT") ? 250 : 5000),
+    });
+
+    state.lastWalkForward = {
+      ...report,
+      ranAt: new Date().toISOString(),
+    };
+    saveState();
+
+    const oos = report.outOfSample || {};
+    const baseOos = report.baselineOutOfSample || {};
+    const isRes = report.inSample || {};
+    const jm = oos.journalMetrics || {};
+    const msg =
+      `🔬 Walk-Forward Doğrulama (${sym} • ${report.candlesCount} mum | IS:${report.inSampleBars} / OOS:${report.outOfSampleBars} • Mod:${report.strategyMode}): ` +
+      `IS Net: ${isRes.netPnl >= 0 ? "+" : ""}${isRes.netPnl} (%${isRes.netPnlPct}) ` +
+      `| OOS Net: ${oos.netPnl >= 0 ? "+" : ""}${oos.netPnl} (%${oos.netPnlPct}, Kazanma: %${oos.winRatePct}, PF:${jm.profitFactor ?? oos.profitFactor}, Sharpe:${jm.sharpeProxy ?? 0}) ` +
+      `| Baseline OOS: ${baseOos.netPnl >= 0 ? "+" : ""}${baseOos.netPnl} ` +
+      `| Overfit: ${report.overfitScore} | Durum: ${report.walkForwardPassed ? "BAŞARILI ✅" : "RİSKLİ ⚠️"}`;
+
+    notifyUi("WALK-FORWARD DOĞRULAMA", msg);
+    return {
+      ok: true,
+      message: msg,
+      sampleData: true,
+      ...state.lastWalkForward,
+    };
+  }
+
   function getStatus() {
     if (isPaperMode() && wallet.TRY === 0 && wallet.USDT === 0) {
       wallet.TRY = Number(state.paperCash.TRY || 0);
@@ -2386,6 +2867,10 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     }
     ensureMarketPreviewLoaded();
     const oppScan = rankOpportunities();
+    const marketList = getActiveWatchlist().slice(0, 8).map((s) => market[s] || { symbol: s, price: null });
+    const trackedWithVwap = marketList.filter((m) => m && m.pivots && Number.isFinite(Number(m.vwap)));
+    const aboveVwapCount = trackedWithVwap.filter((m) => Number(m.price) >= Number(m.vwap)).length;
+    const lead = trackedWithVwap[0] || null;
     return {
       ok: true,
       paperMode: isPaperMode(),
@@ -2399,12 +2884,22 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       positions: Object.values(state.positions),
       stats: state.stats,
       regimeSummary: getRegimeSummary(),
+      vwapSummary: {
+        trackedCount: trackedWithVwap.length,
+        aboveVwapCount,
+        belowVwapCount: trackedWithVwap.length - aboveVwapCount,
+        leadSymbol: lead ? lead.symbol : null,
+        leadVwap: lead ? lead.vwap : null,
+        leadVwapDistPct: lead ? lead.vwapDistPct : 0,
+        leadPivots: lead ? lead.pivots : null,
+      },
       topOpportunities: oppScan.opportunities,
       lastBacktest: state.lastBacktest || null,
       lastPortfolioBacktest: state.lastPortfolioBacktest || null,
       lastTournament: state.lastTournament || null,
       lastOptimization: state.lastOptimization || null,
-      market: getActiveWatchlist().slice(0, 8).map((s) => market[s] || { symbol: s, price: null }),
+      lastWalkForward: state.lastWalkForward || null,
+      market: marketList,
       summary: getPromptSummary(),
     };
   }
@@ -2590,6 +3085,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     runPortfolioBacktest: runPortfolioBacktestService,
     runTournament: runTournamentService,
     optimizeParameters: optimizeParametersService,
+    runWalkForward: runWalkForwardService,
     isPaperMode,
   };
 }
@@ -2604,13 +3100,17 @@ module.exports = {
   calcAdx,
   calcStochRsi,
   calcGridLevels,
+  calcVwapAndPivots,
+  computeTradeJournalMetrics,
   detectMarketRegime,
   buildSampleKlines,
   buildSidewaysKlines,
+  buildMultiRegimeKlines,
   rankCoinOpportunities,
   runPortfolioBacktest,
   runBacktest,
   optimizeSymbolParameters,
   runStrategyTournament,
+  runWalkForwardValidation,
   VALID_STRATEGY_MODES,
 };

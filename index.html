@@ -467,6 +467,7 @@
         <button class="amber" onclick="runTraderBacktest()">🧪 Yatay Piyasa Backtest &amp; Kar Simülasyonu</button>
         <button class="green" onclick="runTraderPortfolioBacktest()">🎯 Canlı Fırsat Tarayıcı &amp; Çoklu-Coin Portföy Simülatörü</button>
         <button class="primary" onclick="runTraderTournament()">🏆 Strateji Turnuvası &amp; Otonom Parametre Optimizatörü</button>
+        <button class="green" onclick="runTraderWalkForward()">🔬 Walk-Forward Doğrulama &amp; VWAP/Pivot</button>
         <button onclick="toggleTraderAuto()" id="traderToggleBtn">Otonom Aç/Kapat</button>
         <button class="danger" onclick="resetTraderPaper()">Örnek Kasayı Sıfırla</button>
       </div>
@@ -482,6 +483,7 @@
       <div id="traderBacktestBox" style="display:none;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.4);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
       <div id="traderPortfolioBox" style="display:none;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
       <div id="traderTournamentBox" style="display:none;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
+      <div id="traderWalkForwardBox" style="display:none;background:rgba(139,92,246,0.12);border:1px solid rgba(139,92,246,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
 
       <div style="overflow-x:auto;">
         <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
@@ -496,6 +498,7 @@
               <th style="padding:6px;">BB %B &amp; Bantlar</th>
               <th style="padding:6px;">ATR%</th>
               <th style="padding:6px;">Grid Al / Sat</th>
+              <th style="padding:6px;">VWAP &amp; Pivot S/R</th>
               <th style="padding:6px;">Sinyal</th>
             </tr>
           </thead>
@@ -1221,6 +1224,9 @@
               ? `%B:${m.bb.percentB} (${m.bb.lower} / ${m.bb.middle} / ${m.bb.upper} | BW:%${m.bb.bandwidthPct})`
               : "-";
             const gridText = m.grid ? `Al≤${m.grid.buyZoneMax} / Sat≥${m.grid.sellZoneMin}` : "-";
+            const vwapText = (m.vwap !== undefined && m.pivots)
+              ? `VWAP:${m.vwap} (${m.vwapDistPct >= 0 ? "+" : ""}${m.vwapDistPct}%) | P:${m.pivots.pivot} [S1:${m.pivots.s1} / R1:${m.pivots.r1}]`
+              : "-";
             const oppScore = m.opportunityScore ?? "-";
             const oppColor = oppScore >= 75 ? "#6ee7b7" : oppScore >= 55 ? "#fcd34d" : "#94a3b8";
             return `<tr style="border-bottom:1px solid rgba(30,44,68,0.6);">
@@ -1233,6 +1239,7 @@
               <td style="padding:6px;font-size:11px;">${bbText}</td>
               <td style="padding:6px;">%${m.atrPct ?? "-"}</td>
               <td style="padding:6px;font-size:11px;">${gridText}</td>
+              <td style="padding:6px;font-size:11px;">${vwapText}</td>
               <td style="padding:6px;font-weight:700;color:${String(m.signal || "").startsWith("AL_") ? "#6ee7b7" : "#cbd5e1"};">${m.signal || "BEKLE"}</td>
             </tr>`;
           }).join("");
@@ -1241,6 +1248,7 @@
         if (t.lastBacktest) renderBacktestBox(t.lastBacktest);
         if (t.lastPortfolioBacktest) renderPortfolioBox(t.lastPortfolioBacktest);
         if (t.lastTournament) renderTournamentBox(t.lastTournament);
+        if (t.lastWalkForward) renderWalkForwardBox(t.lastWalkForward);
       } catch {}
     }
 
@@ -1250,12 +1258,17 @@
       box.style.display = "block";
       const base = bt.baselineComparison || {};
       const aggr = bt.agresifComparison || {};
+      const jm = bt.journalMetrics || {};
       const aggrLine = aggr.netPnl !== undefined
         ? `• <strong>🔥 Agresif Turbo Kar (Compound Scalp %86-%95 Kasa):</strong> Net Kâr: <strong style="color:#38bdf8;">+${aggr.netPnl} (%${aggr.netPnlPct})</strong> | Kazanma: <strong>%${aggr.winRatePct}</strong> (${aggr.wins}K / ${aggr.losses}Z, MaxDD: %${aggr.maxDrawdownPct}) | Standart Moda Göre Ekstra: <strong style="color:#6ee7b7;">+${aggr.extraProfitOverStandardPnl} (+%${aggr.extraProfitOverStandardPct})</strong><br/>`
+        : "";
+      const journalLine = jm.totalTrades !== undefined
+        ? `• <strong>Günlük / Risk Metrikleri:</strong> PF: <strong>${jm.profitFactor}</strong> | Payoff: <strong>${jm.payoffRatio}</strong> | İşlem Başı Beklenti: <strong>${jm.expectancyPerTrade >= 0 ? "+" : ""}${jm.expectancyPerTrade}</strong> | Sharpe Proxy: <strong>${jm.sharpeProxy}</strong> | Max Seri: ${jm.maxConsecutiveWins}K / ${jm.maxConsecutiveLosses}Z<br/>`
         : "";
       box.innerHTML =
         `<strong>🧪 Yatay Piyasa Backtest Sonucu (${bt.symbol} • ${bt.candlesCount} Mum • Strateji: ${bt.strategyMode}):</strong><br/>` +
         `• <strong>Seçili Motor (${bt.strategyMode}):</strong> Net Kâr: <strong style="color:#6ee7b7;">${bt.netPnl >= 0 ? "+" : ""}${bt.netPnl} (%${bt.netPnlPct})</strong> | Kazanma Oranı: <strong>%${bt.winRatePct}</strong> (${bt.wins}K / ${bt.losses}Z, Toplam: ${bt.totalTrades} işlem, MaxDD: %${bt.maxDrawdownPct})<br/>` +
+        journalLine +
         aggrLine +
         `• <strong>Eski Baseline Strateji:</strong> Net Kâr: ${base.netPnl >= 0 ? "+" : ""}${base.netPnl} (%${base.netPnlPct}) | Kazanma Oranı: %${base.winRatePct} (${base.wins}K / ${base.losses}Z)<br/>` +
         `• <strong>Yatay Piyasa Ekstra Kâr Üstünlüğü (Komisyon Sonrası Net):</strong> <strong style="color:#fcd34d;">+${base.outperformancePnl} (+%${base.outperformancePct})</strong>`;
@@ -1291,6 +1304,39 @@
         `• <strong>Otonom Optimizatör Önerisi:</strong> Mod: <code>${rec.strategyMode}</code> | Giriş %B≤<code>${rec.aggrEntryMaxPercentB}</code> | İzSüren: <code>%${rec.trailActivationPct}/%${rec.trailDistancePct}</code> | TP: <code>%${rec.takeProfitPct}</code> | SL: <code>%${rec.stopLossPct}</code> | Bileşik Kasa: <code>%${Math.round((rec.cashFraction || 0.9) * 100)}</code> ` +
         `<button class="green" onclick="applyTournamentRecommendedConfig('${rec.strategyMode || 'agresif'}', ${rec.takeProfitPct || 1.65}, ${rec.stopLossPct || 0.72})" style="padding:3px 9px;font-size:11px;margin-left:6px;">⚡ Şampiyon Ayarı Otonom Motora Uygula</button><br/>` +
         `<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(245,158,11,0.25);">${boardLines}</div>`;
+    }
+
+    function renderWalkForwardBox(wf) {
+      const box = document.getElementById("traderWalkForwardBox");
+      if (!box || !wf) return;
+      box.style.display = "block";
+      const isRes = wf.inSample || {};
+      const oos = wf.outOfSample || {};
+      const baseOos = wf.baselineOutOfSample || {};
+      const jm = oos.journalMetrics || {};
+      const vp = wf.vwapAndPivots || {};
+      const regimes = (wf.regimesDetected || []).join(" → ");
+      box.innerHTML =
+        `<strong>🔬 Çoklu-Rejim Walk-Forward Doğrulama &amp; VWAP/Pivot (${wf.symbol} • ${wf.candlesCount} Mum | IS:${wf.inSampleBars} / OOS:${wf.outOfSampleBars} • Mod:${wf.strategyMode}):</strong><br/>` +
+        `• <strong>Rejim Geçişi:</strong> <code>${regimes || "-"}</code> | <strong>Durum:</strong> <strong style="color:${wf.walkForwardPassed ? "#6ee7b7" : "#fca5a5"};">${wf.walkForwardPassed ? "BAŞARILI ✅" : "RİSKLİ ⚠️"}</strong> (Overfit Skoru: <strong>${wf.overfitScore}</strong>)<br/>` +
+        `• <strong>In-Sample Optimizasyon:</strong> Net: ${isRes.netPnl >= 0 ? "+" : ""}${isRes.netPnl} (%${isRes.netPnlPct}) | Kazanma: %${isRes.winRatePct} (${isRes.wins}K/${isRes.losses}Z, MaxDD:%${isRes.maxDrawdownPct})<br/>` +
+        `• <strong>Out-of-Sample (Görülmeyen Veri):</strong> Net: <strong style="color:#6ee7b7;">${oos.netPnl >= 0 ? "+" : ""}${oos.netPnl} (%${oos.netPnlPct})</strong> | Kazanma: %${oos.winRatePct} (${oos.wins}K/${oos.losses}Z, PF:${jm.profitFactor ?? oos.profitFactor}, Payoff:${jm.payoffRatio ?? 0}, Beklenti:${jm.expectancyPerTrade ?? 0}, Sharpe:${jm.sharpeProxy ?? 0}, MaxDD:%${oos.maxDrawdownPct})<br/>` +
+        `• <strong>Baseline OOS vs Üstünlük:</strong> Baseline Net: ${baseOos.netPnl >= 0 ? "+" : ""}${baseOos.netPnl} (%${baseOos.netPnlPct}) | Ekstra OOS Üstünlük: <strong style="color:#fcd34d;">+${wf.outperformanceOosPnl} (+%${wf.outperformanceOosPct})</strong><br/>` +
+        `• <strong>VWAP &amp; Klasik Pivotlar:</strong> VWAP: <code>${vp.vwap}</code> (%${vp.vwapDistPct}) | Pivot: <code>${vp.pivot}</code> | Destekler: S1=<code>${vp.s1}</code>, S2=<code>${vp.s2}</code> | Dirençler: R1=<code>${vp.r1}</code>, R2=<code>${vp.r2}</code>`;
+    }
+
+    async function runTraderWalkForward() {
+      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
+      const strategyMode = document.getElementById("traderStrategySelect").value || "agresif";
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "walk_forward", symbol, strategyMode, bars: 160 })
+      });
+      const data = await res.json();
+      renderWalkForwardBox(data);
+      showToast(data.message || "Walk-Forward doğrulama tamamlandı");
+      loadTraderDashboard();
     }
 
     async function applyTournamentRecommendedConfig(strategyMode, takeProfitPct, stopLossPct) {
