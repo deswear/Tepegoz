@@ -12,6 +12,7 @@ const { createStaticCache } = require("./src/api/static-cache");
 const { createSecurityGuard } = require("./src/api/security");
 const { createRouter } = require("./src/api/router");
 const { createTraderService } = require("./src/services/trader-service");
+const { createAgentOps } = require("./src/services/agent-ops");
 
 const DEFAULT_PLUGINS = [
   {
@@ -380,11 +381,14 @@ function createApp(options = {}) {
           ? { ok: true, message: `Not kasasına kaydedildi: "${n.text}"`, note: n }
           : { ok: false, message: "Boş not." };
       }
-      case "trader_status": return { ok: true, message: traderService ? traderService.getFormattedReport() : "Hazir degil." };
+      case "trader_status": return { ok: true, message: traderService ? traderService.getFormattedReport() : "Hazir degil.", sampleData: traderService ? traderService.isPaperMode() : true };
       case "trader_buy": return traderService ? await traderService.manualBuy(payload.symbol, payload.amount) : { ok: false, message: "Kapali." };
       case "trader_sell": return traderService ? await traderService.manualSell(payload.symbol) : { ok: false, message: "Kapali." };
       case "trader_toggle": return traderService ? traderService.setAutoTrade(payload.enabled) : { ok: false, message: "Kapali." };
       case "trader_add_coin": return traderService ? await traderService.addSymbol(payload.symbol) : { ok: false, message: "Kapali." };
+      case "trader_reset_paper": return traderService ? traderService.resetPaperAccount() : { ok: false, message: "Kapali." };
+      case "ops_run_command": return agentOps ? await agentOps.runSafeCommand(payload.command || payload.cmd) : { ok: false, message: "Agent ops hazir degil." };
+      case "ops_check_url": return agentOps ? await agentOps.checkEndpointHealth(payload.url) : { ok: false, message: "Agent ops hazir degil." };
       case "status_voice_report": {
         const tel = systemMonitor.getSystemTelemetry(activePort);
         const activeAlarmsCount = alarms.filter((a) => a.enabled).length;
@@ -536,6 +540,8 @@ function createApp(options = {}) {
     }
   }
 
+  let agentOps = null;
+
   function initState() {
     if (initialized) return;
     initialized = true;
@@ -574,6 +580,7 @@ function createApp(options = {}) {
     });
 
     traderService = createTraderService({ dataDir, storage, eventBus, speechQueue, addAutopilotLog });
+    agentOps = createAgentOps({ addAutopilotLog, eventBus });
     staticCache = createStaticCache(indexFile);
 
     brainRef = createAiBrain({
@@ -592,6 +599,8 @@ function createApp(options = {}) {
       speechQueue,
       notesService,
       securityGuard,
+      traderService,
+      agentOps,
       getBrain: () => brainRef,
       getActivePort: () => activePort,
       getAutopilotLog: () => autopilotLog,

@@ -37,7 +37,7 @@ function isAllowedOrigin(req) {
   try {
     const parsed = new URL(origin);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    return parsed.host === host;
+    return parsed.host.toLowerCase() === host.toLowerCase();
   } catch {
     return false;
   }
@@ -47,6 +47,10 @@ function extractCredential(req) {
   const headerPin = req?.headers?.["x-argus-pin"];
   if (typeof headerPin === "string" && headerPin.trim()) {
     return headerPin.trim();
+  }
+  const headerToken = req?.headers?.["x-argus-token"];
+  if (typeof headerToken === "string" && headerToken.trim()) {
+    return headerToken.trim();
   }
   const auth = req?.headers?.authorization;
   if (typeof auth === "string" && auth.toLowerCase().startsWith("bearer ")) {
@@ -82,7 +86,7 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
 
   function verifyPin(pin) {
     if (!state.pinHash || !state.pinSalt) return false;
-    if (typeof pin !== "string" || !pin) return false;
+    if (typeof pin !== "string" || !pin || pin.length > 128) return false;
     const candidate = hashPin(pin, state.pinSalt);
     return safeEqualHex(candidate, state.pinHash);
   }
@@ -121,7 +125,7 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
   function isCredentialValid(req) {
     const cred = extractCredential(req);
     if (!cred) return false;
-    return verifyPin(cred) || verifyToken(cred);
+    return verifyToken(cred) || verifyPin(cred);
   }
 
   function authorizeRequest(req, pathname) {

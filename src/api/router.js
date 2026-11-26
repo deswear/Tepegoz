@@ -22,6 +22,14 @@ const VALID_RUN_ACTIONS = new Set([
   "capture_clipboard",
   "save_note",
   "status_voice_report",
+  "trader_status",
+  "trader_buy",
+  "trader_sell",
+  "trader_toggle",
+  "trader_add_coin",
+  "trader_reset_paper",
+  "ops_run_command",
+  "ops_check_url",
 ]);
 
 class HttpError extends Error {
@@ -129,6 +137,8 @@ function createRouter(deps) {
     speechQueue,
     notesService,
     securityGuard,
+    traderService,
+    agentOps,
     getBrain,
     getActivePort,
     getAutopilotLog,
@@ -177,6 +187,8 @@ function createRouter(deps) {
             "src/services/system-monitor.js (Hızlı Tasklist & EmptyWorkingSet)",
             "src/services/speech-queue.js (FIFO Ses Sentezleme Kuyruğu)",
             "src/services/automation.js (Windows & Dosya Otomasyonu)",
+            "src/services/trader-service.js (Binance Spot & Paper Trader)",
+            "src/services/agent-ops.js (Güvenli Sistem & Endpoint Denetimi)",
             "src/ai/brain.js (Çoklu AI & Dijital İkiz Beyni)",
           ],
           eventBus: eventBus.getStats(),
@@ -193,6 +205,10 @@ function createRouter(deps) {
         const tel = systemMonitor.getSystemTelemetry(getActivePort());
         const aiCfg = brain.getAiConfig();
         const twin = brain.getTwinProfile();
+        const traderStatus =
+          traderService && typeof traderService.getStatus === "function"
+            ? traderService.getStatus()
+            : null;
         sendJson(res, 200, {
           ok: true,
           ...tel,
@@ -206,8 +222,47 @@ function createRouter(deps) {
             ? "Yerel Ollama"
             : "Bulut AI (Hızlı)",
           twinName: twin.assistantName,
+          trader: traderStatus
+            ? {
+                paperMode: traderStatus.paperMode,
+                sampleData: traderStatus.sampleData,
+                enabled: traderStatus.enabled,
+                summary: traderStatus.summary,
+              }
+            : null,
           serverTime: new Date().toISOString(),
         });
+      },
+    },
+    "/api/trader": {
+      GET: async (_req, res) => {
+        if (!traderService || typeof traderService.getStatus !== "function") {
+          throw new HttpError(503, "Trader servisi hazır değil.");
+        }
+        sendJson(res, 200, traderService.getStatus());
+      },
+      POST: async (req, res) => {
+        if (!traderService) {
+          throw new HttpError(503, "Trader servisi hazır değil.");
+        }
+        const body = await readJsonBody(req);
+        const action = typeof body.action === "string" ? body.action.trim() : "";
+        let result;
+        if (action === "buy") result = await traderService.manualBuy(body.symbol, body.amount);
+        else if (action === "sell") result = await traderService.manualSell(body.symbol);
+        else if (action === "toggle") result = traderService.setAutoTrade(body.enabled);
+        else if (action === "add") result = await traderService.addSymbol(body.symbol);
+        else if (action === "reset_paper") result = traderService.resetPaperAccount();
+        else if (action === "report") result = { ok: true, message: traderService.getFormattedReport(), sampleData: traderService.isPaperMode() };
+        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|report).");
+        sendJson(res, 200, result);
+      },
+    },
+    "/api/ops/health": {
+      POST: async (req, res) => {
+        if (!agentOps) throw new HttpError(503, "Agent ops hazır değil.");
+        const body = await readJsonBody(req);
+        sendJson(res, 200, await agentOps.checkEndpointHealth(body.url));
       },
     },
     "/api/processes": {

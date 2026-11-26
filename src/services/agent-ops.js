@@ -4,12 +4,14 @@ const BLOCKED_RE = /(\bformat\b|\bdiskpart\b|\bshutdown\b|\brestart-computer\b|r
 
 function createAgentOps({ addAutopilotLog, eventBus }) {
   function pushResult(title, detail) {
-    addAutopilotLog(title, detail);
-    eventBus.broadcast("proactive_nudge", {
-      id: "ops_" + Date.now(),
-      time: new Date().toLocaleTimeString("tr-TR"),
-      message: title + ": " + detail
-    });
+    if (typeof addAutopilotLog === "function") addAutopilotLog(title, detail);
+    if (eventBus && typeof eventBus.broadcast === "function") {
+      eventBus.broadcast("proactive_nudge", {
+        id: "ops_" + Date.now(),
+        time: new Date().toLocaleTimeString("tr-TR"),
+        message: title + ": " + detail
+      });
+    }
   }
 
   function runSafeCommand(command) {
@@ -17,6 +19,13 @@ function createAgentOps({ addAutopilotLog, eventBus }) {
     if (!cmd) return Promise.resolve({ ok: false, message: "Bos komut." });
     if (BLOCKED_RE.test(cmd)) {
       return Promise.resolve({ ok: false, message: "Guvenlik kilidi: Yikici sistem komutlari engellendi." });
+    }
+    if (process.env.ARGUS_AGENT_OPS !== "1") {
+      return Promise.resolve({
+        ok: false,
+        message: "Agent ops kapalı. Açmak için ARGUS_AGENT_OPS=1 ayarla.",
+        sampleData: true,
+      });
     }
     return new Promise((resolve) => {
       exec(cmd, { timeout: 10000, windowsHide: true, maxBuffer: 512 * 1024 }, (err, stdout, stderr) => {
@@ -53,4 +62,5 @@ function createAgentOps({ addAutopilotLog, eventBus }) {
   return { runSafeCommand, checkEndpointHealth };
 }
 
-module.exports = { createAgentOps };
+module.exports = { createAgentOps, BLOCKED_RE };
+

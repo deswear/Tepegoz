@@ -76,7 +76,7 @@ function createAiBrain({ baseDir, getLiveContextSummary, executeCodeword, handle
     const phrases = (twinProfile.catchphrases || []).join(" | ");
     const samples = (twinProfile.learnedSamples || []).slice(0, 6).map((s) => `"${s}"`).join(", ");
     const facts = (twinProfile.personalFacts || []).slice(0, 8).join("; ");
-    const roastRule = false && twinProfile.roastMode
+    const roastRule = twinProfile.roastMode
       ? "DOBRA & GAZ VEREN KANKA MODU AÇIK: Bilgisayarın RAM'i şişmişse, 12+ saattir kapanmamışsa veya İndirilenler klasörü dağınıksa tatlı-sert esprili takıl (roast at) ve motive edici gaz ver! "
       : "";
     return (
