@@ -28,6 +28,8 @@ const VALID_RUN_ACTIONS = new Set([
   "trader_toggle",
   "trader_add_coin",
   "trader_reset_paper",
+  "trader_set_strategy",
+  "trader_backtest",
   "ops_run_command",
   "ops_check_url",
 ]);
@@ -227,6 +229,8 @@ function createRouter(deps) {
                 paperMode: traderStatus.paperMode,
                 sampleData: traderStatus.sampleData,
                 enabled: traderStatus.enabled,
+                strategyMode: traderStatus.strategyMode,
+                regimeSummary: traderStatus.regimeSummary,
                 summary: traderStatus.summary,
               }
             : null,
@@ -252,9 +256,11 @@ function createRouter(deps) {
         else if (action === "sell") result = await traderService.manualSell(body.symbol);
         else if (action === "toggle") result = traderService.setAutoTrade(body.enabled);
         else if (action === "add") result = await traderService.addSymbol(body.symbol);
-        else if (action === "reset_paper") result = traderService.resetPaperAccount();
+        else if (action === "reset_paper") result = traderService.resetPaperAccount(body.startingCashTry);
+        else if (action === "set_strategy" || action === "strategy") result = traderService.setStrategyMode(body.strategyMode || body.mode, body);
+        else if (action === "backtest") result = await traderService.backtestSymbol(body.symbol, body);
         else if (action === "report") result = { ok: true, message: traderService.getFormattedReport(), sampleData: traderService.isPaperMode() };
-        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|report).");
+        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|report).");
         sendJson(res, 200, result);
       },
     },

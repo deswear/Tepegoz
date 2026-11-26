@@ -429,6 +429,75 @@
       </div>
     </div>
 
+    <!-- 4.5 Argus Autonomous Trader & Sideways Market Profit Maximization Dashboard -->
+    <div class="card" style="border-color:rgba(16,185,129,0.5);">
+      <h2>
+        <span>📈 ARGUS OTONOM TRADER — YATAY PİYASA (RANGE / GRID / BB) KAR MAKSİMİZASYON MOTORU</span>
+        <div class="row">
+          <span class="badge" id="traderModeBadge">ÖRNEK / PAPER</span>
+          <span class="pill" id="traderAutoBadge">Otonom: AKTİF</span>
+          <button onclick="loadTraderDashboard()" style="padding:4px 10px;font-size:11px;">Yenile</button>
+        </div>
+      </h2>
+
+      <div class="stat-row">
+        <div class="stat">
+          <div class="stat-label">Cüzdan (TRY / USDT)</div>
+          <div class="stat-val" id="traderWalletStat">TRY 5000 / $250</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Skor &amp; Net Kâr/Zarar</div>
+          <div class="stat-val" id="traderScoreStat">0K / 0Z (0.00)</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Piyasa Rejimi (ADX / BB Genişliği)</div>
+          <div class="stat-val" id="traderRegimeStat">YATAY_RANGE</div>
+        </div>
+      </div>
+
+      <div class="row" style="align-items:center;">
+        <select id="traderStrategySelect" style="flex:1;min-width:210px;">
+          <option value="auto">🤖 Otomatik Rejim Algılayıcı (Yatayda BB/Grid • Trendde Momentum)</option>
+          <option value="range_scalp">🎯 Yatay Kanal BB + StochRSI Mean-Reversion Scalp</option>
+          <option value="grid">🕸️ Dinamik 5-Kademe Bollinger / ATR Grid</option>
+          <option value="trend">🚀 ADX + EMA Trend Takip</option>
+        </select>
+        <button class="primary" onclick="changeTraderStrategy()">Strateji Uygula</button>
+        <button class="amber" onclick="runTraderBacktest()">🧪 Yatay Piyasa Backtest &amp; Kar Simülasyonu</button>
+        <button onclick="toggleTraderAuto()" id="traderToggleBtn">Otonom Aç/Kapat</button>
+        <button class="danger" onclick="resetTraderPaper()">Örnek Kasayı Sıfırla</button>
+      </div>
+
+      <div class="row" style="align-items:center;">
+        <input type="text" id="traderSymbolInput" placeholder="Sembol (ör. DOGETRY, XRPTRY, SOLUSDT)" value="DOGETRY" style="width:170px;" />
+        <input type="number" id="traderAmountInput" placeholder="Tutar (TRY/USDT)" value="100" style="width:140px;" />
+        <button class="green" onclick="manualTraderBuy()">Manuel Al</button>
+        <button class="danger" onclick="manualTraderSell()">Manuel Sat</button>
+        <button onclick="addTraderWatchSymbol()">+ Radara Ekle</button>
+      </div>
+
+      <div id="traderBacktestBox" style="display:none;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.4);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
+
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
+          <thead>
+            <tr style="border-bottom:1px solid var(--border);color:var(--muted);">
+              <th style="padding:6px;">Parite</th>
+              <th style="padding:6px;">Fiyat</th>
+              <th style="padding:6px;">Rejim / Strateji</th>
+              <th style="padding:6px;">ADX</th>
+              <th style="padding:6px;">RSI / StochK</th>
+              <th style="padding:6px;">BB %B &amp; Bantlar</th>
+              <th style="padding:6px;">ATR%</th>
+              <th style="padding:6px;">Grid Al / Sat</th>
+              <th style="padding:6px;">Sinyal</th>
+            </tr>
+          </thead>
+          <tbody id="traderRadarTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
     <!-- 5. System Architecture & Micro-Kernel Telemetry (v6) -->
     <div class="card" style="border-color:rgba(56,189,248,0.4);">
       <h2>
@@ -1118,6 +1187,151 @@
       } catch {}
     }
     loadArchitecture();
+
+    let currentTraderEnabled = true;
+    async function loadTraderDashboard() {
+      try {
+        const res = await fetch("/api/trader");
+        if (!res.ok) return;
+        const t = await res.json();
+        currentTraderEnabled = Boolean(t.enabled);
+        document.getElementById("traderModeBadge").textContent = t.paperMode ? "ÖRNEK / PAPER MOD" : "CANLI BINANCE";
+        document.getElementById("traderAutoBadge").textContent = "Otonom: " + (t.enabled ? "AKTİF" : "DURAKLATILDI");
+        document.getElementById("traderWalletStat").textContent =
+          `TRY ${(t.wallet?.TRY || 0).toFixed(2)} / $${(t.wallet?.USDT || 0).toFixed(2)}`;
+        const st = t.stats || { wins: 0, losses: 0, netPnl: 0 };
+        document.getElementById("traderScoreStat").textContent =
+          `${st.wins}K / ${st.losses}Z (${st.netPnl >= 0 ? "+" : ""}${st.netPnl})`;
+        const reg = t.regimeSummary || {};
+        document.getElementById("traderRegimeStat").textContent =
+          `${reg.dominantRegime || "YATAY_RANGE"} (ADX:${reg.avgAdx || 15} | BB%:${reg.avgBandwidthPct || 1.2})`;
+        const sel = document.getElementById("traderStrategySelect");
+        if (sel && t.strategyMode) sel.value = t.strategyMode;
+
+        const tbody = document.getElementById("traderRadarTableBody");
+        if (tbody) {
+          tbody.innerHTML = (t.market || []).map(m => {
+            const bbText = m.bb
+              ? `%B:${m.bb.percentB} (${m.bb.lower} / ${m.bb.middle} / ${m.bb.upper} | BW:%${m.bb.bandwidthPct})`
+              : "-";
+            const gridText = m.grid ? `Al≤${m.grid.buyZoneMax} / Sat≥${m.grid.sellZoneMin}` : "-";
+            return `<tr style="border-bottom:1px solid rgba(30,44,68,0.6);">
+              <td style="padding:6px;font-weight:700;color:#fff;">${m.symbol}</td>
+              <td style="padding:6px;">${m.price ?? "-"}</td>
+              <td style="padding:6px;"><span class="badge">${m.regime || "YATAY_RANGE"} • ${m.activeStrategy || "auto"}</span></td>
+              <td style="padding:6px;">${m.adx ?? "-"}</td>
+              <td style="padding:6px;">${m.rsi ?? "-"} / ${m.stochK ?? "-"}</td>
+              <td style="padding:6px;font-size:11px;">${bbText}</td>
+              <td style="padding:6px;">%${m.atrPct ?? "-"}</td>
+              <td style="padding:6px;font-size:11px;">${gridText}</td>
+              <td style="padding:6px;font-weight:700;color:${String(m.signal || "").startsWith("AL_") ? "#6ee7b7" : "#cbd5e1"};">${m.signal || "BEKLE"}</td>
+            </tr>`;
+          }).join("");
+        }
+
+        if (t.lastBacktest) renderBacktestBox(t.lastBacktest);
+      } catch {}
+    }
+
+    function renderBacktestBox(bt) {
+      const box = document.getElementById("traderBacktestBox");
+      if (!box || !bt) return;
+      box.style.display = "block";
+      const base = bt.baselineComparison || {};
+      box.innerHTML =
+        `<strong>🧪 Yatay Piyasa Backtest Sonucu (${bt.symbol} • ${bt.candlesCount} Mum • Strateji: ${bt.strategyMode}):</strong><br/>` +
+        `• <strong>Yeni Yatay Piyasa Motoru (BB+Grid+StochRSI):</strong> Net Kâr: <strong style="color:#6ee7b7;">${bt.netPnl >= 0 ? "+" : ""}${bt.netPnl} (%${bt.netPnlPct})</strong> | Kazanma Oranı: <strong>%${bt.winRatePct}</strong> (${bt.wins}K / ${bt.losses}Z, Toplam: ${bt.totalTrades} işlem, MaxDD: %${bt.maxDrawdownPct})<br/>` +
+        `• <strong>Eski Baseline Strateji:</strong> Net Kâr: ${base.netPnl >= 0 ? "+" : ""}${base.netPnl} (%${base.netPnlPct}) | Kazanma Oranı: %${base.winRatePct} (${base.wins}K / ${base.losses}Z)<br/>` +
+        `• <strong>Yatay Piyasa Ekstra Kâr Üstünlüğü (Komisyon Sonrası Net):</strong> <strong style="color:#fcd34d;">+${base.outperformancePnl} (+%${base.outperformancePct})</strong>`;
+    }
+
+    async function changeTraderStrategy() {
+      const strategyMode = document.getElementById("traderStrategySelect").value;
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set_strategy", strategyMode })
+      });
+      const data = await res.json();
+      showToast(data.message || "Strateji güncellendi");
+      loadTraderDashboard();
+    }
+
+    async function runTraderBacktest() {
+      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
+      const strategyMode = document.getElementById("traderStrategySelect").value || "auto";
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "backtest", symbol, strategyMode, regime: "sideways" })
+      });
+      const data = await res.json();
+      renderBacktestBox(data);
+      showToast(data.message || "Backtest tamamlandı");
+      loadTraderDashboard();
+    }
+
+    async function toggleTraderAuto() {
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "toggle", enabled: !currentTraderEnabled })
+      });
+      const data = await res.json();
+      showToast(data.message || "Otonom durum değişti");
+      loadTraderDashboard();
+    }
+
+    async function resetTraderPaper() {
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset_paper" })
+      });
+      const data = await res.json();
+      showToast(data.message || "Örnek kasa sıfırlandı");
+      loadTraderDashboard();
+    }
+
+    async function manualTraderBuy() {
+      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
+      const amount = Number(document.getElementById("traderAmountInput").value) || 100;
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "buy", symbol, amount })
+      });
+      const data = await res.json();
+      showToast(data.message || "Alım tamam");
+      loadTraderDashboard();
+    }
+
+    async function manualTraderSell() {
+      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "sell", symbol })
+      });
+      const data = await res.json();
+      showToast(data.message || "Satış tamam");
+      loadTraderDashboard();
+    }
+
+    async function addTraderWatchSymbol() {
+      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "add", symbol })
+      });
+      const data = await res.json();
+      showToast(data.message || "Radara eklendi");
+      loadTraderDashboard();
+    }
+
+    loadTraderDashboard();
+    setInterval(() => { if (!document.hidden && !isEcoSleeping) loadTraderDashboard(); }, 20000);
 
     // Zero-CPU Eco Mode: auto-sleep duplicate/background tabs & connect lightweight SSE only in active tab
     (function initEcoAndSse() {

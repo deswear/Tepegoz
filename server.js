@@ -386,7 +386,9 @@ function createApp(options = {}) {
       case "trader_sell": return traderService ? await traderService.manualSell(payload.symbol) : { ok: false, message: "Kapali." };
       case "trader_toggle": return traderService ? traderService.setAutoTrade(payload.enabled) : { ok: false, message: "Kapali." };
       case "trader_add_coin": return traderService ? await traderService.addSymbol(payload.symbol) : { ok: false, message: "Kapali." };
-      case "trader_reset_paper": return traderService ? traderService.resetPaperAccount() : { ok: false, message: "Kapali." };
+      case "trader_reset_paper": return traderService ? traderService.resetPaperAccount(payload.startingCashTry) : { ok: false, message: "Kapali." };
+      case "trader_set_strategy": return traderService ? traderService.setStrategyMode(payload.strategyMode || payload.mode, payload) : { ok: false, message: "Kapali." };
+      case "trader_backtest": return traderService ? await traderService.backtestSymbol(payload.symbol, payload) : { ok: false, message: "Kapali." };
       case "ops_run_command": return agentOps ? await agentOps.runSafeCommand(payload.command || payload.cmd) : { ok: false, message: "Agent ops hazir degil." };
       case "ops_check_url": return agentOps ? await agentOps.checkEndpointHealth(payload.url) : { ok: false, message: "Agent ops hazir degil." };
       case "status_voice_report": {

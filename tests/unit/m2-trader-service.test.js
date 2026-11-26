@@ -8,7 +8,21 @@ const os = require("node:os");
 const path = require("node:path");
 
 const storage = require("../../src/core/storage");
-const { createTraderService, calcRsi, calcEma, buildSampleKlines } = require("../../src/services/trader-service");
+const {
+  createTraderService,
+  calcRsi,
+  calcEma,
+  calcBollingerBands,
+  calcAtr,
+  calcKeltnerChannels,
+  calcAdx,
+  calcStochRsi,
+  calcGridLevels,
+  detectMarketRegime,
+  buildSampleKlines,
+  buildSidewaysKlines,
+  runBacktest,
+} = require("../../src/services/trader-service");
 const { createAgentOps, BLOCKED_RE } = require("../../src/services/agent-ops");
 const { createApp } = require("../../server");
 
@@ -56,7 +70,7 @@ function httpReq(port, method, reqPath, body = null, headers = {}) {
   });
 }
 
-describe("M10: Trader service (paper/sample), /api/trader & agent-ops", () => {
+describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/trader & agent-ops", () => {
   let tmpDir;
   let prevKey;
   let prevSecret;
@@ -81,17 +95,104 @@ describe("M10: Trader service (paper/sample), /api/trader & agent-ops", () => {
     }
   });
 
-  it("calcRsi/calcEma and sample klines are deterministic helpers", () => {
-    const rows = buildSampleKlines("SOLUSDT", 40);
-    assert.equal(rows.length, 40);
+  it("calcRsi/calcEma and new technical indicators (BB, ATR, Keltner, ADX, StochRSI, Grid) compute accurately", () => {
+    const rows = buildSidewaysKlines("DOGETRY", 60);
+    assert.equal(rows.length, 60);
     const closes = rows.map((r) => Number(r[4]));
+
     const rsi = calcRsi(closes, 14);
     const ema = calcEma(closes, 9);
     assert.ok(rsi >= 0 && rsi <= 100);
     assert.ok(Number.isFinite(ema) && ema > 0);
+
+    const bb = calcBollingerBands(closes, 20, 2);
+    assert.ok(bb.upper > bb.middle && bb.middle > bb.lower);
+    assert.ok(bb.bandwidthPct > 0);
+    assert.ok(Number.isFinite(bb.percentB));
+
+    const atrObj = calcAtr(rows, 14);
+    assert.ok(atrObj.atr > 0 && atrObj.atrPct > 0);
+
+    const kc = calcKeltnerChannels(rows, 20, 1.5);
+    assert.ok(kc.upper > kc.middle && kc.middle > kc.lower);
+
+    const adxObj = calcAdx(rows, 14);
+    assert.ok(adxObj.adx >= 0 && adxObj.adx <= 100);
+    assert.ok(adxObj.plusDi >= 0 && adxObj.minusDi >= 0);
+
+    const stoch = calcStochRsi(closes, 14, 14);
+    assert.ok(stoch.k >= 0 && stoch.k <= 100);
+    assert.ok(stoch.d >= 0 && stoch.d <= 100);
+
+    const grid = calcGridLevels(bb, atrObj.atr, 5);
+    assert.equal(grid.levels.length, 5);
+    assert.ok(grid.rangeHigh > grid.mid && grid.mid > grid.rangeLow);
+    assert.ok(grid.buyZoneMax > grid.rangeLow && grid.sellZoneMin < grid.rangeHigh);
   });
 
-  it("starts in paper/sample mode without Binance keys and can buy/sell paper", async () => {
+  it("detectMarketRegime classifies sideways range-bound vs strong uptrend vs downtrend vs squeeze", () => {
+    const sidewaysRows = buildSidewaysKlines("DOGETRY", 80);
+    const regSide = detectMarketRegime(sidewaysRows);
+    assert.equal(regSide.isSideways, true);
+    assert.ok(regSide.regime === "YATAY_RANGE" || regSide.regime === "SIKISMA_SQUEEZE");
+    assert.ok(regSide.recommendedStrategy === "range_scalp" || regSide.recommendedStrategy === "grid");
+
+    // Strong Uptrend synthetic rows
+    const upRows = [];
+    for (let i = 0; i < 60; i++) {
+      const open = 10 + i * 0.25;
+      const close = open + 0.22;
+      upRows.push([Date.now() + i * 60000, String(open), String(close + 0.05), String(open - 0.02), String(close), "1500"]);
+    }
+    const regUp = detectMarketRegime(upRows);
+    assert.equal(regUp.regime, "TREND_YUKARI");
+    assert.equal(regUp.isSideways, false);
+    assert.equal(regUp.recommendedStrategy, "trend");
+
+    // Strong Downtrend synthetic rows
+    const downRows = [];
+    for (let i = 0; i < 60; i++) {
+      const open = 30 - i * 0.25;
+      const close = open - 0.22;
+      downRows.push([Date.now() + i * 60000, String(open), String(open + 0.02), String(close - 0.05), String(close), "1500"]);
+    }
+    const regDown = detectMarketRegime(downRows);
+    assert.equal(regDown.regime, "TREND_ASAGI");
+    assert.equal(regDown.isSideways, false);
+    assert.equal(regDown.recommendedStrategy, "defensive");
+
+    // Tight Squeeze synthetic rows (extremely small oscillation inside wide high-low ATR Keltner channel)
+    const sqRows = [];
+    for (let i = 0; i < 50; i++) {
+      const c = 10 + (i % 2 === 0 ? 0.005 : -0.005);
+      sqRows.push([Date.now() + i * 60000, "10.000", "10.120", "9.880", String(c), "1000"]);
+    }
+    const regSq = detectMarketRegime(sqRows);
+    assert.equal(regSq.isSqueeze, true);
+    assert.equal(regSq.regime, "SIKISMA_SQUEEZE");
+    assert.equal(regSq.isSideways, true);
+  });
+
+  it("runBacktest proves enhanced sideways strategy outperforms baseline in net PnL and win rate after fees", () => {
+    const klines = buildSidewaysKlines("DOGETRY", 140);
+    const bt = runBacktest(klines, { symbol: "DOGETRY", strategyMode: "auto", initialCapital: 5000 });
+
+    assert.equal(bt.symbol, "DOGETRY");
+    assert.equal(bt.candlesCount, 140);
+    assert.ok(bt.totalTrades >= 3, `Expected >= 3 trades in sideways market, got ${bt.totalTrades}`);
+    assert.ok(bt.netPnl > 0, `Expected positive netPnl after fees, got ${bt.netPnl}`);
+    assert.ok(
+      bt.netPnl > bt.baselineComparison.netPnl,
+      `Expected enhanced netPnl (${bt.netPnl}) > baseline (${bt.baselineComparison.netPnl})`
+    );
+    assert.ok(
+      bt.winRatePct > bt.baselineComparison.winRatePct,
+      `Expected enhanced winRatePct (${bt.winRatePct}%) > baseline (${bt.baselineComparison.winRatePct}%)`
+    );
+    assert.ok(bt.baselineComparison.outperformancePnl > 0);
+  });
+
+  it("starts in paper/sample mode, supports setStrategyMode & backtestSymbol, and can buy/sell paper", async () => {
     const logs = [];
     const bus = { broadcast() {} };
     const trader = createTraderService({
@@ -106,7 +207,24 @@ describe("M10: Trader service (paper/sample), /api/trader & agent-ops", () => {
     const status = trader.getStatus();
     assert.equal(status.paperMode, true);
     assert.equal(status.sampleData, true);
+    assert.equal(status.strategyMode, "auto");
+    assert.ok(status.regimeSummary);
     assert.match(status.summary, /ÖRNEK|sample/i);
+
+    for (const mode of ["range_scalp", "grid", "trend", "auto"]) {
+      const modeRes = trader.setStrategyMode(mode, { takeProfitPct: 1.2, stopLossPct: 0.8 });
+      assert.equal(modeRes.ok, true);
+      assert.equal(modeRes.strategyMode, mode);
+    }
+    const badMode = trader.setStrategyMode("invalid_mode");
+    assert.equal(badMode.ok, false);
+
+    const btRes = await trader.backtestSymbol("DOGETRY", { limit: 120, regime: "sideways" });
+    assert.equal(btRes.ok, true);
+    assert.ok(btRes.netPnl > 0);
+    assert.ok(btRes.netPnl > btRes.baselineComparison.netPnl);
+    assert.ok(btRes.winRatePct > btRes.baselineComparison.winRatePct);
+    assert.ok(trader.getStatus().lastBacktest);
 
     const buy = await trader.manualBuy("DOGETRY", 50);
     assert.equal(buy.ok, true);
@@ -125,7 +243,7 @@ describe("M10: Trader service (paper/sample), /api/trader & agent-ops", () => {
     assert.equal(trader.getStatus().positions.length, 0);
   });
 
-  it("exposes /api/trader and /api/run trader_* actions over HTTP", async () => {
+  it("exposes /api/trader (set_strategy, backtest, buy, sell) and /api/run trader_* actions over HTTP", async () => {
     const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "argus-m10-http-"));
     const indexFile = path.join(appDir, "index.html");
     fs.writeFileSync(indexFile, "<html><body>ARGUS</body></html>", "utf8");
@@ -146,6 +264,42 @@ describe("M10: Trader service (paper/sample), /api/trader & agent-ops", () => {
       assert.equal(getTrader.status, 200);
       assert.equal(getTrader.json.ok, true);
       assert.equal(getTrader.json.paperMode, true);
+      assert.equal(getTrader.json.strategyMode, "auto");
+      assert.ok(getTrader.json.regimeSummary);
+
+      const postStrategy = await httpReq(port, "POST", "/api/trader", {
+        action: "set_strategy",
+        strategyMode: "range_scalp",
+      });
+      assert.equal(postStrategy.status, 200);
+      assert.equal(postStrategy.json.ok, true);
+      assert.equal(postStrategy.json.strategyMode, "range_scalp");
+
+      const postBacktest = await httpReq(port, "POST", "/api/trader", {
+        action: "backtest",
+        symbol: "DOGETRY",
+        regime: "sideways",
+      });
+      assert.equal(postBacktest.status, 200);
+      assert.equal(postBacktest.json.ok, true);
+      assert.ok(postBacktest.json.netPnl > 0);
+      assert.ok(postBacktest.json.netPnl > postBacktest.json.baselineComparison.netPnl);
+
+      const runSetStrategy = await httpReq(port, "POST", "/api/run", {
+        action: "trader_set_strategy",
+        strategyMode: "grid",
+      });
+      assert.equal(runSetStrategy.status, 200);
+      assert.equal(runSetStrategy.json.ok, true);
+      assert.equal(runSetStrategy.json.strategyMode, "grid");
+
+      const runBacktestRes = await httpReq(port, "POST", "/api/run", {
+        action: "trader_backtest",
+        symbol: "XRPTRY",
+      });
+      assert.equal(runBacktestRes.status, 200);
+      assert.equal(runBacktestRes.json.ok, true);
+      assert.ok(runBacktestRes.json.netPnl > 0);
 
       const postBuy = await httpReq(port, "POST", "/api/trader", { action: "buy", symbol: "DOGETRY", amount: 50 });
       assert.equal(postBuy.status, 200);

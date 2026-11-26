@@ -5,12 +5,16 @@ const crypto = require("crypto");
 const API_BASES = ["https://api.binance.com", "https://api1.binance.com"];
 const USDT_PAIRS = ["SOLUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "PAXGUSDT"];
 const TRY_PAIRS = ["DOGETRY", "XRPTRY", "TRXTRY", "ADATRY", "SOLTRY"];
-// 2026-11-24 düzeltmesi: RSI dip alımları trend karşıtı çalışıp zarar ettirdi, kapatıldı.
+// 2026-11-24 düzeltmesi: Kör RSI dip alımları trend karşıtı çalışıp zarar ettirdiği için kapatıldı;
+// yerine piyasa rejimi (ADX + Bollinger + Keltner + ATR + EMA Eğimi) filtreli yatay kanal / grid stratejisi devrede.
 const DIP_ENTRIES_ENABLED = false;
 // Binance spot standart komisyonu (%0,1); gerçek kâr/zarar buna göre düşülür.
 const TRADE_FEE = 0.001;
+// Çift yönlü komisyon (%0,20) sonrası net pozitif kâr garantisi için minimum brüt kâr eşiği (%0,36 -> net >= +%0,16).
+const MIN_NET_PROFIT_GROSS_PCT = 0.36;
 // Tek işlemde kullanılabilecek nakdin üst sınırı; bir stop tüm bakiyeyi götürmesin.
 const MAX_CASH_FRACTION = 0.5;
+const VALID_STRATEGY_MODES = ["auto", "range_scalp", "grid", "trend"];
 
 // Anahtarsız / örnek mod: sabit başlangıç bakiyesi ve sentetik mumlar.
 const SAMPLE_WALLET = { TRY: 5000, USDT: 250 };
@@ -47,11 +51,406 @@ function calcRsi(closes, period = 14) {
 }
 
 function calcEma(closes, period) {
-  if (!closes || closes.length < period) return closes ? closes[closes.length - 1] : 0;
+  if (!closes || closes.length === 0) return 0;
+  if (closes.length < period) return Number(closes[closes.length - 1] || 0);
   let ema = closes.slice(0, period).reduce((a, b) => a + b, 0) / period;
   const k = 2 / (period + 1);
   for (let i = period; i < closes.length; i++) ema = closes[i] * k + ema * (1 - k);
   return ema;
+}
+
+function calcBollingerBands(closes, period = 20, mult = 2) {
+  if (!Array.isArray(closes) || closes.length === 0) {
+    return { middle: 0, upper: 0, lower: 0, stdDev: 0, bandwidthPct: 0, percentB: 0.5 };
+  }
+  const window = closes.slice(-Math.min(period, closes.length)).map(Number);
+  const len = window.length;
+  const middle = window.reduce((a, b) => a + b, 0) / len;
+  const variance = window.reduce((acc, val) => acc + Math.pow(val - middle, 2), 0) / len;
+  const stdDev = Math.sqrt(variance);
+  const upper = middle + mult * stdDev;
+  const lower = middle - mult * stdDev;
+  const lastClose = Number(closes[closes.length - 1] || middle);
+  const bandwidthPct = middle > 0 ? Number((((upper - lower) / middle) * 100).toFixed(3)) : 0;
+  const percentB = upper > lower ? Number(((lastClose - lower) / (upper - lower)).toFixed(3)) : 0.5;
+  return {
+    middle: Number(middle.toFixed(6)),
+    upper: Number(upper.toFixed(6)),
+    lower: Number(lower.toFixed(6)),
+    stdDev: Number(stdDev.toFixed(6)),
+    bandwidthPct,
+    percentB,
+  };
+}
+
+function calcAtr(rows, period = 14) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { atr: 0, atrPct: 0 };
+  }
+  const trs = [];
+  for (let i = 0; i < rows.length; i++) {
+    const high = Number(rows[i][2]);
+    const low = Number(rows[i][3]);
+    const prevClose = i > 0 ? Number(rows[i - 1][4]) : Number(rows[i][1]);
+    const tr = Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
+    trs.push(tr);
+  }
+  let atr;
+  if (trs.length <= period) {
+    atr = trs.reduce((a, b) => a + b, 0) / trs.length;
+  } else {
+    atr = trs.slice(0, period).reduce((a, b) => a + b, 0) / period;
+    for (let i = period; i < trs.length; i++) {
+      atr = (atr * (period - 1) + trs[i]) / period;
+    }
+  }
+  const lastClose = Number(rows[rows.length - 1][4]) || 0;
+  const atrPct = lastClose > 0 ? Number(((atr / lastClose) * 100).toFixed(3)) : 0;
+  return { atr: Number(atr.toFixed(6)), atrPct };
+}
+
+function calcKeltnerChannels(rows, period = 20, atrMult = 1.5) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { middle: 0, upper: 0, lower: 0 };
+  }
+  const closes = rows.map((r) => Number(r[4]));
+  const middle = calcEma(closes, period);
+  const { atr } = calcAtr(rows, Math.min(14, rows.length));
+  const upper = middle + atrMult * atr;
+  const lower = middle - atrMult * atr;
+  return {
+    middle: Number(middle.toFixed(6)),
+    upper: Number(upper.toFixed(6)),
+    lower: Number(lower.toFixed(6)),
+  };
+}
+
+function calcAdx(rows, period = 14) {
+  if (!Array.isArray(rows) || rows.length < 3) {
+    return { adx: 15, plusDi: 15, minusDi: 15 };
+  }
+  const trList = [];
+  const plusDmList = [];
+  const minusDmList = [];
+  for (let i = 1; i < rows.length; i++) {
+    const high = Number(rows[i][2]);
+    const low = Number(rows[i][3]);
+    const prevHigh = Number(rows[i - 1][2]);
+    const prevLow = Number(rows[i - 1][3]);
+    const prevClose = Number(rows[i - 1][4]);
+
+    const upMove = high - prevHigh;
+    const downMove = prevLow - low;
+    const plusDm = upMove > downMove && upMove > 0 ? upMove : 0;
+    const minusDm = downMove > upMove && downMove > 0 ? downMove : 0;
+    const tr = Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
+
+    trList.push(tr);
+    plusDmList.push(plusDm);
+    minusDmList.push(minusDm);
+  }
+
+  const p = Math.min(period, trList.length);
+  if (p === 0) return { adx: 15, plusDi: 15, minusDi: 15 };
+
+  let smTr = trList.slice(0, p).reduce((a, b) => a + b, 0);
+  let smPlus = plusDmList.slice(0, p).reduce((a, b) => a + b, 0);
+  let smMinus = minusDmList.slice(0, p).reduce((a, b) => a + b, 0);
+
+  const dxList = [];
+  let plusDi = smTr > 0 ? (smPlus / smTr) * 100 : 0;
+  let minusDi = smTr > 0 ? (smMinus / smTr) * 100 : 0;
+  let diSum = plusDi + minusDi;
+  dxList.push(diSum > 0 ? (Math.abs(plusDi - minusDi) / diSum) * 100 : 0);
+
+  for (let i = p; i < trList.length; i++) {
+    smTr = smTr - smTr / p + trList[i];
+    smPlus = smPlus - smPlus / p + plusDmList[i];
+    smMinus = smMinus - smMinus / p + minusDmList[i];
+    plusDi = smTr > 0 ? (smPlus / smTr) * 100 : 0;
+    minusDi = smTr > 0 ? (smMinus / smTr) * 100 : 0;
+    diSum = plusDi + minusDi;
+    dxList.push(diSum > 0 ? (Math.abs(plusDi - minusDi) / diSum) * 100 : 0);
+  }
+
+  let adx;
+  if (dxList.length <= p) {
+    adx = dxList.reduce((a, b) => a + b, 0) / dxList.length;
+  } else {
+    adx = dxList.slice(0, p).reduce((a, b) => a + b, 0) / p;
+    for (let i = p; i < dxList.length; i++) {
+      adx = (adx * (p - 1) + dxList[i]) / p;
+    }
+  }
+
+  return {
+    adx: Number(adx.toFixed(1)),
+    plusDi: Number(plusDi.toFixed(1)),
+    minusDi: Number(minusDi.toFixed(1)),
+  };
+}
+
+function calcStochRsi(closes, rsiPeriod = 14, stochPeriod = 14) {
+  if (!Array.isArray(closes) || closes.length <= rsiPeriod + 2) {
+    const r = calcRsi(closes || [], rsiPeriod);
+    return { k: r, d: r };
+  }
+  const rsiSeries = [];
+  const startIdx = Math.max(rsiPeriod + 1, closes.length - (stochPeriod + 6));
+  for (let i = startIdx; i <= closes.length; i++) {
+    rsiSeries.push(calcRsi(closes.slice(0, i), rsiPeriod));
+  }
+  const kSeries = [];
+  for (let i = 0; i < rsiSeries.length; i++) {
+    const win = rsiSeries.slice(Math.max(0, i - stochPeriod + 1), i + 1);
+    const minR = Math.min(...win);
+    const maxR = Math.max(...win);
+    const kVal = maxR > minR ? ((rsiSeries[i] - minR) / (maxR - minR)) * 100 : 50;
+    kSeries.push(kVal);
+  }
+  const k = kSeries[kSeries.length - 1];
+  const dWin = kSeries.slice(-3);
+  const d = dWin.reduce((a, b) => a + b, 0) / dWin.length;
+  return {
+    k: Number(k.toFixed(1)),
+    d: Number(d.toFixed(1)),
+  };
+}
+
+function calcGridLevels(bb, atr = 0, levelsCount = 5) {
+  const count = Math.max(3, Number(levelsCount) || 5);
+  if (!bb || !(bb.upper > 0)) {
+    return { rangeLow: 0, rangeHigh: 0, mid: 0, step: 0, buyZoneMax: 0, sellZoneMin: 0, levels: [] };
+  }
+  const pad = atr > 0 ? atr * 0.05 : 0;
+  const rangeLow = Number(Math.max(1e-8, bb.lower - pad).toFixed(6));
+  const rangeHigh = Number((bb.upper + pad).toFixed(6));
+  const mid = Number(bb.middle.toFixed(6));
+  const step = count > 1 ? (rangeHigh - rangeLow) / (count - 1) : 0;
+  const levels = [];
+  for (let i = 0; i < count; i++) {
+    levels.push(Number((rangeLow + step * i).toFixed(6)));
+  }
+  const buyZoneMax = Number((rangeLow + step * 1.38).toFixed(6));
+  const sellZoneMin = Number((mid + step * 0.42).toFixed(6));
+  return {
+    rangeLow,
+    rangeHigh,
+    mid,
+    step: Number(step.toFixed(6)),
+    buyZoneMax,
+    sellZoneMin,
+    levels,
+  };
+}
+
+function detectMarketRegime(rows) {
+  if (!Array.isArray(rows) || rows.length < 15) {
+    return {
+      regime: "YATAY_RANGE",
+      isSideways: true,
+      isSqueeze: false,
+      adx: 15,
+      plusDi: 15,
+      minusDi: 15,
+      emaSlopePct: 0,
+      bandwidthPct: 1.2,
+      atrPct: 0.4,
+      recommendedStrategy: "range_scalp",
+    };
+  }
+  const closes = rows.map((r) => Number(r[4]));
+  const bb = calcBollingerBands(closes, 20, 2);
+  const kc = calcKeltnerChannels(rows, 20, 1.5);
+  const atrObj = calcAtr(rows, 14);
+  const adxObj = calcAdx(rows, 14);
+  const ema9 = calcEma(closes, 9);
+  const ema21 = calcEma(closes, 21);
+  const prevSlice = closes.length > 6 ? closes.slice(0, -5) : closes.slice(0, -1);
+  const ema21Prev = calcEma(prevSlice, Math.min(21, prevSlice.length));
+  const emaSlopePct = ema21Prev > 0 ? Number((((ema21 - ema21Prev) / ema21Prev) * 100).toFixed(3)) : 0;
+
+  const isSqueeze = (bb.upper <= kc.upper && bb.lower >= kc.lower) || bb.bandwidthPct <= 0.72;
+  const strongDirectionalSlope = Math.abs(emaSlopePct) >= 0.32;
+  const diGap = Math.abs(adxObj.plusDi - adxObj.minusDi);
+  const isTrending =
+    (adxObj.adx >= 25 && strongDirectionalSlope && diGap >= 6) ||
+    Math.abs(emaSlopePct) >= 0.65;
+
+  let regime = "YATAY_RANGE";
+  if (isTrending) {
+    regime = emaSlopePct > 0 && ema9 >= ema21 * 0.999 ? "TREND_YUKARI" : "TREND_ASAGI";
+  } else if (isSqueeze) {
+    regime = "SIKISMA_SQUEEZE";
+  } else {
+    regime = "YATAY_RANGE";
+  }
+
+  const isSideways = regime === "YATAY_RANGE" || regime === "SIKISMA_SQUEEZE";
+  let recommendedStrategy = "range_scalp";
+  if (regime === "TREND_YUKARI") recommendedStrategy = "trend";
+  else if (regime === "TREND_ASAGI") recommendedStrategy = "defensive";
+  else if (bb.bandwidthPct >= 0.95) recommendedStrategy = "grid";
+  else recommendedStrategy = "range_scalp";
+
+  return {
+    regime,
+    isSideways,
+    isSqueeze,
+    adx: adxObj.adx,
+    plusDi: adxObj.plusDi,
+    minusDi: adxObj.minusDi,
+    emaSlopePct,
+    bandwidthPct: bb.bandwidthPct,
+    atrPct: atrObj.atrPct,
+    recommendedStrategy,
+  };
+}
+
+function evaluateSymbolSnapshot(symbol, rows, strategyMode = "auto", options = {}) {
+  const closes = rows.map((r) => Number(r[4]));
+  const opens = rows.map((r) => Number(r[1]));
+  const highs = rows.map((r) => Number(r[2]));
+  const lows = rows.map((r) => Number(r[3]));
+  const vols = rows.map((r) => Number(r[5]));
+  const last = rows.length - 1;
+  const prev = Math.max(0, last - 1);
+
+  const price = closes[last];
+  const open = opens[last];
+  const high = highs[last];
+  const low = lows[last];
+  const prevClose = closes[prev];
+
+  const rsi = calcRsi(closes, 14);
+  const stoch = calcStochRsi(closes, 14, 14);
+  const ema9 = calcEma(closes, 9);
+  const ema21 = calcEma(closes, 21);
+  const bb = calcBollingerBands(closes, 20, 2);
+  const atrObj = calcAtr(rows, 14);
+  const grid = calcGridLevels(bb, atrObj.atr, 5);
+  const regimeInfo = detectMarketRegime(rows);
+
+  const volSlice = vols.length > 22 ? vols.slice(-22, -2) : vols.slice(0, Math.max(1, vols.length - 1));
+  const avgVol = volSlice.reduce((a, b) => a + b, 0) / (volSlice.length || 1) || 1;
+  const volRatio = Number((Math.max(vols[last], vols[prev]) / avgVol).toFixed(2));
+  const green = price >= open;
+  const candleRange = Math.max(1e-9, high - low);
+  const lowerWick = Math.min(open, price) - low;
+  const wickBounce = lowerWick / candleRange >= 0.28;
+  const bounceConfirm = green || price > prevClose || wickBounce;
+  const barMovePct = prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : 0;
+  const notFallingKnife = barMovePct > -1.05 && price >= bb.lower - Math.max(atrObj.atr * 0.65, price * 0.004);
+
+  const normalizedMode = VALID_STRATEGY_MODES.includes(strategyMode) ? strategyMode : "auto";
+  let activeStrategy = normalizedMode;
+  if (normalizedMode === "auto") {
+    activeStrategy = regimeInfo.recommendedStrategy;
+  }
+
+  const feeCoveringBandwidth = bb.bandwidthPct >= 0.45;
+  const allowSidewaysEntries =
+    normalizedMode === "range_scalp" ||
+    normalizedMode === "grid" ||
+    (normalizedMode === "auto" && regimeInfo.isSideways && regimeInfo.regime !== "TREND_ASAGI");
+
+  let signal = "BEKLE";
+
+  if (rsi >= 72 || (regimeInfo.isSideways && bb.percentB >= 0.92 && stoch.k >= 82)) {
+    signal = "ZIRVE";
+  } else if (allowSidewaysEntries && feeCoveringBandwidth && notFallingKnife) {
+    // 1. Bollinger Alt Bant / Kanal Dibi Mean-Reversion (AL_YATAY_BB)
+    const inLowerBbZone = bb.percentB <= 0.34 || price <= grid.buyZoneMax;
+    const oscillatorOversold = rsi <= 50 || stoch.k <= 38;
+    // 2. Dinamik Grid Kademe Destek Alımı (AL_GRID)
+    const inGridSupportZone =
+      (activeStrategy === "grid" || normalizedMode === "grid" || bb.bandwidthPct >= 0.75) &&
+      (price <= grid.buyZoneMax || bb.percentB <= 0.40) &&
+      rsi <= 53 &&
+      stoch.k <= 46;
+    // 3. Keltner/BB Sıkışma Yukarı Kırılımı (AL_SIKISMA)
+    const squeezeBreakout =
+      regimeInfo.isSqueeze &&
+      price > bb.middle &&
+      ema9 >= ema21 &&
+      green &&
+      rsi >= 46 &&
+      rsi <= 65 &&
+      volRatio >= 1.05;
+
+    if (inLowerBbZone && oscillatorOversold && bounceConfirm) {
+      signal = activeStrategy === "grid" ? "AL_GRID" : "AL_YATAY_BB";
+    } else if (inGridSupportZone && bounceConfirm) {
+      signal = "AL_GRID";
+    } else if (squeezeBreakout) {
+      signal = "AL_SIKISMA";
+    }
+  }
+
+  // Trend modu veya güçlü yükseliş rejimi sinyali
+  if (signal === "BEKLE") {
+    if (DIP_ENTRIES_ENABLED && rsi <= 39 && green) {
+      signal = "AL_DIP";
+    } else if (
+      (normalizedMode === "trend" || (normalizedMode === "auto" && !regimeInfo.isSideways)) &&
+      ema9 > ema21 &&
+      rsi >= 45 &&
+      rsi <= 64 &&
+      volRatio >= 1.12 &&
+      green
+    ) {
+      signal = "AL_TREND";
+    } else if (
+      normalizedMode === "auto" &&
+      regimeInfo.isSideways &&
+      ema9 > ema21 &&
+      bb.percentB >= 0.25 &&
+      bb.percentB <= 0.52 &&
+      rsi >= 44 &&
+      rsi <= 58 &&
+      volRatio >= 1.15 &&
+      green &&
+      feeCoveringBandwidth
+    ) {
+      signal = "AL_YATAY_BB";
+    }
+  }
+
+  const baseTp = Number(options.takeProfitPct) || 1.35;
+  const baseSl = Number(options.stopLossPct) || 0.85;
+  const dynamicTpPct = regimeInfo.isSideways
+    ? Number(Math.max(0.52, Math.min(baseTp, Math.max(bb.bandwidthPct * 0.68, atrObj.atrPct * 1.9))).toFixed(2))
+    : Number(baseTp.toFixed(2));
+  const dynamicSlPct = regimeInfo.isSideways
+    ? Number(Math.max(0.45, Math.min(baseSl, Math.max(atrObj.atrPct * 1.45, bb.bandwidthPct * 0.48))).toFixed(2))
+    : Number(baseSl.toFixed(2));
+
+  return {
+    symbol,
+    price,
+    green,
+    rsi,
+    stochK: stoch.k,
+    stochD: stoch.d,
+    trend: ema9 > ema21 ? "YUKARI" : "ASAGI",
+    volRatio,
+    signal,
+    regime: regimeInfo.regime,
+    isSideways: regimeInfo.isSideways,
+    isSqueeze: regimeInfo.isSqueeze,
+    activeStrategy,
+    adx: regimeInfo.adx,
+    plusDi: regimeInfo.plusDi,
+    minusDi: regimeInfo.minusDi,
+    emaSlopePct: regimeInfo.emaSlopePct,
+    atr: atrObj.atr,
+    atrPct: atrObj.atrPct,
+    bb,
+    grid,
+    dynamicTpPct,
+    dynamicSlPct,
+    sample: Boolean(options.sample),
+  };
 }
 
 function roundStepDown(qty, stepStr) {
@@ -75,19 +474,278 @@ function fmtPrice(p) {
 function buildSampleKlines(symbol, limit = 55) {
   const base = SAMPLE_BASE_PRICES[symbol] || 10;
   const rows = [];
-  let price = base * 0.97;
+  let price = base * 0.992;
   const now = Date.now();
   for (let i = 0; i < limit; i++) {
-    const drift = Math.sin(i / 7) * 0.008 + (i / limit) * 0.02;
+    // Gerçekçi yatay-dalgalı (range-bound) mikro salınım
+    const wave = Math.sin(i * 0.55) * 0.0085 + Math.cos(i * 0.27) * 0.003;
     const open = price;
-    const close = base * (1 + drift + Math.sin(i / 3) * 0.004);
-    const high = Math.max(open, close) * 1.002;
-    const low = Math.min(open, close) * 0.998;
-    const vol = 1000 + i * 12 + (i % 5) * 80;
+    const close = base * (1 + wave);
+    const high = Math.max(open, close) * 1.0022;
+    const low = Math.min(open, close) * 0.9978;
+    const vol = 1000 + (i % 7) * 95 + (close > open ? 140 : 40);
     rows.push([now - (limit - i) * 180000, String(open), String(high), String(low), String(close), String(vol)]);
     price = close;
   }
   return rows;
+}
+
+function buildSidewaysKlines(symbol = "DOGETRY", limit = 120, options = {}) {
+  const base = Number(options.basePrice) || SAMPLE_BASE_PRICES[symbol] || 10;
+  const amplitudePct = Number(options.amplitudePct) || 0.95; // +-0.95% (~1.9% kanal genişliği)
+  const periodBars = Number(options.periodBars) || 14;
+  const rows = [];
+  const now = Date.now();
+  let prevClose = base;
+
+  for (let i = 0; i < limit; i++) {
+    const phase = (2 * Math.PI * i) / periodBars;
+    const secondary = Math.cos((2 * Math.PI * i) / (periodBars * 2.5)) * 0.18;
+    const offsetPct = (Math.sin(phase) + secondary) * (amplitudePct / 100);
+    const close = Number((base * (1 + offsetPct)).toFixed(6));
+    const open = i === 0 ? base : prevClose;
+    const isBottomTurn = Math.sin(phase) <= -0.55 && close >= open;
+    const wickDown = isBottomTurn ? 0.0035 : 0.0018;
+    const wickUp = 0.0018;
+    const high = Number((Math.max(open, close) * (1 + wickUp)).toFixed(6));
+    const low = Number((Math.min(open, close) * (1 - wickDown)).toFixed(6));
+    // Yatay piyasada kanal tepesinde/ortasında hacim düşük kalır (1.05x civarı), dipte tepki alımı gelir
+    const vol = Math.round(1000 + (isBottomTurn ? 130 : 35) + (i % 4) * 15);
+    rows.push([now - (limit - i) * 180000, String(open), String(high), String(low), String(close), String(vol)]);
+    prevClose = close;
+  }
+  return rows;
+}
+
+function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
+  const initialCapital = Number(options.initialCapital) || 5000;
+  const strategyMode = options.strategyMode || "auto";
+  const takeProfitPct = Number(options.takeProfitPct) || 1.35;
+  const stopLossPct = Number(options.stopLossPct) || 0.85;
+  const warmup = Math.min(24, Math.max(15, Math.floor(klines.length * 0.2)));
+
+  let cash = initialCapital;
+  let pos = null;
+  let peakEquity = initialCapital;
+  let maxDrawdownPct = 0;
+  let cooldownUntilIdx = -1;
+  const trades = [];
+
+  for (let i = warmup; i < klines.length; i++) {
+    const windowRows = klines.slice(Math.max(0, i - 54), i + 1);
+    const snap = evaluateSymbolSnapshot(options.symbol || "DOGETRY", windowRows, strategyMode, {
+      takeProfitPct,
+      stopLossPct,
+      sample: true,
+    });
+    const price = snap.price;
+
+    if (pos) {
+      if (price > pos.highestPrice) pos.highestPrice = price;
+      const movePct = ((price - pos.entryPrice) / pos.entryPrice) * 100;
+      const peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
+      let exitReason = null;
+
+      if (mode === "baseline") {
+        // Eski (baseline) çıkış mantığı
+        if (movePct >= takeProfitPct) exitReason = "Baseline Hedef Kar (TP)";
+        else if (peakPct >= 0.95 && peakPct - movePct >= 0.35) exitReason = "Baseline Iz Suren";
+        else if (snap.rsi >= 72 && movePct >= 0.5) exitReason = "Baseline RSI Zirve";
+        else if (movePct <= -stopLossPct) exitReason = "Baseline Zarar Kes (SL)";
+      } else {
+        // Geliştirilmiş (enhanced) yatay piyasa + komisyon korumalı çıkış mantığı
+        const effTpPct = pos.dynamicTpPct || takeProfitPct;
+        const effSlPct = pos.dynamicSlPct || stopLossPct;
+        const isSidewaysPos = pos.isSideways || snap.isSideways;
+        const trailAct = isSidewaysPos ? 0.50 : 0.85;
+        const trailDist = isSidewaysPos ? 0.16 : 0.30;
+
+        if (movePct >= effTpPct) {
+          exitReason = "Otonom Dinamik Hedef Kar (TP)";
+        } else if (
+          isSidewaysPos &&
+          movePct >= MIN_NET_PROFIT_GROSS_PCT &&
+          (snap.bb.percentB >= 0.80 ||
+            (snap.bb.percentB >= 0.62 && snap.stochK >= 76) ||
+            price >= snap.grid.sellZoneMin)
+        ) {
+          exitReason = "Yatay Kanal Ust Bant / Grid Kar Al";
+        } else if (
+          isSidewaysPos &&
+          movePct >= 0.44 &&
+          snap.bb.percentB >= 0.52 &&
+          (!snap.green || snap.rsi >= 57)
+        ) {
+          exitReason = "Yatay Orta Bant Kar Kilidi";
+        } else if (
+          peakPct >= trailAct &&
+          peakPct - movePct >= trailDist &&
+          movePct >= MIN_NET_PROFIT_GROSS_PCT
+        ) {
+          exitReason = "Iz Suren Kar Kilidi";
+        } else if (snap.rsi >= 70 && movePct >= MIN_NET_PROFIT_GROSS_PCT) {
+          exitReason = "RSI Zirve Satisi";
+        } else if (movePct <= -effSlPct) {
+          exitReason = "Dinamik ATR Zarar Kes (SL)";
+        }
+      }
+
+      if (exitReason) {
+        const grossValue = pos.qty * price;
+        const netReceived = grossValue * (1 - TRADE_FEE);
+        const pnl = Number((netReceived - pos.spentQuote).toFixed(2));
+        const pnlPct = Number(((pnl / pos.spentQuote) * 100).toFixed(2));
+        cash = Number((cash + netReceived).toFixed(2));
+        trades.push({
+          entryIdx: pos.entryIdx,
+          exitIdx: i,
+          entryPrice: pos.entryPrice,
+          exitPrice: price,
+          spentQuote: pos.spentQuote,
+          pnl,
+          pnlPct,
+          entryReason: pos.reason,
+          exitReason,
+          regime: pos.regime,
+        });
+        if (pnl < 0 && price < snap.bb.lower) {
+          cooldownUntilIdx = i + 3;
+        } else {
+          cooldownUntilIdx = i + 1;
+        }
+        pos = null;
+      }
+    } else if (i > cooldownUntilIdx) {
+      let shouldBuy = false;
+      let entryReason = "";
+
+      if (mode === "baseline") {
+        // Eski (baseline) giriş mantığı: DIP_ENTRIES_ENABLED = false, sadece yüksek hacimli trend kırılımı
+        const closes = windowRows.map((r) => Number(r[4]));
+        const ema9 = calcEma(closes, 9);
+        const ema21 = calcEma(closes, 21);
+        if (ema9 > ema21 && snap.rsi >= 45 && snap.rsi <= 63 && snap.volRatio >= 1.15 && snap.green) {
+          shouldBuy = true;
+          entryReason = "Baseline AL_TREND";
+        }
+      } else {
+        if (
+          snap.signal === "AL_YATAY_BB" ||
+          snap.signal === "AL_GRID" ||
+          snap.signal === "AL_SIKISMA" ||
+          snap.signal === "AL_TREND"
+        ) {
+          shouldBuy = true;
+          entryReason = snap.signal + " (" + snap.regime + ")";
+        }
+      }
+
+      if (shouldBuy && cash >= 20) {
+        const spend = Number((cash * MAX_CASH_FRACTION).toFixed(2));
+        const effectiveQty = (spend * (1 - TRADE_FEE)) / price;
+        cash = Number((cash - spend).toFixed(2));
+        pos = {
+          entryIdx: i,
+          entryPrice: price,
+          highestPrice: price,
+          qty: effectiveQty,
+          spentQuote: spend,
+          reason: entryReason,
+          regime: snap.regime,
+          isSideways: snap.isSideways,
+          dynamicTpPct: snap.dynamicTpPct,
+          dynamicSlPct: snap.dynamicSlPct,
+        };
+      }
+    }
+
+    const curEquity = cash + (pos ? pos.qty * price * (1 - TRADE_FEE) : 0);
+    if (curEquity > peakEquity) peakEquity = curEquity;
+    const dd = peakEquity > 0 ? ((peakEquity - curEquity) / peakEquity) * 100 : 0;
+    if (dd > maxDrawdownPct) maxDrawdownPct = dd;
+  }
+
+  // Açık pozisyon kaldıysa son mum fiyatından komisyon düşerek kapat
+  if (pos && klines.length > 0) {
+    const lastPrice = Number(klines[klines.length - 1][4]);
+    const netReceived = pos.qty * lastPrice * (1 - TRADE_FEE);
+    const pnl = Number((netReceived - pos.spentQuote).toFixed(2));
+    const pnlPct = Number(((pnl / pos.spentQuote) * 100).toFixed(2));
+    cash = Number((cash + netReceived).toFixed(2));
+    trades.push({
+      entryIdx: pos.entryIdx,
+      exitIdx: klines.length - 1,
+      entryPrice: pos.entryPrice,
+      exitPrice: lastPrice,
+      spentQuote: pos.spentQuote,
+      pnl,
+      pnlPct,
+      entryReason: pos.reason,
+      exitReason: "Simulasyon Sonu Kapanis",
+      regime: pos.regime,
+    });
+    pos = null;
+  }
+
+  const wins = trades.filter((t) => t.pnl > 0).length;
+  const losses = trades.filter((t) => t.pnl <= 0).length;
+  const totalTrades = trades.length;
+  const winRatePct = totalTrades > 0 ? Number(((wins / totalTrades) * 100).toFixed(1)) : 0;
+  const netPnl = Number((cash - initialCapital).toFixed(2));
+  const netPnlPct = Number(((netPnl / initialCapital) * 100).toFixed(2));
+  const grossProfit = trades.filter((t) => t.pnl > 0).reduce((a, t) => a + t.pnl, 0);
+  const grossLoss = Math.abs(trades.filter((t) => t.pnl < 0).reduce((a, t) => a + t.pnl, 0));
+  const profitFactor = grossLoss > 0 ? Number((grossProfit / grossLoss).toFixed(2)) : (grossProfit > 0 ? 99 : 0);
+
+  return {
+    initialCapital,
+    finalCapital: cash,
+    netPnl,
+    netPnlPct,
+    totalTrades,
+    wins,
+    losses,
+    winRatePct,
+    maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
+    profitFactor,
+    trades,
+  };
+}
+
+function runBacktest(klines, options = {}) {
+  const symbol = String(options.symbol || "DOGETRY").toUpperCase();
+  const rows = Array.isArray(klines) && klines.length >= 30 ? klines : buildSidewaysKlines(symbol, 120, options);
+  const strategyMode = VALID_STRATEGY_MODES.includes(options.strategyMode) ? options.strategyMode : "auto";
+
+  const enhanced = simulateStrategyOnKlines(rows, "enhanced", { ...options, symbol, strategyMode });
+  const baseline = simulateStrategyOnKlines(rows, "baseline", { ...options, symbol, strategyMode });
+
+  return {
+    symbol,
+    candlesCount: rows.length,
+    strategyMode,
+    initialCapital: enhanced.initialCapital,
+    finalCapital: enhanced.finalCapital,
+    netPnl: enhanced.netPnl,
+    netPnlPct: enhanced.netPnlPct,
+    totalTrades: enhanced.totalTrades,
+    wins: enhanced.wins,
+    losses: enhanced.losses,
+    winRatePct: enhanced.winRatePct,
+    maxDrawdownPct: enhanced.maxDrawdownPct,
+    profitFactor: enhanced.profitFactor,
+    trades: enhanced.trades,
+    baselineComparison: {
+      netPnl: baseline.netPnl,
+      netPnlPct: baseline.netPnlPct,
+      totalTrades: baseline.totalTrades,
+      wins: baseline.wins,
+      losses: baseline.losses,
+      winRatePct: baseline.winRatePct,
+      outperformancePnl: Number((enhanced.netPnl - baseline.netPnl).toFixed(2)),
+      outperformancePct: Number((enhanced.netPnlPct - baseline.netPnlPct).toFixed(2)),
+    },
+  };
 }
 
 function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutopilotLog }) {
@@ -96,6 +754,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
 
   const defaultState = {
     enabled: true,
+    strategyMode: "auto",
     takeProfitPct: 1.35,
     stopLossPct: 0.85,
     quoteAsset: "TRY",
@@ -107,6 +766,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     consecutiveLosses: 0,
     pauseUntil: 0,
     paperCash: { ...SAMPLE_WALLET },
+    lastBacktest: null,
   };
 
   let state = Object.assign({}, defaultState, storage.readJson(PORTFOLIO_FILE, defaultState));
@@ -114,6 +774,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   if (!state.stats) state.stats = { wins: 0, losses: 0, netPnl: 0 };
   if (!state.cooldowns) state.cooldowns = {};
   if (!state.paperCash || typeof state.paperCash !== "object") state.paperCash = { ...SAMPLE_WALLET };
+  if (!VALID_STRATEGY_MODES.includes(state.strategyMode)) state.strategyMode = "auto";
 
   const market = {};
   const rulesCache = {};
@@ -147,12 +808,14 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   }
 
   function notifyUi(title, detail, speakText) {
-    addAutopilotLog(title, detail);
-    eventBus.broadcast("proactive_nudge", {
-      id: "live_" + Date.now(),
-      time: new Date().toLocaleTimeString("tr-TR"),
-      message: title + ": " + detail
-    });
+    if (typeof addAutopilotLog === "function") addAutopilotLog(title, detail);
+    if (eventBus && typeof eventBus.broadcast === "function") {
+      eventBus.broadcast("proactive_nudge", {
+        id: "live_" + Date.now(),
+        time: new Date().toLocaleTimeString("tr-TR"),
+        message: title + ": " + detail
+      });
+    }
     if (speakText && speechQueue) speechQueue.enqueueSpeech(speakText);
   }
 
@@ -258,7 +921,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
         return { asset, free: String(free), locked: "0" };
       });
       wallet.nonZeroText = nz.length ? nz.join(", ") + " [ÖRNEK VERİ]" : "Örnek bakiye 0";
-      if (wallet.USDT >= 5.2) state.quoteAsset = "USDT";
+      if (wallet.USDT >= 5.2 && wallet.TRY < 10.5) state.quoteAsset = "USDT";
       else if (wallet.TRY >= 10.5) state.quoteAsset = "TRY";
       return wallet;
     }
@@ -281,34 +944,24 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   }
 
   async function refreshSymbol(symbol) {
-    let rows = await publicFetch("/api/v3/klines?symbol=" + symbol + "&interval=3m&limit=55");
+    let rows = null;
+    if (!isPaperMode()) {
+      rows = await publicFetch("/api/v3/klines?symbol=" + symbol + "&interval=3m&limit=55");
+    }
     if (!Array.isArray(rows) || rows.length < 25) {
       rows = buildSampleKlines(symbol, 55);
       usingSampleMarket = true;
     }
-    const closes = rows.map((r) => Number(r[4]));
-    const opens = rows.map((r) => Number(r[1]));
-    const vols = rows.map((r) => Number(r[5]));
-    const last = rows.length - 1;
-    const price = closes[last];
-    const rsi = calcRsi(closes, 14);
-    const ema9 = calcEma(closes, 9);
-    const ema21 = calcEma(closes, 21);
-    const avgVol = vols.slice(-22, -2).reduce((a, b) => a + b, 0) / 20 || 1;
-    const volRatio = Number((Math.max(vols[last], vols[last - 1]) / avgVol).toFixed(2));
-    const green = closes[last] > opens[last];
-
-    let signal = "BEKLE";
-    if (DIP_ENTRIES_ENABLED && rsi <= 39 && green) signal = "AL_DIP";
-    else if (ema9 > ema21 && rsi >= 45 && rsi <= 63 && volRatio >= 1.15 && green) signal = "AL_TREND";
-    else if (rsi >= 72) signal = "ZIRVE";
-
-    const snap = { symbol, price, rsi, trend: ema9 > ema21 ? "YUKARI" : "ASAGI", volRatio, signal, sample: usingSampleMarket || isPaperMode() };
+    const snap = evaluateSymbolSnapshot(symbol, rows, state.strategyMode, {
+      takeProfitPct: state.takeProfitPct,
+      stopLossPct: state.stopLossPct,
+      sample: usingSampleMarket || isPaperMode(),
+    });
     market[symbol] = snap;
     return snap;
   }
 
-  async function executeRealBuy(symbol, quoteAmount, reason) {
+  async function executeRealBuy(symbol, quoteAmount, reason, snapMeta = null) {
     if (!Number.isFinite(Number(quoteAmount)) || Number(quoteAmount) <= 0) {
       return { ok: false, message: "Gecersiz alim tutari: " + quoteAmount };
     }
@@ -322,11 +975,11 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     let execQty;
     let spentQuote;
     let avgPrice;
+    const snap = snapMeta || market[symbol] || (await refreshSymbol(symbol));
 
     if (isPaperMode()) {
-      const snap = market[symbol] || (await refreshSymbol(symbol));
       avgPrice = (snap && snap.price) || SAMPLE_BASE_PRICES[symbol] || 1;
-      execQty = spend / avgPrice;
+      execQty = (spend * (1 - TRADE_FEE)) / avgPrice;
       spentQuote = spend;
       const cashKey = rule.quoteAsset;
       if (Number(state.paperCash[cashKey] || 0) < spend) {
@@ -339,12 +992,18 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       });
       execQty = Number(order.executedQty || 0);
       spentQuote = Number(order.cummulativeQuoteQty || spend);
-      avgPrice = execQty > 0 ? spentQuote / execQty : ((market[symbol] && market[symbol].price) || 0);
+      avgPrice = execQty > 0 ? spentQuote / execQty : ((snap && snap.price) || 0);
     }
 
     state.positions[symbol] = {
       symbol, baseAsset: rule.baseAsset, quoteAsset: rule.quoteAsset,
       entryPrice: avgPrice, highestPrice: avgPrice, qty: execQty, spentQuote, reason,
+      regime: (snap && snap.regime) || "YATAY_RANGE",
+      isSideways: snap ? Boolean(snap.isSideways) : true,
+      strategy: (snap && snap.activeStrategy) || state.strategyMode,
+      dynamicTpPct: (snap && snap.dynamicTpPct) || state.takeProfitPct,
+      dynamicSlPct: (snap && snap.dynamicSlPct) || state.stopLossPct,
+      grid: (snap && snap.grid) || null,
       openedAt: new Date().toISOString(),
       paper: isPaperMode()
     };
@@ -408,7 +1067,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       }
     }
     state.stats.netPnl = Number((state.stats.netPnl + pnl).toFixed(2));
-    state.cooldowns[symbol] = Date.now() + 240000;
+    const curSnap = market[symbol];
+    const isBreakdownStop = pnl < 0 && curSnap && curSnap.bb && exitPrice < curSnap.bb.lower;
+    state.cooldowns[symbol] = Date.now() + (isBreakdownStop ? 360000 : 240000);
     delete state.positions[symbol];
     saveState();
     await refreshWallet();
@@ -429,7 +1090,10 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     const now = Date.now();
     if (now - btcG.ts < 60000) return btcG;
     try {
-      let r = await publicFetch("/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=60");
+      let r = null;
+      if (!isPaperMode()) {
+        r = await publicFetch("/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=60");
+      }
       if (!Array.isArray(r) || r.length < 52) r = buildSampleKlines("BTCUSDT", 60);
       const cl = r.map((x) => Number(x[4])), op = r.map((x) => Number(x[1])), L = cl.length - 1;
       const chg = ((cl[L] - cl[L - 4]) / cl[L - 4]) * 100, e50 = calcEma(cl, 50);
@@ -462,10 +1126,42 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
             if (snap.price > (pos.highestPrice || 0)) pos.highestPrice = snap.price;
             const movePct = ((snap.price - pos.entryPrice) / pos.entryPrice) * 100;
             const peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
-            if (movePct >= state.takeProfitPct) await executeRealSell(sym, "Otonom Hedef Kar (TP)");
-            else if (peakPct >= 0.95 && peakPct - movePct >= 0.35) await executeRealSell(sym, "Iz Suren Kar Kilidi");
-            else if (snap.rsi >= 72 && movePct >= 0.5) await executeRealSell(sym, "RSI Zirve Satisi");
-            else if (movePct <= -state.stopLossPct) await executeRealSell(sym, "Otonom Zarar Kes (SL)");
+            const effTpPct = pos.dynamicTpPct || state.takeProfitPct;
+            const effSlPct = pos.dynamicSlPct || state.stopLossPct;
+            const isSidewaysPos = Boolean(pos.isSideways || snap.isSideways);
+            const trailAct = isSidewaysPos ? 0.50 : 0.85;
+            const trailDist = isSidewaysPos ? 0.16 : 0.30;
+
+            if (movePct >= effTpPct) {
+              await executeRealSell(sym, "Otonom Hedef Kar (TP)");
+            } else if (
+              isSidewaysPos &&
+              movePct >= MIN_NET_PROFIT_GROSS_PCT &&
+              snap.bb &&
+              (snap.bb.percentB >= 0.80 ||
+                (snap.bb.percentB >= 0.62 && snap.stochK >= 76) ||
+                (snap.grid && snap.price >= snap.grid.sellZoneMin))
+            ) {
+              await executeRealSell(sym, "Yatay Kanal Ust Bant / Grid Kar Al");
+            } else if (
+              isSidewaysPos &&
+              movePct >= 0.44 &&
+              snap.bb &&
+              snap.bb.percentB >= 0.52 &&
+              (!snap.green || snap.rsi >= 57)
+            ) {
+              await executeRealSell(sym, "Yatay Orta Bant Kar Kilidi");
+            } else if (
+              peakPct >= trailAct &&
+              peakPct - movePct >= trailDist &&
+              movePct >= MIN_NET_PROFIT_GROSS_PCT
+            ) {
+              await executeRealSell(sym, "Iz Suren Kar Kilidi");
+            } else if (snap.rsi >= 70 && movePct >= MIN_NET_PROFIT_GROSS_PCT) {
+              await executeRealSell(sym, "RSI Zirve Satisi");
+            } else if (movePct <= -effSlPct) {
+              await executeRealSell(sym, "Otonom Zarar Kes (SL)");
+            }
             continue;
           }
           if (!state.enabled || Date.now() < (state.pauseUntil || 0)) continue;
@@ -480,12 +1176,27 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
           if (freeCash < minReq) continue;
 
           const budget = freeCash * MAX_CASH_FRACTION;
-          if (snap.signal === "AL_DIP" || snap.signal === "AL_TREND") {
+          const isBuySignal =
+            snap.signal === "AL_DIP" ||
+            snap.signal === "AL_TREND" ||
+            snap.signal === "AL_YATAY_BB" ||
+            snap.signal === "AL_GRID" ||
+            snap.signal === "AL_SIKISMA";
+          if (isBuySignal) {
             const b = await isBtcSafe();
             if (!b.safe) { console.log("[BTC KILIDI] " + sym + " iptal -> " + b.reason); continue; }
           }
-          if (snap.signal === "AL_DIP") await executeRealBuy(sym, budget, "Otonom RSI Dip (" + snap.rsi + ")");
-          else if (snap.signal === "AL_TREND") await executeRealBuy(sym, budget, "Otonom Trend+Hacim x" + snap.volRatio);
+          if (snap.signal === "AL_YATAY_BB") {
+            await executeRealBuy(sym, budget, "Yatay BB Alt Bant Tepkisi (%B:" + snap.bb.percentB + " RSI:" + snap.rsi + ")", snap);
+          } else if (snap.signal === "AL_GRID") {
+            await executeRealBuy(sym, budget, "Dinamik Grid Destek Alimi (" + fmtPrice(snap.grid.buyZoneMax) + ")", snap);
+          } else if (snap.signal === "AL_SIKISMA") {
+            await executeRealBuy(sym, budget, "BB-Keltner Sikisma Kirilimi", snap);
+          } else if (snap.signal === "AL_DIP") {
+            await executeRealBuy(sym, budget, "Otonom RSI Dip (" + snap.rsi + ")", snap);
+          } else if (snap.signal === "AL_TREND") {
+            await executeRealBuy(sym, budget, "Otonom Trend+Hacim x" + snap.volRatio, snap);
+          }
         } catch (symErr) {
           // Bir paritedeki hata diger paritelerin (ozellikle stop-loss) islemesini engellemesin
           console.error("[Canli Trader Uyari] " + sym + ":", symErr.message);
@@ -493,15 +1204,54 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       }
       const brief = symbols.slice(0, 4).map((s) => {
         const m = market[s];
-        return m ? s + ":" + fmtPrice(m.price) + "(RSI:" + m.rsi + ")" : s + ":...";
+        return m ? s + ":" + fmtPrice(m.price) + "(" + (m.regime || "YATAY") + "|RSI:" + m.rsi + "|" + m.signal + ")" : s + ":...";
       }).join(" | ");
       const mode = isPaperMode() ? "ORNEK/PAPER" : "CANLI";
-      console.log("[" + mode + " BINANCE " + new Date().toLocaleTimeString("tr-TR") + "] Varliklar: (" + wallet.nonZeroText + ") | " + brief);
+      console.log("[" + mode + " BINANCE " + new Date().toLocaleTimeString("tr-TR") + "] Varliklar: (" + wallet.nonZeroText + ") | Strateji:" + state.strategyMode + " | " + brief);
     } catch (err) {
       console.error("[Canli Trader Uyari]:", err.message);
     } finally {
       busy = false;
     }
+  }
+
+  function getRegimeSummary() {
+    const snaps = getActiveWatchlist().map((s) => market[s]).filter((m) => m && m.price !== null && m.price !== undefined);
+    if (!snaps.length) {
+      return {
+        dominantRegime: "YATAY_RANGE",
+        sidewaysCount: 0,
+        trendCount: 0,
+        avgAdx: 15,
+        avgBandwidthPct: 1.2,
+        recommendedStrategy: state.strategyMode === "auto" ? "range_scalp" : state.strategyMode,
+      };
+    }
+    let sidewaysCount = 0;
+    let trendCount = 0;
+    let adxSum = 0;
+    let bwSum = 0;
+    for (const m of snaps) {
+      if (m.isSideways) sidewaysCount += 1;
+      else trendCount += 1;
+      adxSum += Number(m.adx || 15);
+      bwSum += Number((m.bb && m.bb.bandwidthPct) || 1);
+    }
+    const avgAdx = Number((adxSum / snaps.length).toFixed(1));
+    const avgBandwidthPct = Number((bwSum / snaps.length).toFixed(2));
+    const dominantRegime = sidewaysCount >= trendCount ? "YATAY_RANGE" : "TREND";
+    const recommendedStrategy =
+      dominantRegime === "YATAY_RANGE"
+        ? (avgBandwidthPct >= 0.95 ? "grid" : "range_scalp")
+        : "trend";
+    return {
+      dominantRegime,
+      sidewaysCount,
+      trendCount,
+      avgAdx,
+      avgBandwidthPct,
+      recommendedStrategy,
+    };
   }
 
   function getPromptSummary() {
@@ -512,14 +1262,16 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     });
     const mkt = getActiveWatchlist().slice(0, 5).map((s) => {
       const m = market[s];
-      return m ? s + ":" + fmtPrice(m.price) + "(RSI:" + m.rsi + ")" : s + ":yukleniyor";
+      return m ? s + ":" + fmtPrice(m.price) + "(" + (m.regime || "YATAY") + ",RSI:" + m.rsi + "," + m.signal + ")" : s + ":yukleniyor";
     }).join(", ");
+    const reg = getRegimeSummary();
     const modeLine = isPaperMode()
       ? "ÖRNEK / KAĞIT MOD (Binance anahtarı yok — sample data)"
       : "GERCEK BINANCE GLOBAL BAGLI";
     return modeLine + " | OtonomMod:" + (state.enabled ? "AKTIF" : "DURAKLATILDI") +
+      " | Strateji:" + state.strategyMode.toUpperCase() + " (Rejim:" + reg.dominantRegime + ", ADX:" + reg.avgAdx + ", BB%:" + reg.avgBandwidthPct + ")" +
       " | SpotCuzdanVarliklari:[" + wallet.nonZeroText + "] (Nakit TRY:" + wallet.TRY.toFixed(2) + ", USDT:$" + wallet.USDT.toFixed(2) + ")" +
-      " | Skor:" + state.stats.wins + "K/" + state.stats.losses + "Z" +
+      " | Skor:" + state.stats.wins + "K/" + state.stats.losses + "Z (Net:" + state.stats.netPnl + ")" +
       " | AcikPozisyon:" + (posArr.length ? posArr.join(", ") : "Pusuda sinyal bekliyor") +
       " | CanliPiyasa:" + mkt;
   }
@@ -530,18 +1282,133 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     return s;
   }
 
+  function ensureMarketPreviewLoaded() {
+    const list = getActiveWatchlist().slice(0, 8);
+    for (const s of list) {
+      if (!market[s]) {
+        const rows = buildSampleKlines(s, 55);
+        usingSampleMarket = true;
+        market[s] = evaluateSymbolSnapshot(s, rows, state.strategyMode, {
+          takeProfitPct: state.takeProfitPct,
+          stopLossPct: state.stopLossPct,
+          sample: true,
+        });
+      }
+    }
+  }
+
   function getStatus() {
+    if (isPaperMode() && wallet.TRY === 0 && wallet.USDT === 0) {
+      wallet.TRY = Number(state.paperCash.TRY || 0);
+      wallet.USDT = Number(state.paperCash.USDT || 0);
+      wallet.nonZeroText = "TRY:" + wallet.TRY.toFixed(2) + ", USDT:" + wallet.USDT.toFixed(2) + " [ÖRNEK VERİ]";
+    }
+    ensureMarketPreviewLoaded();
     return {
       ok: true,
       paperMode: isPaperMode(),
       sampleData: isPaperMode() || usingSampleMarket,
       enabled: Boolean(state.enabled),
+      strategyMode: state.strategyMode,
+      takeProfitPct: state.takeProfitPct,
+      stopLossPct: state.stopLossPct,
       quoteAsset: state.quoteAsset,
       wallet: { TRY: wallet.TRY, USDT: wallet.USDT, nonZeroText: wallet.nonZeroText },
       positions: Object.values(state.positions),
       stats: state.stats,
+      regimeSummary: getRegimeSummary(),
+      lastBacktest: state.lastBacktest || null,
       market: getActiveWatchlist().slice(0, 8).map((s) => market[s] || { symbol: s, price: null }),
       summary: getPromptSummary(),
+    };
+  }
+
+  function setStrategyMode(mode, configPatch = {}) {
+    const cleanMode = String(mode || "").trim().toLowerCase();
+    if (!VALID_STRATEGY_MODES.includes(cleanMode)) {
+      return {
+        ok: false,
+        message: "Geçersiz strateji modu (" + VALID_STRATEGY_MODES.join("|") + ").",
+      };
+    }
+    state.strategyMode = cleanMode;
+    if (configPatch && Number.isFinite(Number(configPatch.takeProfitPct)) && Number(configPatch.takeProfitPct) >= 0.4) {
+      state.takeProfitPct = Number(Number(configPatch.takeProfitPct).toFixed(2));
+    }
+    if (configPatch && Number.isFinite(Number(configPatch.stopLossPct)) && Number(configPatch.stopLossPct) >= 0.3) {
+      state.stopLossPct = Number(Number(configPatch.stopLossPct).toFixed(2));
+    }
+    // Mevcut market snapshot'larını yeni strateji moduna göre güncelle
+    for (const sym of Object.keys(market)) {
+      const rows = buildSampleKlines(sym, 55);
+      if (market[sym] && market[sym].sample) {
+        market[sym] = evaluateSymbolSnapshot(sym, rows, state.strategyMode, {
+          takeProfitPct: state.takeProfitPct,
+          stopLossPct: state.stopLossPct,
+          sample: true,
+        });
+      }
+    }
+    saveState();
+    const labels = {
+      auto: "OTOMATİK REJİM ALGILAYICI (Yatayda BB/Grid + Trendde Momentum)",
+      range_scalp: "YATAY PİYASA BB + STOCH-RSI KANAL SCALP",
+      grid: "DİNAMİK 5-KADEME BOLINGER/ATR GRİD",
+      trend: "ADX + EMA TREND TAKİP",
+    };
+    const msg = "Trader strateji modu güncellendi: " + labels[cleanMode] + " (TP: %" + state.takeProfitPct + " / SL: %" + state.stopLossPct + ")";
+    notifyUi("STRATEJİ MODU", msg);
+    return {
+      ok: true,
+      strategyMode: state.strategyMode,
+      takeProfitPct: state.takeProfitPct,
+      stopLossPct: state.stopLossPct,
+      message: msg,
+      sampleData: isPaperMode(),
+    };
+  }
+
+  async function backtestSymbol(rawSym = "DOGETRY", options = {}) {
+    let sym = String(rawSym || "DOGETRY").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!sym) sym = "DOGETRY";
+    if (!sym.endsWith("TRY") && !sym.endsWith("USDT")) sym += state.quoteAsset;
+
+    const limit = Math.max(40, Math.min(300, Number(options.limit) || 120));
+    const useSideways = options.regime !== "live" || isPaperMode();
+    let klines = null;
+    if (!useSideways) {
+      klines = await publicFetch("/api/v3/klines?symbol=" + sym + "&interval=3m&limit=" + limit);
+    }
+    if (!Array.isArray(klines) || klines.length < 30) {
+      klines = buildSidewaysKlines(sym, limit, options);
+    }
+
+    const report = runBacktest(klines, {
+      symbol: sym,
+      strategyMode: options.strategyMode || state.strategyMode,
+      takeProfitPct: options.takeProfitPct || state.takeProfitPct,
+      stopLossPct: options.stopLossPct || state.stopLossPct,
+      initialCapital: options.initialCapital || (sym.endsWith("USDT") ? 250 : 5000),
+    });
+
+    state.lastBacktest = {
+      ...report,
+      ranAt: new Date().toISOString(),
+    };
+    saveState();
+
+    const msg =
+      `${sym} Yatay Piyasa Backtest (${report.candlesCount} mum): ` +
+      `Yeni Yatay Motor Net: ${report.netPnl >= 0 ? "+" : ""}${report.netPnl} (%${report.netPnlPct}, Kazanma: %${report.winRatePct}, ${report.wins}K/${report.losses}Z) ` +
+      `vs Eski Baseline Net: ${report.baselineComparison.netPnl >= 0 ? "+" : ""}${report.baselineComparison.netPnl} (%${report.baselineComparison.netPnlPct}) ` +
+      `| Fark: +${report.baselineComparison.outperformancePnl} (+%${report.baselineComparison.outperformancePct})`;
+
+    notifyUi("YATAY PİYASA BACKTEST", msg);
+    return {
+      ok: true,
+      message: msg,
+      sampleData: true,
+      ...state.lastBacktest,
     };
   }
 
@@ -591,18 +1458,22 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     return { ok: true, message: sym + " canli radara eklendi (" + fmtPrice(snap.price) + ")." + tag, sampleData: Boolean(snap.sample) };
   }
 
-  function resetPaperAccount() {
+  function resetPaperAccount(startingCashTry) {
     if (!isPaperMode()) {
       return { ok: false, message: "Gercek Binance modunda kasa sifirlanamaz." };
     }
-    state.paperCash = { ...SAMPLE_WALLET };
+    const customTry = Number(startingCashTry);
+    state.paperCash = {
+      TRY: Number.isFinite(customTry) && customTry > 0 ? customTry : SAMPLE_WALLET.TRY,
+      USDT: SAMPLE_WALLET.USDT,
+    };
     state.positions = {};
     state.stats = { wins: 0, losses: 0, netPnl: 0 };
     state.cooldowns = {};
     state.consecutiveLosses = 0;
     state.pauseUntil = 0;
     saveState();
-    return { ok: true, message: "Örnek kasa sıfırlandı (TRY 5000 / USDT 250).", sampleData: true };
+    return { ok: true, message: `Örnek kasa sıfırlandı (TRY ${state.paperCash.TRY} / USDT ${state.paperCash.USDT}).`, sampleData: true };
   }
 
   function start() {
@@ -611,9 +1482,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       ? "ÖRNEK / KAĞIT TRADER AKTIF"
       : "GERCEK BINANCE OTONOM TRADER AKTIF";
     const detail = isPaperMode()
-      ? "Binance anahtarı yok — örnek bakiye ve sample market verisi ile paper trading."
-      : "Hesabin 7/24 canli taranip sinyal geldiginde otomatik al-sat yapilacak.";
-    addAutopilotLog(title, detail);
+      ? "Binance anahtarı yok — örnek bakiye ve sample market verisi ile yatay piyasa/grid paper trading."
+      : "Hesabin 7/24 canli taranip piyasa rejimine gore otomatik al-sat yapilacak.";
+    if (typeof addAutopilotLog === "function") addAutopilotLog(title, detail);
     tick();
     timer = setInterval(() => tick(), 20000);
     timer.unref?.();
@@ -626,8 +1497,22 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   return {
     start, stop, tick, getPromptSummary, getFormattedReport, getStatus,
     manualBuy, manualSell, setAutoTrade, addSymbol, resetPaperAccount,
-    isPaperMode,
+    setStrategyMode, backtestSymbol, isPaperMode,
   };
 }
 
-module.exports = { createTraderService, calcRsi, calcEma, buildSampleKlines };
+module.exports = {
+  createTraderService,
+  calcRsi,
+  calcEma,
+  calcBollingerBands,
+  calcAtr,
+  calcKeltnerChannels,
+  calcAdx,
+  calcStochRsi,
+  calcGridLevels,
+  detectMarketRegime,
+  buildSampleKlines,
+  buildSidewaysKlines,
+  runBacktest,
+};
