@@ -1,5 +1,6 @@
 # Dependencies & OS junk
 node_modules/
+.cache/
 .DS_Store
 Thumbs.db
 desktop.ini
