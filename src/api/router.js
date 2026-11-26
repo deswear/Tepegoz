@@ -1,3 +1,7 @@
+const agentReachKb = require("../ai/agent-reach-kb");
+const neonOrchestrator = require("../ai/neon-orchestrator");
+const mobilePwa = require("./mobile-pwa");
+
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const VALID_AI_PROVIDERS = new Set(["auto_cloud", "gemini", "ollama"]);
 const VALID_PERSONA_STYLES = new Set(["senin_tarzin", "demir_adam", "hacker_kanka"]);
@@ -22,6 +26,9 @@ const VALID_RUN_ACTIONS = new Set([
   "capture_clipboard",
   "save_note",
   "status_voice_report",
+  "agent_reach_read",
+  "agent_reach_search",
+  "run_weekly_report",
   "trader_status",
   "trader_buy",
   "trader_sell",
@@ -41,6 +48,17 @@ class HttpError extends Error {
     this.statusCode = statusCode;
     this.extra = extra;
   }
+}
+
+function sendHtml(res, html) {
+  if (res.writableEnded || res.destroyed) return;
+  const buf = Buffer.isBuffer(html) ? html : Buffer.from(String(html || ""), "utf8");
+  res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": buf.length,
+    "Cache-Control": "no-cache",
+  });
+  res.end(buf);
 }
 
 function sendJson(res, status, data, extraHeaders = {}) {
@@ -164,6 +182,109 @@ function createRouter(deps) {
     "/": {
       GET: async (_req, res) => {
         await staticCache.serve(res);
+      },
+    },
+    "/mobile": {
+      GET: async (_req, res) => {
+        sendHtml(res, mobilePwa.MOBILE_APP_HTML);
+      },
+    },
+    "/manifest.json": {
+      GET: async (_req, res) => {
+        res.writeHead(200, {
+          "Content-Type": "application/manifest+json; charset=utf-8",
+          "Cache-Control": "no-cache",
+        });
+        res.end(mobilePwa.MANIFEST_JSON);
+      },
+    },
+    "/sw.js": {
+      GET: async (_req, res) => {
+        res.writeHead(200, {
+          "Content-Type": "application/javascript; charset=utf-8",
+          "Service-Worker-Allowed": "/",
+          "Cache-Control": "no-cache",
+        });
+        res.end(mobilePwa.SERVICE_WORKER_JS);
+      },
+    },
+    "/icon.svg": {
+      GET: async (_req, res) => {
+        res.writeHead(200, {
+          "Content-Type": "image/svg+xml; charset=utf-8",
+          "Cache-Control": "public, max-age=86400",
+        });
+        res.end(mobilePwa.ICON_SVG);
+      },
+    },
+    "/api/reach": {
+      GET: async (_req, res, reqUrl) => {
+        const channel = String(reqUrl.searchParams.get("channel") || "").trim();
+        const action = String(reqUrl.searchParams.get("action") || "").trim();
+        const target = String(reqUrl.searchParams.get("target") || reqUrl.searchParams.get("url") || "").trim();
+        const query = String(reqUrl.searchParams.get("q") || reqUrl.searchParams.get("query") || "").trim();
+        const limit = Number(reqUrl.searchParams.get("limit") || 5);
+        if (!channel && !action && !target && !query) {
+          sendJson(res, 200, {
+            ok: true,
+            schema_version: agentReachKb.SCHEMA_VERSION,
+            channels: agentReachKb.CHANNELS,
+          });
+          return;
+        }
+        const effectiveChannel = channel || (target ? "auto" : "web");
+        const effectiveAction = action || (target ? "read" : "search");
+        const envelope = await agentReachKb.runReachAction(effectiveChannel, effectiveAction, {
+          target,
+          query,
+          limit,
+        });
+        sendJson(res, envelope.ok ? 200 : 400, envelope);
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const channel = typeof body.channel === "string" && body.channel.trim() ? body.channel.trim() : body.target || body.url ? "auto" : "web";
+        const action = typeof body.action === "string" && body.action.trim() ? body.action.trim() : body.target || body.url ? "read" : "search";
+        const params = body.params && typeof body.params === "object" && !Array.isArray(body.params)
+          ? body.params
+          : {
+              target: body.target || body.url || "",
+              query: body.query || body.q || "",
+              limit: body.limit,
+            };
+        const envelope = await agentReachKb.runReachAction(channel, action, params);
+        sendJson(res, envelope.ok ? 200 : 400, envelope);
+      },
+    },
+    "/api/orchestrate": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, {
+          ok: true,
+          tiers: neonOrchestrator.MODEL_TIERS,
+          stepThinkingLevels: neonOrchestrator.STEP_THINKING_LEVELS,
+          readOnlyWorkerTools: [...neonOrchestrator.READ_ONLY_WORKER_TOOLS],
+          mutatingOrOutboundTools: [...neonOrchestrator.MUTATING_OR_OUTBOUND_TOOLS],
+        });
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        if (body.mode === "readiness_check") {
+          sendJson(res, 200, {
+            ok: true,
+            ...neonOrchestrator.evaluateUnattendedReadiness(body),
+          });
+          return;
+        }
+        try {
+          const result = await neonOrchestrator.runNeonOrchestration({
+            workOrder: body.workOrder,
+            slices: body.slices,
+            humanApproved: body.humanApproved === true,
+          });
+          sendJson(res, result.ok ? 200 : 400, result);
+        } catch (err) {
+          throw new HttpError(400, err?.message || "Geçersiz orkestrasyon iş emri.");
+        }
       },
     },
     "/api/stream": {
