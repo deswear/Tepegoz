@@ -376,7 +376,10 @@ function evaluateSymbolSnapshot(symbol, rows, strategyMode = "auto", options = {
     notFallingKnife
   ) {
     // AGRESİF TURBO KAR MODU: Alt bant mikro dönüş + orta bant momentum dalgası + sıkışma/trend kırılımı
-    const aggrLowerZone = bb.percentB <= 0.38 || price <= grid.buyZoneMax * 1.001;
+    const maxEntryB = Number.isFinite(Number(options.aggrEntryMaxPercentB))
+      ? Number(options.aggrEntryMaxPercentB)
+      : 0.38;
+    const aggrLowerZone = bb.percentB <= maxEntryB || price <= grid.buyZoneMax * 1.001;
     const aggrOversold = rsi <= 52 || stoch.k <= 44;
     const aggrMidMomentum =
       green &&
@@ -403,7 +406,10 @@ function evaluateSymbolSnapshot(symbol, rows, strategyMode = "auto", options = {
     }
   } else if (allowSidewaysEntries && feeCoveringBandwidth && notFallingKnife) {
     // 1. Bollinger Alt Bant / Kanal Dibi Mean-Reversion (AL_YATAY_BB)
-    const inLowerBbZone = bb.percentB <= 0.34 || price <= grid.buyZoneMax;
+    const maxEntryB = Number.isFinite(Number(options.aggrEntryMaxPercentB))
+      ? Number(options.aggrEntryMaxPercentB)
+      : 0.34;
+    const inLowerBbZone = bb.percentB <= maxEntryB || price <= grid.buyZoneMax;
     const oscillatorOversold = rsi <= 50 || stoch.k <= 38;
     // 2. Dinamik Grid Kademe Destek Alımı (AL_GRID)
     const inGridSupportZone =
@@ -460,8 +466,10 @@ function evaluateSymbolSnapshot(symbol, rows, strategyMode = "auto", options = {
   }
 
   // Dinamik Kelly / Sinyal Güveni Bileşik Kasa Oranı (Agresif modda %86-%95 bileşik sermaye)
-  let cashFraction = MAX_CASH_FRACTION;
-  if (isAgresifMode) {
+  let cashFraction = Number.isFinite(Number(options.cashFraction)) && Number(options.cashFraction) >= 0.3 && Number(options.cashFraction) <= 0.98
+    ? Number(options.cashFraction)
+    : MAX_CASH_FRACTION;
+  if (isAgresifMode && !Number.isFinite(Number(options.cashFraction))) {
     const deepDipBonus = bb.percentB <= 0.24 ? 0.06 : bb.percentB <= 0.36 ? 0.04 : 0.02;
     const stochBonus = stoch.k <= 20 ? 0.03 : 0.01;
     cashFraction = Number(
@@ -732,6 +740,8 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
     const snap = evaluateSymbolSnapshot(options.symbol || "DOGETRY", windowRows, strategyMode, {
       takeProfitPct,
       stopLossPct,
+      aggrEntryMaxPercentB: options.aggrEntryMaxPercentB,
+      cashFraction: options.cashFraction,
       sample: true,
     });
     const price = snap.price;
@@ -783,19 +793,22 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
         // Yeşil momentum sürerken üst banda kadar taşır, ivme yavaşladığında veya %0.38/%0.12 sıkı iz süren tetiklendiğinde kârı anında kilitler.
         const effTpPct = pos.dynamicTpPct || 1.65;
         const effSlPct = pos.dynamicSlPct || 0.72;
+        const aggrTrailAct = Number.isFinite(Number(options.trailActivationPct)) ? Number(options.trailActivationPct) : 0.38;
+        const aggrTrailDist = Number.isFinite(Number(options.trailDistancePct)) ? Number(options.trailDistancePct) : 0.12;
+        const upperHarvestB = Number.isFinite(Number(options.upperHarvestPercentB)) ? Number(options.upperHarvestPercentB) : 0.85;
         const momentumSlowing = !snap.green || snap.barMovePct <= 0.18 || snap.bb.percentB >= 0.86;
 
         if (movePct >= effTpPct) {
           exitReason = "Agresif Turbo Hedef Kar (TP)";
         } else if (
-          movePct >= 0.38 &&
-          ((snap.bb.percentB >= 0.85 && (snap.stochK >= 85 || !snap.green || snap.barMovePct <= 0.22)) ||
+          movePct >= aggrTrailAct &&
+          ((snap.bb.percentB >= upperHarvestB && (snap.stochK >= 85 || !snap.green || snap.barMovePct <= 0.22)) ||
             (snap.bb.percentB >= 0.74 && snap.stochK >= 88 && momentumSlowing))
         ) {
           exitReason = "Agresif Ust Bant Zirve Hasadi";
         } else if (
-          peakPct >= 0.38 &&
-          peakPct - movePct >= 0.12 &&
+          peakPct >= aggrTrailAct &&
+          peakPct - movePct >= aggrTrailDist &&
           movePct >= MIN_NET_PROFIT_GROSS_PCT
         ) {
           exitReason = "Agresif Yuksek Hizli Iz Suren Kar Kilidi";
@@ -809,15 +822,22 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
         const effTpPct = pos.dynamicTpPct || takeProfitPct;
         const effSlPct = pos.dynamicSlPct || stopLossPct;
         const isSidewaysPos = pos.isSideways || snap.isSideways;
-        const trailAct = isSidewaysPos ? 0.50 : 0.85;
-        const trailDist = isSidewaysPos ? 0.16 : 0.30;
+        const trailAct = Number.isFinite(Number(options.trailActivationPct))
+          ? Number(options.trailActivationPct)
+          : (isSidewaysPos ? 0.50 : 0.85);
+        const trailDist = Number.isFinite(Number(options.trailDistancePct))
+          ? Number(options.trailDistancePct)
+          : (isSidewaysPos ? 0.16 : 0.30);
+        const upperHarvestB = Number.isFinite(Number(options.upperHarvestPercentB))
+          ? Number(options.upperHarvestPercentB)
+          : 0.80;
 
         if (movePct >= effTpPct) {
           exitReason = "Otonom Dinamik Hedef Kar (TP)";
         } else if (
           isSidewaysPos &&
           movePct >= MIN_NET_PROFIT_GROSS_PCT &&
-          (snap.bb.percentB >= 0.80 ||
+          (snap.bb.percentB >= upperHarvestB ||
             (snap.bb.percentB >= 0.62 && snap.stochK >= 76) ||
             price >= snap.grid.sellZoneMin)
         ) {
@@ -900,7 +920,12 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
       }
 
       if (shouldBuy && cash >= 20) {
-        const fraction = isAgresif ? (snap.cashFraction || AGRESIF_MAX_CASH_FRACTION) : MAX_CASH_FRACTION;
+        const customFrac = Number.isFinite(Number(options.cashFraction)) && Number(options.cashFraction) >= 0.3 && Number(options.cashFraction) <= 0.98
+          ? Number(options.cashFraction)
+          : null;
+        const fraction = customFrac !== null
+          ? customFrac
+          : (isAgresif ? (snap.cashFraction || AGRESIF_MAX_CASH_FRACTION) : MAX_CASH_FRACTION);
         const spend = Number((cash * fraction).toFixed(2));
         const effectiveQty = (spend * (1 - feeRate)) / price;
         cash = Number((cash - spend).toFixed(2));
@@ -1353,6 +1378,291 @@ function runBacktest(klines, options = {}) {
   };
 }
 
+function optimizeSymbolParameters(options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const symbol = String(opts.symbol || "DOGETRY").trim().toUpperCase() || "DOGETRY";
+  const barsCount = Math.max(40, Math.min(300, Number(opts.bars || opts.limit) || 120));
+  const initialCapital = Number(opts.initialCapital || opts.initialCash) || (symbol.endsWith("USDT") ? 250 : 5000);
+  const rawMode = String(opts.strategyMode || opts.mode || "agresif").trim().toLowerCase();
+  const strategyMode = VALID_STRATEGY_MODES.includes(rawMode) ? rawMode : "agresif";
+  const rows = Array.isArray(opts.klines) && opts.klines.length >= 30
+    ? opts.klines
+    : buildSidewaysKlines(symbol, barsCount, opts);
+
+  const entryThresholds = Array.isArray(opts.entryThresholds) && opts.entryThresholds.length
+    ? opts.entryThresholds
+    : [0.32, 0.38, 0.44];
+  const trailProfiles = Array.isArray(opts.trailProfiles) && opts.trailProfiles.length
+    ? opts.trailProfiles
+    : [
+        { trailActivationPct: 0.34, trailDistancePct: 0.10, upperHarvestPercentB: 0.80, takeProfitPct: 1.35, stopLossPct: 0.72 },
+        { trailActivationPct: 0.38, trailDistancePct: 0.12, upperHarvestPercentB: 0.85, takeProfitPct: 1.65, stopLossPct: 0.72 },
+        { trailActivationPct: 0.44, trailDistancePct: 0.14, upperHarvestPercentB: 0.88, takeProfitPct: 1.85, stopLossPct: 0.85 },
+      ];
+  const cashFractions = Array.isArray(opts.cashFractions) && opts.cashFractions.length
+    ? opts.cashFractions
+    : [0.75, 0.90, 0.95];
+
+  const defaultRun = simulateStrategyOnKlines(rows, "enhanced", {
+    symbol,
+    strategyMode,
+    initialCapital,
+    feePct: opts.feePct,
+  });
+
+  const candidates = [];
+  for (const aggrEntryMaxPercentB of entryThresholds) {
+    for (const tp of trailProfiles) {
+      for (const cashFraction of cashFractions) {
+        const sim = simulateStrategyOnKlines(rows, "enhanced", {
+          symbol,
+          strategyMode,
+          initialCapital,
+          feePct: opts.feePct,
+          aggrEntryMaxPercentB,
+          trailActivationPct: tp.trailActivationPct,
+          trailDistancePct: tp.trailDistancePct,
+          upperHarvestPercentB: tp.upperHarvestPercentB,
+          takeProfitPct: tp.takeProfitPct,
+          stopLossPct: tp.stopLossPct,
+          cashFraction,
+        });
+        const compositeScore = Number(
+          (
+            sim.netPnlPct * 12 +
+            sim.winRatePct * 0.45 +
+            Math.min(15, sim.profitFactor) * 1.8 -
+            sim.maxDrawdownPct * 4
+          ).toFixed(2)
+        );
+        candidates.push({
+          params: {
+            strategyMode,
+            aggrEntryMaxPercentB,
+            trailActivationPct: tp.trailActivationPct,
+            trailDistancePct: tp.trailDistancePct,
+            upperHarvestPercentB: tp.upperHarvestPercentB,
+            takeProfitPct: tp.takeProfitPct,
+            stopLossPct: tp.stopLossPct,
+            cashFraction,
+          },
+          netPnl: sim.netPnl,
+          netPnlPct: sim.netPnlPct,
+          totalTrades: sim.totalTrades,
+          wins: sim.wins,
+          losses: sim.losses,
+          winRatePct: sim.winRatePct,
+          maxDrawdownPct: sim.maxDrawdownPct,
+          profitFactor: sim.profitFactor,
+          compositeScore,
+        });
+      }
+    }
+  }
+
+  candidates.sort((a, b) => {
+    if (b.netPnl !== a.netPnl) return b.netPnl - a.netPnl;
+    return b.compositeScore - a.compositeScore;
+  });
+
+  const best = candidates[0] || {
+    params: {
+      strategyMode,
+      aggrEntryMaxPercentB: 0.38,
+      trailActivationPct: 0.38,
+      trailDistancePct: 0.12,
+      upperHarvestPercentB: 0.85,
+      takeProfitPct: 1.65,
+      stopLossPct: 0.72,
+      cashFraction: 0.92,
+    },
+    netPnl: defaultRun.netPnl,
+    netPnlPct: defaultRun.netPnlPct,
+    totalTrades: defaultRun.totalTrades,
+    wins: defaultRun.wins,
+    losses: defaultRun.losses,
+    winRatePct: defaultRun.winRatePct,
+    maxDrawdownPct: defaultRun.maxDrawdownPct,
+    profitFactor: defaultRun.profitFactor,
+    compositeScore: 0,
+  };
+
+  return {
+    ok: true,
+    symbol,
+    candlesCount: rows.length,
+    strategyMode,
+    initialCapital,
+    testedCombinations: candidates.length,
+    bestParams: best.params,
+    bestResult: {
+      netPnl: best.netPnl,
+      netPnlPct: best.netPnlPct,
+      totalTrades: best.totalTrades,
+      wins: best.wins,
+      losses: best.losses,
+      winRatePct: best.winRatePct,
+      maxDrawdownPct: best.maxDrawdownPct,
+      profitFactor: best.profitFactor,
+      compositeScore: best.compositeScore,
+    },
+    defaultComparison: {
+      defaultNetPnl: defaultRun.netPnl,
+      defaultNetPnlPct: defaultRun.netPnlPct,
+      extraPnlOverDefault: Number((best.netPnl - defaultRun.netPnl).toFixed(2)),
+      extraPctOverDefault: Number((best.netPnlPct - defaultRun.netPnlPct).toFixed(2)),
+    },
+    topCandidates: candidates.slice(0, 5),
+  };
+}
+
+function runStrategyTournament(options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const symbol = String(opts.symbol || "DOGETRY").trim().toUpperCase() || "DOGETRY";
+  const barsCount = Math.max(40, Math.min(300, Number(opts.bars || opts.limit) || 120));
+  const initialCapital = Number(opts.initialCapital || opts.initialCash) || (symbol.endsWith("USDT") ? 250 : 5000);
+  const rows = Array.isArray(opts.klines) && opts.klines.length >= 30
+    ? opts.klines
+    : buildSidewaysKlines(symbol, barsCount, opts);
+
+  const modeLabels = {
+    portfolio_agresif: "Çoklu-Coin Fırsat Rotasyonu (Agresif Bileşik)",
+    agresif: "Agresif Turbo Kar (Compound Scalp & Pyramid)",
+    auto: "Otomatik Rejim Algılayıcı (BB/Grid + Trend)",
+    range_scalp: "Yatay Kanal BB + StochRSI Scalp",
+    grid: "Dinamik 5-Kademe Bollinger/ATR Grid",
+    trend: "ADX + EMA Trend Takip",
+    baseline: "Eski Baseline (Sadece Trend Kırılımı)",
+  };
+
+  const singleModes = ["agresif", "auto", "range_scalp", "grid", "trend"];
+  const entries = [];
+
+  for (const mode of singleModes) {
+    const sim = simulateStrategyOnKlines(rows, "enhanced", {
+      ...opts,
+      symbol,
+      strategyMode: mode,
+      initialCapital,
+    });
+    entries.push({
+      mode,
+      strategyMode: mode,
+      isPortfolio: false,
+      label: modeLabels[mode] || mode,
+      netPnl: sim.netPnl,
+      netPnlPct: sim.netPnlPct,
+      finalCapital: sim.finalCapital,
+      totalTrades: sim.totalTrades,
+      wins: sim.wins,
+      losses: sim.losses,
+      winRatePct: sim.winRatePct,
+      maxDrawdownPct: sim.maxDrawdownPct,
+      profitFactor: sim.profitFactor,
+    });
+  }
+
+  // Çoklu-Coin Fırsat Rotasyonu
+  const portfolioSymbols = Array.isArray(opts.symbols) && opts.symbols.length > 0
+    ? opts.symbols
+    : (symbol.endsWith("USDT") ? ["SOLUSDT", "BTCUSDT", "ETHUSDT", "BNBUSDT"] : ["DOGETRY", "XRPTRY", "TRXTRY", "ADATRY"]);
+  const pSim = runPortfolioBacktest({
+    ...opts,
+    symbols: portfolioSymbols,
+    bars: barsCount,
+    initialCapital,
+    strategyMode: "agresif",
+  });
+  entries.push({
+    mode: "portfolio_agresif",
+    strategyMode: "agresif",
+    isPortfolio: true,
+    label: modeLabels.portfolio_agresif,
+    netPnl: pSim.netPnl,
+    netPnlPct: pSim.netPnlPct,
+    finalCapital: pSim.finalCapital,
+    totalTrades: pSim.totalTrades,
+    wins: pSim.wins,
+    losses: pSim.losses,
+    winRatePct: pSim.winRatePct,
+    maxDrawdownPct: pSim.maxDrawdownPct,
+    profitFactor: pSim.profitFactor,
+  });
+
+  // Eski Baseline
+  const baseSim = simulateStrategyOnKlines(rows, "baseline", {
+    ...opts,
+    symbol,
+    strategyMode: "auto",
+    initialCapital,
+  });
+  entries.push({
+    mode: "baseline",
+    strategyMode: "baseline",
+    isPortfolio: false,
+    label: modeLabels.baseline,
+    netPnl: baseSim.netPnl,
+    netPnlPct: baseSim.netPnlPct,
+    finalCapital: baseSim.finalCapital,
+    totalTrades: baseSim.totalTrades,
+    wins: baseSim.wins,
+    losses: baseSim.losses,
+    winRatePct: baseSim.winRatePct,
+    maxDrawdownPct: baseSim.maxDrawdownPct,
+    profitFactor: baseSim.profitFactor,
+  });
+
+  entries.sort((a, b) => {
+    if (b.netPnl !== a.netPnl) return b.netPnl - a.netPnl;
+    return b.winRatePct - a.winRatePct;
+  });
+
+  entries.forEach((item, idx) => {
+    item.rank = idx + 1;
+  });
+
+  const bestSingle = entries.find((e) => !e.isPortfolio && e.mode !== "baseline") || entries[0];
+  const overallWinner = entries[0];
+
+  const optimization = optimizeSymbolParameters({
+    ...opts,
+    symbol,
+    klines: rows,
+    bars: barsCount,
+    initialCapital,
+    strategyMode: bestSingle.strategyMode,
+  });
+
+  const recommendedConfig = {
+    strategyMode: bestSingle.strategyMode,
+    takeProfitPct: optimization.bestParams.takeProfitPct,
+    stopLossPct: optimization.bestParams.stopLossPct,
+    aggrEntryMaxPercentB: optimization.bestParams.aggrEntryMaxPercentB,
+    trailActivationPct: optimization.bestParams.trailActivationPct,
+    trailDistancePct: optimization.bestParams.trailDistancePct,
+    upperHarvestPercentB: optimization.bestParams.upperHarvestPercentB,
+    cashFraction: optimization.bestParams.cashFraction,
+  };
+
+  return {
+    ok: true,
+    symbol,
+    symbols: portfolioSymbols,
+    candlesCount: rows.length,
+    initialCapital,
+    winnerMode: overallWinner.mode,
+    winnerStrategyMode: bestSingle.strategyMode,
+    winnerNetPnl: overallWinner.netPnl,
+    winnerNetPnlPct: overallWinner.netPnlPct,
+    bestSingleMode: bestSingle.mode,
+    bestSingleNetPnl: bestSingle.netPnl,
+    bestSingleNetPnlPct: bestSingle.netPnlPct,
+    leaderboard: entries,
+    optimization,
+    recommendedConfig,
+  };
+}
+
 function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutopilotLog }) {
   const PORTFOLIO_FILE = path.join(dataDir, "live-trader-state.json");
   const AI_CFG_FILE = path.join(dataDir, "ai-config.json");
@@ -1373,6 +1683,8 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     paperCash: { ...SAMPLE_WALLET },
     lastBacktest: null,
     lastPortfolioBacktest: null,
+    lastTournament: null,
+    lastOptimization: null,
   };
 
   let state = Object.assign({}, defaultState, storage.readJson(PORTFOLIO_FILE, defaultState));
@@ -1979,6 +2291,93 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     };
   }
 
+  async function optimizeParametersService(options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    let sym = String(opts.symbol || "DOGETRY").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!sym) sym = "DOGETRY";
+    if (!sym.endsWith("TRY") && !sym.endsWith("USDT")) sym += state.quoteAsset;
+
+    const report = optimizeSymbolParameters({
+      ...opts,
+      symbol: sym,
+      strategyMode: opts.strategyMode || opts.mode || state.strategyMode,
+      initialCapital: opts.initialCapital || opts.initialCash || (sym.endsWith("USDT") ? 250 : 5000),
+    });
+
+    state.lastOptimization = {
+      ...report,
+      ranAt: new Date().toISOString(),
+    };
+    saveState();
+
+    const bp = report.bestParams || {};
+    const br = report.bestResult || {};
+    const cmp = report.defaultComparison || {};
+    const msg =
+      `Otonom Parametre Optimizasyonu (${sym} • ${report.testedCombinations} Kombinasyon • Mod: ${report.strategyMode}): ` +
+      `En İyi Net Kâr: ${br.netPnl >= 0 ? "+" : ""}${br.netPnl} (%${br.netPnlPct}, Kazanma: %${br.winRatePct}, ${br.wins}K/${br.losses}Z) ` +
+      `| Optimum Parametreler: Giriş %B≤${bp.aggrEntryMaxPercentB}, İzSüren %${bp.trailActivationPct}/%${bp.trailDistancePct}, TP:%${bp.takeProfitPct}, SL:%${bp.stopLossPct}, Kasa:%${Math.round((bp.cashFraction || 0.9) * 100)} ` +
+      `| Standart Ayara Göre Ekstra: +${cmp.extraPnlOverDefault || 0} (+%${cmp.extraPctOverDefault || 0})`;
+
+    notifyUi("OTONOM PARAMETRE OPTİMİZASYONU", msg);
+    return {
+      ok: true,
+      message: msg,
+      sampleData: true,
+      ...state.lastOptimization,
+    };
+  }
+
+  async function runTournamentService(options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    let sym = String(opts.symbol || "DOGETRY").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!sym) sym = "DOGETRY";
+    if (!sym.endsWith("TRY") && !sym.endsWith("USDT")) sym += state.quoteAsset;
+
+    const symbols = Array.isArray(opts.symbols) && opts.symbols.length > 0
+      ? opts.symbols
+      : getActiveWatchlist().slice(0, 4);
+
+    const report = runStrategyTournament({
+      ...opts,
+      symbol: sym,
+      symbols,
+      initialCapital: opts.initialCapital || opts.initialCash || (sym.endsWith("USDT") ? 250 : 5000),
+    });
+
+    if (opts.autoApply && report.recommendedConfig) {
+      state.strategyMode = report.recommendedConfig.strategyMode;
+      state.takeProfitPct = report.recommendedConfig.takeProfitPct;
+      state.stopLossPct = report.recommendedConfig.stopLossPct;
+    }
+
+    state.lastTournament = {
+      ...report,
+      autoApplied: Boolean(opts.autoApply),
+      ranAt: new Date().toISOString(),
+    };
+    state.lastOptimization = {
+      ...report.optimization,
+      ranAt: state.lastTournament.ranAt,
+    };
+    saveState();
+
+    const rec = report.recommendedConfig || {};
+    const msg =
+      `🏆 Strateji Turnuvası (${sym} & Portföy • ${report.candlesCount} mum): ` +
+      `Şampiyon: ${report.winnerMode.toUpperCase()} -> Net: +${report.winnerNetPnl} (%${report.winnerNetPnlPct}) ` +
+      `| En İyi Tek-Coin Modu: ${report.bestSingleMode.toUpperCase()} (+${report.bestSingleNetPnl} / %${report.bestSingleNetPnlPct}) ` +
+      `| Önerilen Konfigürasyon: Mod=${rec.strategyMode}, TP=%${rec.takeProfitPct}, SL=%${rec.stopLossPct}, Giriş%B≤${rec.aggrEntryMaxPercentB}, Kasa=%${Math.round((rec.cashFraction || 0.9) * 100)}`;
+
+    notifyUi("STRATEJİ TURNUVASI & OPTİMİZATÖR", msg);
+    return {
+      ok: true,
+      message: msg,
+      sampleData: true,
+      ...state.lastTournament,
+    };
+  }
+
   function getStatus() {
     if (isPaperMode() && wallet.TRY === 0 && wallet.USDT === 0) {
       wallet.TRY = Number(state.paperCash.TRY || 0);
@@ -2003,6 +2402,8 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       topOpportunities: oppScan.opportunities,
       lastBacktest: state.lastBacktest || null,
       lastPortfolioBacktest: state.lastPortfolioBacktest || null,
+      lastTournament: state.lastTournament || null,
+      lastOptimization: state.lastOptimization || null,
       market: getActiveWatchlist().slice(0, 8).map((s) => market[s] || { symbol: s, price: null }),
       summary: getPromptSummary(),
     };
@@ -2186,7 +2587,10 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     start, stop, tick, getPromptSummary, getFormattedReport, getStatus,
     manualBuy, manualSell, setAutoTrade, addSymbol, resetPaperAccount,
     setStrategyMode, backtestSymbol, rankOpportunities,
-    runPortfolioBacktest: runPortfolioBacktestService, isPaperMode,
+    runPortfolioBacktest: runPortfolioBacktestService,
+    runTournament: runTournamentService,
+    optimizeParameters: optimizeParametersService,
+    isPaperMode,
   };
 }
 
@@ -2206,5 +2610,7 @@ module.exports = {
   rankCoinOpportunities,
   runPortfolioBacktest,
   runBacktest,
+  optimizeSymbolParameters,
+  runStrategyTournament,
   VALID_STRATEGY_MODES,
 };

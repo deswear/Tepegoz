@@ -24,6 +24,8 @@ const {
   rankCoinOpportunities,
   runPortfolioBacktest,
   runBacktest,
+  optimizeSymbolParameters,
+  runStrategyTournament,
 } = require("../../src/services/trader-service");
 const { createAgentOps, BLOCKED_RE } = require("../../src/services/agent-ops");
 const { createApp } = require("../../server");
@@ -235,7 +237,36 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
     assert.ok(pBt.singleCoinComparison.portfolioExtraPnl > 0);
   });
 
-  it("starts in paper/sample mode, supports setStrategyMode, backtestSymbol, rankOpportunities & runPortfolioBacktest, and can buy/sell paper", async () => {
+  it("optimizeSymbolParameters grid-searches micro-parameters and runStrategyTournament pits all strategy modes against each other", () => {
+    const opt = optimizeSymbolParameters({
+      symbol: "DOGETRY",
+      bars: 120,
+      initialCapital: 5000,
+      strategyMode: "agresif",
+    });
+    assert.equal(opt.ok, true);
+    assert.equal(opt.symbol, "DOGETRY");
+    assert.equal(opt.testedCombinations, 27);
+    assert.ok(opt.bestParams);
+    assert.ok(opt.bestResult.netPnl >= opt.defaultComparison.defaultNetPnl);
+    assert.ok(opt.topCandidates.length === 5);
+
+    const tour = runStrategyTournament({
+      symbol: "DOGETRY",
+      bars: 120,
+      initialCapital: 5000,
+    });
+    assert.equal(tour.ok, true);
+    assert.equal(tour.leaderboard.length, 7);
+    assert.equal(tour.leaderboard[0].rank, 1);
+    assert.ok(tour.winnerNetPnl > 0);
+    assert.ok(tour.bestSingleNetPnl > 0);
+    assert.ok(tour.recommendedConfig);
+    assert.ok(tour.recommendedConfig.strategyMode);
+    assert.ok(tour.leaderboard[0].netPnl >= tour.leaderboard[tour.leaderboard.length - 1].netPnl);
+  });
+
+  it("starts in paper/sample mode, supports setStrategyMode, backtestSymbol, rankOpportunities, runPortfolioBacktest, runTournament & optimizeParameters, and can buy/sell paper", async () => {
     const logs = [];
     const bus = { broadcast() {} };
     const trader = createTraderService({
@@ -272,6 +303,16 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
     assert.ok(pBtRes.netPnl > pBtRes.singleCoinComparison.netPnl);
     assert.ok(trader.getStatus().lastPortfolioBacktest);
 
+    const optRes = await trader.optimizeParameters({ symbol: "DOGETRY", strategyMode: "agresif", bars: 120 });
+    assert.equal(optRes.ok, true);
+    assert.equal(optRes.testedCombinations, 27);
+    assert.ok(trader.getStatus().lastOptimization);
+
+    const tourRes = await trader.runTournament({ symbol: "DOGETRY", bars: 120, autoApply: true });
+    assert.equal(tourRes.ok, true);
+    assert.ok(tourRes.winnerNetPnl > 0);
+    assert.ok(trader.getStatus().lastTournament);
+
     const btRes = await trader.backtestSymbol("DOGETRY", { limit: 120, regime: "sideways" });
     assert.equal(btRes.ok, true);
     assert.ok(btRes.netPnl > 0);
@@ -296,7 +337,7 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
     assert.equal(trader.getStatus().positions.length, 0);
   });
 
-  it("exposes /api/trader (set_strategy, backtest, buy, sell) and /api/run trader_* actions over HTTP", async () => {
+  it("exposes /api/trader (set_strategy, backtest, tournament, optimize, buy, sell) and /api/run trader_* actions over HTTP", async () => {
     const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "argus-m10-http-"));
     const indexFile = path.join(appDir, "index.html");
     fs.writeFileSync(indexFile, "<html><body>ARGUS</body></html>", "utf8");
@@ -372,6 +413,35 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
       assert.equal(postPortfolioBt.json.ok, true);
       assert.ok(postPortfolioBt.json.netPnl >= 800);
       assert.ok(postPortfolioBt.json.netPnl > postPortfolioBt.json.singleCoinComparison.netPnl);
+
+      const postTournament = await httpReq(port, "POST", "/api/trader", {
+        action: "tournament",
+        symbol: "DOGETRY",
+        bars: 120,
+        autoApply: true,
+      });
+      assert.equal(postTournament.status, 200);
+      assert.equal(postTournament.json.ok, true);
+      assert.equal(postTournament.json.leaderboard.length, 7);
+      assert.ok(postTournament.json.winnerNetPnl > 0);
+
+      const postOptimize = await httpReq(port, "POST", "/api/trader", {
+        action: "optimize",
+        symbol: "DOGETRY",
+        strategyMode: "agresif",
+        bars: 120,
+      });
+      assert.equal(postOptimize.status, 200);
+      assert.equal(postOptimize.json.ok, true);
+      assert.equal(postOptimize.json.testedCombinations, 27);
+
+      const runTournamentRes = await httpReq(port, "POST", "/api/run", {
+        action: "trader_tournament",
+        symbol: "DOGETRY",
+      });
+      assert.equal(runTournamentRes.status, 200);
+      assert.equal(runTournamentRes.json.ok, true);
+      assert.ok(runTournamentRes.json.winnerNetPnl > 0);
 
       const postBuy = await httpReq(port, "POST", "/api/trader", { action: "buy", symbol: "DOGETRY", amount: 50 });
       assert.equal(postBuy.status, 200);

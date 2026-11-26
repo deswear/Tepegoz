@@ -466,6 +466,7 @@
         <button class="primary" onclick="changeTraderStrategy()">Strateji Uygula</button>
         <button class="amber" onclick="runTraderBacktest()">🧪 Yatay Piyasa Backtest &amp; Kar Simülasyonu</button>
         <button class="green" onclick="runTraderPortfolioBacktest()">🎯 Canlı Fırsat Tarayıcı &amp; Çoklu-Coin Portföy Simülatörü</button>
+        <button class="primary" onclick="runTraderTournament()">🏆 Strateji Turnuvası &amp; Otonom Parametre Optimizatörü</button>
         <button onclick="toggleTraderAuto()" id="traderToggleBtn">Otonom Aç/Kapat</button>
         <button class="danger" onclick="resetTraderPaper()">Örnek Kasayı Sıfırla</button>
       </div>
@@ -480,6 +481,7 @@
 
       <div id="traderBacktestBox" style="display:none;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.4);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
       <div id="traderPortfolioBox" style="display:none;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
+      <div id="traderTournamentBox" style="display:none;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
 
       <div style="overflow-x:auto;">
         <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
@@ -1238,6 +1240,7 @@
 
         if (t.lastBacktest) renderBacktestBox(t.lastBacktest);
         if (t.lastPortfolioBacktest) renderPortfolioBox(t.lastPortfolioBacktest);
+        if (t.lastTournament) renderTournamentBox(t.lastTournament);
       } catch {}
     }
 
@@ -1271,6 +1274,47 @@
         `• <strong>Tek Coin (${cmp.symbol || "DOGETRY"}) Karşılaştırması:</strong> Tek Coin Net: +${cmp.netPnl || 0} (%${cmp.netPnlPct || 0}) | <strong>Portföy Rotasyon Ekstra Kâr Üstünlüğü:</strong> <strong style="color:#38bdf8;">+${cmp.portfolioExtraPnl || 0} (+%${cmp.portfolioExtraPct || 0})</strong><br/>` +
         `• <strong>Canlı Fırsat Sıralaması (0–100):</strong> ${topRanks || "-"}<br/>` +
         `• <strong>Parite Bazlı Kâr Dağılımı:</strong> ${coinBreakdown || "-"}`;
+    }
+
+    function renderTournamentBox(tr) {
+      const box = document.getElementById("traderTournamentBox");
+      if (!box || !tr) return;
+      box.style.display = "block";
+      const rec = tr.recommendedConfig || {};
+      const opt = tr.optimization || {};
+      const boardLines = (tr.leaderboard || []).map(e =>
+        `#${e.rank} <strong>${e.label}</strong>: <strong style="color:${e.netPnl > 0 ? '#6ee7b7' : '#cbd5e1'};">${e.netPnl >= 0 ? '+' : ''}${e.netPnl} (%${e.netPnlPct})</strong> • Kazanma: %${e.winRatePct} (${e.wins}K/${e.losses}Z, ${e.totalTrades} işlem, PF:${e.profitFactor}, MaxDD:%${e.maxDrawdownPct})`
+      ).join("<br/>");
+      box.innerHTML =
+        `<strong>🏆 Strateji Turnuvası &amp; Otonom Parametre Optimizatörü (${tr.symbol} • ${tr.candlesCount} Mum • ${opt.testedCombinations || 27} Grid Kombinasyonu):</strong><br/>` +
+        `• <strong>Genel Şampiyon:</strong> <strong style="color:#fcd34d;">${String(tr.winnerMode || "").toUpperCase()} (+${tr.winnerNetPnl} / %${tr.winnerNetPnlPct})</strong> | <strong>En İyi Tek-Coin Modu:</strong> <strong style="color:#6ee7b7;">${String(tr.bestSingleMode || "").toUpperCase()} (+${tr.bestSingleNetPnl} / %${tr.bestSingleNetPnlPct})</strong><br/>` +
+        `• <strong>Otonom Optimizatör Önerisi:</strong> Mod: <code>${rec.strategyMode}</code> | Giriş %B≤<code>${rec.aggrEntryMaxPercentB}</code> | İzSüren: <code>%${rec.trailActivationPct}/%${rec.trailDistancePct}</code> | TP: <code>%${rec.takeProfitPct}</code> | SL: <code>%${rec.stopLossPct}</code> | Bileşik Kasa: <code>%${Math.round((rec.cashFraction || 0.9) * 100)}</code> ` +
+        `<button class="green" onclick="applyTournamentRecommendedConfig('${rec.strategyMode || 'agresif'}', ${rec.takeProfitPct || 1.65}, ${rec.stopLossPct || 0.72})" style="padding:3px 9px;font-size:11px;margin-left:6px;">⚡ Şampiyon Ayarı Otonom Motora Uygula</button><br/>` +
+        `<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(245,158,11,0.25);">${boardLines}</div>`;
+    }
+
+    async function applyTournamentRecommendedConfig(strategyMode, takeProfitPct, stopLossPct) {
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set_strategy", strategyMode, takeProfitPct, stopLossPct })
+      });
+      const data = await res.json();
+      showToast(data.message || "Şampiyon strateji uygulandı!");
+      loadTraderDashboard();
+    }
+
+    async function runTraderTournament() {
+      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "tournament", symbol, bars: 120, autoApply: true })
+      });
+      const data = await res.json();
+      renderTournamentBox(data);
+      showToast(data.message || "Strateji turnuvası ve optimizasyon tamamlandı");
+      loadTraderDashboard();
     }
 
     async function changeTraderStrategy() {
