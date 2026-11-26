@@ -5,6 +5,8 @@ const assert = require("node:assert/strict");
 const zlib = require("zlib");
 
 const { CoinRiskPlanner } = require("../../src/services/coin-risk-planner");
+const { USDT_PAIRS, TRY_PAIRS } = require("../../src/services/trader-service");
+const shippedPlans = require("../../src/services/coin-risk-plans.json");
 
 function zipOf(name, text) {
   const data = Buffer.from(text);
@@ -202,6 +204,27 @@ describe("CoinRiskPlanner risk limits", () => {
       },
     });
     assert.equal(lost.trade, false);
+  });
+
+  it("ships automatic buys on, at 1x, with the less-losing 0.85/1.35 stop and target", () => {
+    const symbols = USDT_PAIRS.concat(TRY_PAIRS);
+    assert.equal(symbols.length, 10);
+    for (const symbol of symbols) {
+      const coin = shippedPlans.coins[symbol];
+      assert.ok(coin, symbol);
+      assert.equal(coin.trade, true);
+      assert.equal(coin.strategyMode, "auto");
+      assert.equal(coin.leverage, 1);
+      assert.equal(coin.marginFraction, 0.5);
+      assert.equal(coin.stopLossPct, 0.85);
+      assert.equal(coin.takeProfitPct, 1.35);
+      assert.equal(coin.exitMode, "fixed");
+      const stop = CoinRiskPlanner.planProtectiveStop(100, coin.leverage, coin.stopLossPct);
+      assert.equal(stop.ok, true);
+      assert.ok(stop.stopPrice > stop.liqPrice);
+      assert.ok(coin.fixedReplay.netPnlPct > coin.baseline.auto.netPnlPct);
+      assert.ok(coin.baseline.agresif.netPnlPct < coin.baseline.auto.netPnlPct);
+    }
   });
 
   it("reads public klines and zip files without credentials", async () => {

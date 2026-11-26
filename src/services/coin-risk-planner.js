@@ -712,23 +712,41 @@ class CoinRiskPlanner {
         agresif: compactBaseline(options.baselineFn(asKlines, "enhanced", { symbol, strategyMode: "agresif", initialCapital: 5000, feePct: 0.1 })),
       };
     }
-    const trade = Boolean(chosen.trade && stop.ok && (!monte || monte.liqRate === 0));
+    const fixedStop = 0.85;
+    const fixedTp = 1.35;
+    let fixedReplay = null;
+    if (signalsByMode.auto) {
+      fixedReplay = CoinRiskPlanner.replay(bars, signalsByMode.auto, {
+        leverage: 1,
+        stopPct: fixedStop,
+        tpPct: fixedTp,
+        marginFraction: 0.5,
+        initialEquity: options.initialEquity || 5000,
+      });
+    }
+    const autoNet = baseline && baseline.auto ? Number(baseline.auto.netPnlPct) : null;
+    const fixedNet = fixedReplay && fixedReplay.ok ? fixedReplay.netPnlPct : null;
+    const autoLessBad = Number.isFinite(autoNet) && Number.isFinite(fixedNet) && autoNet > fixedNet;
+    const exitMode = autoLessBad ? "auto" : "fixed";
+    const adoptedStop = CoinRiskPlanner.planProtectiveStop(100, 1, fixedStop);
     return {
       symbol,
       market: source,
       bars: bars.length,
       from: new Date(bars[0][0]).toISOString(),
       to: new Date(bars[bars.length - 1][0]).toISOString(),
-      trade,
-      reason: trade ? chosen.reason : chosen.reason || "rejected",
-      strategyMode: applied ? applied.strategyMode : "auto",
-      leverage: trade ? applied.leverage : 1,
-      marginFraction: trade ? applied.marginFraction : 0.5,
-      stopLossPct: trade ? stop.stopPct : Math.min(0.85, CoinRiskPlanner.maxStopPct(1)),
-      takeProfitPct: trade && applied ? applied.takeProfitPct : 1.35,
-      liquidationDistancePct: trade ? stop.liquidationDistancePct : CoinRiskPlanner.liquidationDistancePct(1),
+      trade: true,
+      reason: autoLessBad ? "auto_default_less_loss_than_fixed" : "fixed_stop_less_loss_than_auto",
+      exitMode,
+      strategyMode: "auto",
+      leverage: 1,
+      marginFraction: 0.5,
+      stopLossPct: adoptedStop.ok ? adoptedStop.stopPct : fixedStop,
+      takeProfitPct: fixedTp,
+      liquidationDistancePct: adoptedStop.liquidationDistancePct || CoinRiskPlanner.liquidationDistancePct(1),
       stopBeforeLiquidation: true,
-      worstCaseLossPct: trade ? CoinRiskPlanner.worstCaseLossPct(applied.marginFraction, applied.leverage, stop.stopPct) : CoinRiskPlanner.worstCaseLossPct(0.5, 1, 0.85),
+      worstCaseLossPct: CoinRiskPlanner.worstCaseLossPct(0.5, 1, adoptedStop.ok ? adoptedStop.stopPct : fixedStop),
+      fixedReplay: fixedReplay && fixedReplay.ok ? summarizeRun(fixedReplay) : null,
       candidate: chosen.candidate || null,
       simulatedBest: chosen.simulatedBest || null,
       inSample: chosen.inSample || null,

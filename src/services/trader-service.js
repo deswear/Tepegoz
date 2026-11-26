@@ -2766,6 +2766,10 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
               await executeRealSell(sym, "Plan hedef kar");
               continue;
             }
+            const openPlan = coinPlans()[sym];
+            if (openPlan && openPlan.exitMode === "fixed" && pos.stopPrice && pos.tpPrice) {
+              continue;
+            }
             if (snap.price > (pos.highestPrice || 0)) pos.highestPrice = snap.price;
             const movePct = ((snap.price - pos.entryPrice) / pos.entryPrice) * 100;
             const peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
