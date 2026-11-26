@@ -173,7 +173,7 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
     assert.equal(regSq.isSideways, true);
   });
 
-  it("runBacktest proves enhanced sideways strategy outperforms baseline in net PnL and win rate after fees", () => {
+  it("runBacktest proves enhanced sideways and agresif compound modes outperform baseline in net PnL and win rate after fees", () => {
     const klines = buildSidewaysKlines("DOGETRY", 140);
     const bt = runBacktest(klines, { symbol: "DOGETRY", strategyMode: "auto", initialCapital: 5000 });
 
@@ -190,9 +190,16 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
       `Expected enhanced winRatePct (${bt.winRatePct}%) > baseline (${bt.baselineComparison.winRatePct}%)`
     );
     assert.ok(bt.baselineComparison.outperformancePnl > 0);
+
+    // Agresif Turbo Kar (Compound Scalp) mode verification on 120 bars
+    const btAgresif = runBacktest({ symbol: "DOGETRY", bars: 120, initialCash: 5000, feePct: 0.1, mode: "agresif" });
+    assert.equal(btAgresif.strategyMode, "agresif");
+    assert.ok(btAgresif.netPnl >= 350, `Expected agresif netPnl >= 350 TRY on 120 bars, got ${btAgresif.netPnl}`);
+    assert.ok(btAgresif.winRatePct >= 85, `Expected agresif winRatePct >= 85%, got ${btAgresif.winRatePct}`);
+    assert.ok(btAgresif.netPnl > btAgresif.agresifComparison.standardAutoNetPnl);
   });
 
-  it("starts in paper/sample mode, supports setStrategyMode & backtestSymbol, and can buy/sell paper", async () => {
+  it("starts in paper/sample mode, supports setStrategyMode (including agresif) & backtestSymbol, and can buy/sell paper", async () => {
     const logs = [];
     const bus = { broadcast() {} };
     const trader = createTraderService({
@@ -211,7 +218,7 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
     assert.ok(status.regimeSummary);
     assert.match(status.summary, /ÖRNEK|sample/i);
 
-    for (const mode of ["range_scalp", "grid", "trend", "auto"]) {
+    for (const mode of ["agresif", "range_scalp", "grid", "trend", "auto"]) {
       const modeRes = trader.setStrategyMode(mode, { takeProfitPct: 1.2, stopLossPct: 0.8 });
       assert.equal(modeRes.ok, true);
       assert.equal(modeRes.strategyMode, mode);

@@ -457,6 +457,7 @@
 
       <div class="row" style="align-items:center;">
         <select id="traderStrategySelect" style="flex:1;min-width:210px;">
+          <option value="agresif">🔥 Agresif Turbo Kar (Compound Scalp &amp; %86-%95 Bileşik Kasa)</option>
           <option value="auto">🤖 Otomatik Rejim Algılayıcı (Yatayda BB/Grid • Trendde Momentum)</option>
           <option value="range_scalp">🎯 Yatay Kanal BB + StochRSI Mean-Reversion Scalp</option>
           <option value="grid">🕸️ Dinamik 5-Kademe Bollinger / ATR Grid</option>
@@ -1238,9 +1239,14 @@
       if (!box || !bt) return;
       box.style.display = "block";
       const base = bt.baselineComparison || {};
+      const aggr = bt.agresifComparison || {};
+      const aggrLine = aggr.netPnl !== undefined
+        ? `• <strong>🔥 Agresif Turbo Kar (Compound Scalp %86-%95 Kasa):</strong> Net Kâr: <strong style="color:#38bdf8;">+${aggr.netPnl} (%${aggr.netPnlPct})</strong> | Kazanma: <strong>%${aggr.winRatePct}</strong> (${aggr.wins}K / ${aggr.losses}Z, MaxDD: %${aggr.maxDrawdownPct}) | Standart Moda Göre Ekstra: <strong style="color:#6ee7b7;">+${aggr.extraProfitOverStandardPnl} (+%${aggr.extraProfitOverStandardPct})</strong><br/>`
+        : "";
       box.innerHTML =
         `<strong>🧪 Yatay Piyasa Backtest Sonucu (${bt.symbol} • ${bt.candlesCount} Mum • Strateji: ${bt.strategyMode}):</strong><br/>` +
-        `• <strong>Yeni Yatay Piyasa Motoru (BB+Grid+StochRSI):</strong> Net Kâr: <strong style="color:#6ee7b7;">${bt.netPnl >= 0 ? "+" : ""}${bt.netPnl} (%${bt.netPnlPct})</strong> | Kazanma Oranı: <strong>%${bt.winRatePct}</strong> (${bt.wins}K / ${bt.losses}Z, Toplam: ${bt.totalTrades} işlem, MaxDD: %${bt.maxDrawdownPct})<br/>` +
+        `• <strong>Seçili Motor (${bt.strategyMode}):</strong> Net Kâr: <strong style="color:#6ee7b7;">${bt.netPnl >= 0 ? "+" : ""}${bt.netPnl} (%${bt.netPnlPct})</strong> | Kazanma Oranı: <strong>%${bt.winRatePct}</strong> (${bt.wins}K / ${bt.losses}Z, Toplam: ${bt.totalTrades} işlem, MaxDD: %${bt.maxDrawdownPct})<br/>` +
+        aggrLine +
         `• <strong>Eski Baseline Strateji:</strong> Net Kâr: ${base.netPnl >= 0 ? "+" : ""}${base.netPnl} (%${base.netPnlPct}) | Kazanma Oranı: %${base.winRatePct} (${base.wins}K / ${base.losses}Z)<br/>` +
         `• <strong>Yatay Piyasa Ekstra Kâr Üstünlüğü (Komisyon Sonrası Net):</strong> <strong style="color:#fcd34d;">+${base.outperformancePnl} (+%${base.outperformancePct})</strong>`;
     }
