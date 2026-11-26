@@ -30,6 +30,8 @@ const VALID_RUN_ACTIONS = new Set([
   "trader_reset_paper",
   "trader_set_strategy",
   "trader_backtest",
+  "trader_opportunities",
+  "trader_portfolio_backtest",
   "ops_run_command",
   "ops_check_url",
 ]);
@@ -259,8 +261,10 @@ function createRouter(deps) {
         else if (action === "reset_paper") result = traderService.resetPaperAccount(body.startingCashTry);
         else if (action === "set_strategy" || action === "strategy") result = traderService.setStrategyMode(body.strategyMode || body.mode, body);
         else if (action === "backtest") result = await traderService.backtestSymbol(body.symbol, body);
+        else if (action === "opportunities" || action === "scan_opportunities") result = traderService.rankOpportunities(body);
+        else if (action === "portfolio_backtest") result = await traderService.runPortfolioBacktest(body);
         else if (action === "report") result = { ok: true, message: traderService.getFormattedReport(), sampleData: traderService.isPaperMode() };
-        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|report).");
+        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|report).");
         sendJson(res, 200, result);
       },
     },

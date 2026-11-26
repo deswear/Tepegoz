@@ -21,6 +21,8 @@ const {
   detectMarketRegime,
   buildSampleKlines,
   buildSidewaysKlines,
+  rankCoinOpportunities,
+  runPortfolioBacktest,
   runBacktest,
 } = require("../../src/services/trader-service");
 const { createAgentOps, BLOCKED_RE } = require("../../src/services/agent-ops");
@@ -199,7 +201,41 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
     assert.ok(btAgresif.netPnl > btAgresif.agresifComparison.standardAutoNetPnl);
   });
 
-  it("starts in paper/sample mode, supports setStrategyMode (including agresif) & backtestSymbol, and can buy/sell paper", async () => {
+  it("rankCoinOpportunities scores watched coins (0-100) and runPortfolioBacktest compounds multi-coin rotation profit above single-coin backtest", () => {
+    const ranked = rankCoinOpportunities(["DOGETRY", "XRPTRY", "TRXTRY", "ADATRY", "SOLTRY"], {
+      strategyMode: "agresif",
+    });
+    assert.equal(ranked.ok, true);
+    assert.equal(ranked.scannedCount, 5);
+    assert.ok(ranked.topOpportunity);
+    for (let i = 0; i < ranked.opportunities.length; i++) {
+      const opp = ranked.opportunities[i];
+      assert.equal(opp.rank, i + 1);
+      assert.ok(opp.opportunityScore >= 0 && opp.opportunityScore <= 100);
+      if (i > 0) {
+        assert.ok(ranked.opportunities[i - 1].opportunityScore >= opp.opportunityScore);
+      }
+    }
+
+    const pBt = runPortfolioBacktest({
+      symbols: ["DOGETRY", "XRPTRY", "TRXTRY", "ADATRY"],
+      bars: 120,
+      initialCapital: 5000,
+      strategyMode: "agresif",
+    });
+    assert.equal(pBt.ok, true);
+    assert.equal(pBt.candlesCount, 120);
+    assert.ok(pBt.totalTrades >= 10, `Expected >= 10 multi-coin trades, got ${pBt.totalTrades}`);
+    assert.ok(pBt.netPnl >= 800, `Expected portfolio rotation netPnl >= 800 TRY, got ${pBt.netPnl}`);
+    assert.ok(pBt.winRatePct >= 85);
+    assert.ok(
+      pBt.netPnl > pBt.singleCoinComparison.netPnl,
+      `Expected portfolio rotation netPnl (${pBt.netPnl}) > single coin (${pBt.singleCoinComparison.netPnl})`
+    );
+    assert.ok(pBt.singleCoinComparison.portfolioExtraPnl > 0);
+  });
+
+  it("starts in paper/sample mode, supports setStrategyMode, backtestSymbol, rankOpportunities & runPortfolioBacktest, and can buy/sell paper", async () => {
     const logs = [];
     const bus = { broadcast() {} };
     const trader = createTraderService({
@@ -216,6 +252,7 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
     assert.equal(status.sampleData, true);
     assert.equal(status.strategyMode, "auto");
     assert.ok(status.regimeSummary);
+    assert.ok(Array.isArray(status.topOpportunities) && status.topOpportunities.length > 0);
     assert.match(status.summary, /ÖRNEK|sample/i);
 
     for (const mode of ["agresif", "range_scalp", "grid", "trend", "auto"]) {
@@ -225,6 +262,15 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
     }
     const badMode = trader.setStrategyMode("invalid_mode");
     assert.equal(badMode.ok, false);
+
+    const oppRes = trader.rankOpportunities({ strategyMode: "agresif" });
+    assert.equal(oppRes.ok, true);
+    assert.ok(oppRes.opportunities.length >= 4);
+
+    const pBtRes = await trader.runPortfolioBacktest({ strategyMode: "agresif", bars: 120 });
+    assert.equal(pBtRes.ok, true);
+    assert.ok(pBtRes.netPnl > pBtRes.singleCoinComparison.netPnl);
+    assert.ok(trader.getStatus().lastPortfolioBacktest);
 
     const btRes = await trader.backtestSymbol("DOGETRY", { limit: 120, regime: "sideways" });
     assert.equal(btRes.ok, true);
@@ -307,6 +353,25 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
       assert.equal(runBacktestRes.status, 200);
       assert.equal(runBacktestRes.json.ok, true);
       assert.ok(runBacktestRes.json.netPnl > 0);
+
+      const postOpportunities = await httpReq(port, "POST", "/api/trader", {
+        action: "opportunities",
+        strategyMode: "agresif",
+      });
+      assert.equal(postOpportunities.status, 200);
+      assert.equal(postOpportunities.json.ok, true);
+      assert.ok(Array.isArray(postOpportunities.json.opportunities));
+      assert.ok(postOpportunities.json.opportunities.length >= 4);
+
+      const postPortfolioBt = await httpReq(port, "POST", "/api/trader", {
+        action: "portfolio_backtest",
+        strategyMode: "agresif",
+        bars: 120,
+      });
+      assert.equal(postPortfolioBt.status, 200);
+      assert.equal(postPortfolioBt.json.ok, true);
+      assert.ok(postPortfolioBt.json.netPnl >= 800);
+      assert.ok(postPortfolioBt.json.netPnl > postPortfolioBt.json.singleCoinComparison.netPnl);
 
       const postBuy = await httpReq(port, "POST", "/api/trader", { action: "buy", symbol: "DOGETRY", amount: 50 });
       assert.equal(postBuy.status, 200);

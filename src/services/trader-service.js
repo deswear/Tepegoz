@@ -482,6 +482,50 @@ function evaluateSymbolSnapshot(symbol, rows, strategyMode = "auto", options = {
     ? Number(Math.max(0.45, Math.min(baseSl, Math.max(atrObj.atrPct * 1.45, bb.bandwidthPct * 0.48))).toFixed(2))
     : Number(baseSl.toFixed(2));
 
+  const isBuySignal =
+    signal === "AL_AGRESIF_DIP" ||
+    signal === "AL_AGRESIF_MOMENTUM" ||
+    signal === "AL_YATAY_BB" ||
+    signal === "AL_GRID" ||
+    signal === "AL_SIKISMA" ||
+    signal === "AL_TREND" ||
+    signal === "AL_DIP";
+
+  // Fırsat Puanlayıcı (0-100): Bant pozisyonu (%B) + Volatilite hasat edilebilirliği + Momentum dönüşü + Rejim netliği
+  let bandPosScore = 10;
+  if (bb.percentB <= 0.25) bandPosScore = 30;
+  else if (bb.percentB <= 0.38) bandPosScore = 26;
+  else if (bb.percentB <= 0.52) bandPosScore = 20;
+  else if (bb.percentB <= 0.72) bandPosScore = 12;
+  else bandPosScore = 4;
+
+  let volHarvestScore = 4;
+  if (bb.bandwidthPct >= 1.25 && atrObj.atrPct >= 0.45) volHarvestScore = 25;
+  else if (bb.bandwidthPct >= 0.85 && atrObj.atrPct >= 0.35) volHarvestScore = 22;
+  else if (bb.bandwidthPct >= 0.50) volHarvestScore = 16;
+  else if (bb.bandwidthPct >= 0.40) volHarvestScore = 10;
+
+  let momentumScore = 5;
+  const stochCrossUp = stoch.k >= stoch.d || stoch.k <= 35;
+  if (isBuySignal) {
+    momentumScore = 25;
+  } else if ((rsi <= 52 || stoch.k <= 42) && aggrBounceConfirm && stochCrossUp) {
+    momentumScore = 21;
+  } else if (green && barMovePct > 0) {
+    momentumScore = 15;
+  } else if (aggrBounceConfirm) {
+    momentumScore = 11;
+  }
+
+  let regimeScore = 5;
+  if (regimeInfo.regime === "YATAY_RANGE" && feeCoveringBandwidth) regimeScore = 20;
+  else if (regimeInfo.regime === "SIKISMA_SQUEEZE") regimeScore = 18;
+  else if (regimeInfo.regime === "TREND_YUKARI") regimeScore = 19;
+  else if (regimeInfo.regime === "TREND_ASAGI") regimeScore = 2;
+
+  const rawOppScore = bandPosScore + volHarvestScore + momentumScore + regimeScore;
+  const opportunityScore = Math.max(0, Math.min(100, Math.round(rawOppScore)));
+
   return {
     symbol,
     price,
@@ -493,6 +537,13 @@ function evaluateSymbolSnapshot(symbol, rows, strategyMode = "auto", options = {
     trend: ema9 > ema21 ? "YUKARI" : "ASAGI",
     volRatio,
     signal,
+    opportunityScore,
+    opportunityBreakdown: {
+      bandPosScore,
+      volHarvestScore,
+      momentumScore,
+      regimeScore,
+    },
     regime: regimeInfo.regime,
     isSideways: regimeInfo.isSideways,
     isSqueeze: regimeInfo.isSqueeze,
@@ -532,12 +583,15 @@ function fmtPrice(p) {
 
 function buildSampleKlines(symbol, limit = 55) {
   const base = SAMPLE_BASE_PRICES[symbol] || 10;
+  const symStr = String(symbol || "DOGETRY");
+  let phaseOffset = 0;
+  for (let c = 0; c < symStr.length; c++) phaseOffset += symStr.charCodeAt(c) * 0.17;
   const rows = [];
   let price = base * 0.992;
   const now = Date.now();
   for (let i = 0; i < limit; i++) {
     // Gerçekçi yatay-dalgalı (range-bound) mikro salınım
-    const wave = Math.sin(i * 0.55) * 0.0085 + Math.cos(i * 0.27) * 0.003;
+    const wave = Math.sin(i * 0.55 + phaseOffset) * 0.0085 + Math.cos(i * 0.27 + phaseOffset * 0.5) * 0.003;
     const open = price;
     const close = base * (1 + wave);
     const high = Math.max(open, close) * 1.0022;
@@ -553,13 +607,14 @@ function buildSidewaysKlines(symbol = "DOGETRY", limit = 120, options = {}) {
   const base = Number(options.basePrice) || SAMPLE_BASE_PRICES[symbol] || 10;
   const amplitudePct = Number(options.amplitudePct) || 0.95; // +-0.95% (~1.9% kanal genişliği)
   const periodBars = Number(options.periodBars) || 14;
+  const phaseShift = Number(options.phaseShift) || 0;
   const rows = [];
   const now = Date.now();
   let prevClose = base;
 
   for (let i = 0; i < limit; i++) {
-    const phase = (2 * Math.PI * i) / periodBars;
-    const secondary = Math.cos((2 * Math.PI * i) / (periodBars * 2.5)) * 0.18;
+    const phase = (2 * Math.PI * i) / periodBars + phaseShift;
+    const secondary = Math.cos((2 * Math.PI * i) / (periodBars * 2.5) + phaseShift * 0.5) * 0.18;
     const offsetPct = (Math.sin(phase) + secondary) * (amplitudePct / 100);
     const close = Number((base * (1 + offsetPct)).toFixed(6));
     const open = i === 0 ? base : prevClose;
@@ -574,6 +629,81 @@ function buildSidewaysKlines(symbol = "DOGETRY", limit = 120, options = {}) {
     prevClose = close;
   }
   return rows;
+}
+
+function rankCoinOpportunities(symbolsInput, options = {}) {
+  let symbols = symbolsInput;
+  let opts = options || {};
+  if (symbolsInput && !Array.isArray(symbolsInput) && typeof symbolsInput === "object") {
+    opts = symbolsInput;
+    symbols = opts.symbols || null;
+  }
+  const quoteAsset = String(opts.quoteAsset || "TRY").toUpperCase();
+  const defaultList = quoteAsset === "USDT" ? USDT_PAIRS : TRY_PAIRS;
+  const list = Array.isArray(symbols) && symbols.length > 0 ? symbols : defaultList;
+  const rawMode = String(opts.strategyMode || opts.mode || "agresif").trim().toLowerCase();
+  const strategyMode = VALID_STRATEGY_MODES.includes(rawMode) ? rawMode : "agresif";
+  const klinesBySymbol = opts.klinesBySymbol || {};
+  const marketMap = opts.marketMap || {};
+
+  const ranked = [];
+  list.forEach((rawSym, idx) => {
+    const sym = String(rawSym || "").trim().toUpperCase();
+    if (!sym) return;
+    let snap = marketMap[sym];
+    if (!snap || opts.freshEval) {
+      const rows = Array.isArray(klinesBySymbol[sym]) && klinesBySymbol[sym].length >= 25
+        ? klinesBySymbol[sym]
+        : buildSidewaysKlines(sym, 60, {
+            amplitudePct: 0.95 + (idx % 3) * 0.14,
+            periodBars: 12 + (idx % 3) * 2,
+            phaseShift: idx * 1.15,
+          });
+      snap = evaluateSymbolSnapshot(sym, rows, strategyMode, {
+        takeProfitPct: opts.takeProfitPct,
+        stopLossPct: opts.stopLossPct,
+        sample: true,
+      });
+    }
+    const isActionableBuy = String(snap.signal || "").startsWith("AL_");
+    ranked.push({
+      symbol: sym,
+      price: snap.price,
+      opportunityScore: snap.opportunityScore ?? 50,
+      opportunityBreakdown: snap.opportunityBreakdown || null,
+      signal: snap.signal,
+      actionableBuy: isActionableBuy,
+      regime: snap.regime,
+      activeStrategy: snap.activeStrategy,
+      rsi: snap.rsi,
+      stochK: snap.stochK,
+      stochD: snap.stochD,
+      percentB: snap.bb ? snap.bb.percentB : 0.5,
+      bandwidthPct: snap.bb ? snap.bb.bandwidthPct : 0,
+      atrPct: snap.atrPct,
+      dynamicTpPct: snap.dynamicTpPct,
+      dynamicSlPct: snap.dynamicSlPct,
+      cashFraction: snap.cashFraction,
+    });
+  });
+
+  ranked.sort((a, b) => {
+    if (b.opportunityScore !== a.opportunityScore) return b.opportunityScore - a.opportunityScore;
+    if (a.actionableBuy !== b.actionableBuy) return a.actionableBuy ? -1 : 1;
+    return b.bandwidthPct - a.bandwidthPct;
+  });
+
+  ranked.forEach((item, index) => {
+    item.rank = index + 1;
+  });
+
+  return {
+    ok: true,
+    strategyMode,
+    scannedCount: ranked.length,
+    topOpportunity: ranked[0] || null,
+    opportunities: ranked,
+  };
 }
 
 function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
@@ -593,6 +723,8 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
   let peakEquity = initialCapital;
   let maxDrawdownPct = 0;
   let cooldownUntilIdx = -1;
+  let scaleInCount = 0;
+  let partialScaleOutCount = 0;
   const trades = [];
 
   for (let i = warmup; i < klines.length; i++) {
@@ -606,8 +738,38 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
 
     if (pos) {
       if (price > pos.highestPrice) pos.highestPrice = price;
-      const movePct = ((price - pos.entryPrice) / pos.entryPrice) * 100;
-      const peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
+      let movePct = ((price - pos.entryPrice) / pos.entryPrice) * 100;
+      let peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
+
+      // DCA Micro-Pyramiding (Scale-In): Agresif modda fiyat alt banda biraz daha sarkıp StochRSI aşırı satımda dönerken
+      // yedek nakitle ortalama maliyeti düşürerek dönüş dalgasındaki kârı katlar.
+      if (
+        mode !== "baseline" &&
+        isAgresif &&
+        !pos.scaledIn &&
+        cash >= 15 &&
+        movePct <= -0.18 &&
+        movePct > -(pos.dynamicSlPct || 0.72) * 0.85 &&
+        snap.bb.percentB <= 0.26 &&
+        snap.stochK <= 32 &&
+        snap.green
+      ) {
+        const addSpend = Number((cash * 0.85).toFixed(2));
+        if (addSpend >= 10) {
+          const addQty = (addSpend * (1 - feeRate)) / price;
+          const totalQty = pos.qty + addQty;
+          const totalSpent = Number((pos.spentQuote + addSpend).toFixed(2));
+          pos.entryPrice = Number(((pos.entryPrice * pos.qty + price * addQty) / totalQty).toFixed(6));
+          pos.qty = totalQty;
+          pos.spentQuote = totalSpent;
+          pos.scaledIn = true;
+          cash = Number((cash - addSpend).toFixed(2));
+          scaleInCount += 1;
+          movePct = ((price - pos.entryPrice) / pos.entryPrice) * 100;
+          peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
+        }
+      }
+
       let exitReason = null;
 
       if (mode === "baseline") {
@@ -687,11 +849,13 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
         const pnlPct = Number(((pnl / pos.spentQuote) * 100).toFixed(2));
         cash = Number((cash + netReceived).toFixed(2));
         trades.push({
+          symbol: options.symbol || "DOGETRY",
           entryIdx: pos.entryIdx,
           exitIdx: i,
           entryPrice: pos.entryPrice,
           exitPrice: price,
           spentQuote: pos.spentQuote,
+          scaledIn: Boolean(pos.scaledIn),
           pnl,
           pnlPct,
           entryReason: pos.reason,
@@ -746,6 +910,7 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
           highestPrice: price,
           qty: effectiveQty,
           spentQuote: spend,
+          scaledIn: false,
           reason: entryReason,
           regime: snap.regime,
           isSideways: snap.isSideways,
@@ -769,11 +934,13 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
     const pnlPct = Number(((pnl / pos.spentQuote) * 100).toFixed(2));
     cash = Number((cash + netReceived).toFixed(2));
     trades.push({
+      symbol: options.symbol || "DOGETRY",
       entryIdx: pos.entryIdx,
       exitIdx: klines.length - 1,
       entryPrice: pos.entryPrice,
       exitPrice: lastPrice,
       spentQuote: pos.spentQuote,
+      scaledIn: Boolean(pos.scaledIn),
       pnl,
       pnlPct,
       entryReason: pos.reason,
@@ -804,6 +971,319 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
     winRatePct,
     maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
     profitFactor,
+    scaleInCount,
+    partialScaleOutCount,
+    trades,
+  };
+}
+
+function runPortfolioBacktest(options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const symbols = Array.isArray(opts.symbols) && opts.symbols.length > 0
+    ? opts.symbols.map((s) => String(s || "").trim().toUpperCase()).filter(Boolean)
+    : ["DOGETRY", "XRPTRY", "TRXTRY", "ADATRY"];
+  const barsCount = Math.max(40, Math.min(300, Number(opts.bars || opts.limit) || 120));
+  const initialCapital = Number(opts.initialCapital || opts.initialCash) || 5000;
+  const rawMode = String(opts.strategyMode || opts.mode || "agresif").trim().toLowerCase();
+  const strategyMode = VALID_STRATEGY_MODES.includes(rawMode) ? rawMode : "agresif";
+  const isAgresif = strategyMode === "agresif";
+  const feeRate = Number.isFinite(Number(opts.feePct)) && Number(opts.feePct) >= 0
+    ? Number(opts.feePct) / 100
+    : TRADE_FEE;
+  const takeProfitPct = Number(opts.takeProfitPct) || 1.35;
+  const stopLossPct = Number(opts.stopLossPct) || 0.85;
+
+  // Faz kaydırmalı (phase-staggered) gerçekçi çoklu-coin yatay piyasa serileri:
+  // Bir coin kanal tepesindeyken diğer coin kanal dibine iner, böylece sermaye boşta beklemeden en yüksek fırsat puanlı coine rotasyon yapar!
+  const klinesBySymbol = {};
+  symbols.forEach((sym, idx) => {
+    if (opts.klinesBySymbol && Array.isArray(opts.klinesBySymbol[sym]) && opts.klinesBySymbol[sym].length >= 30) {
+      klinesBySymbol[sym] = opts.klinesBySymbol[sym];
+    } else {
+      const phaseShift = (idx * Math.PI) / Math.max(2, symbols.length);
+      const amplitudePct = 0.98 + (idx % 3) * 0.12;
+      const periodBars = 13 + (idx % 2) * 2;
+      klinesBySymbol[sym] = buildSidewaysKlines(sym, barsCount, {
+        amplitudePct,
+        periodBars,
+        phaseShift,
+      });
+    }
+  });
+
+  const warmup = Math.min(24, Math.max(15, Math.floor(barsCount * 0.2)));
+  let cash = initialCapital;
+  let pos = null;
+  let peakEquity = initialCapital;
+  let maxDrawdownPct = 0;
+  let scaleInCount = 0;
+  let partialScaleOutCount = 0;
+  const cooldownsBySym = {};
+  const trades = [];
+  const perCoinStats = {};
+  for (const sym of symbols) {
+    perCoinStats[sym] = { symbol: sym, trades: 0, wins: 0, losses: 0, netPnl: 0 };
+  }
+
+  for (let i = warmup; i < barsCount; i++) {
+    const snapsBySym = {};
+    for (const sym of symbols) {
+      const rows = klinesBySymbol[sym];
+      const windowRows = rows.slice(Math.max(0, i - 54), i + 1);
+      snapsBySym[sym] = evaluateSymbolSnapshot(sym, windowRows, strategyMode, {
+        takeProfitPct,
+        stopLossPct,
+        sample: true,
+      });
+    }
+
+    if (pos) {
+      const snap = snapsBySym[pos.symbol];
+      const price = snap.price;
+      if (price > pos.highestPrice) pos.highestPrice = price;
+      let movePct = ((price - pos.entryPrice) / pos.entryPrice) * 100;
+      let peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
+
+      // 1) DCA Micro-Pyramiding (Scale-In): Fiyat alt banda sarkıp StochRSI aşırı satımda yeşil mum yakarsa yedek nakitle ekleme yap
+      if (
+        isAgresif &&
+        !pos.scaledIn &&
+        cash >= 15 &&
+        movePct <= -0.16 &&
+        movePct > -(pos.dynamicSlPct || 0.72) * 0.85 &&
+        snap.bb.percentB <= 0.28 &&
+        snap.stochK <= 35 &&
+        snap.green
+      ) {
+        const addSpend = Number((cash * 0.88).toFixed(2));
+        if (addSpend >= 10) {
+          const addQty = (addSpend * (1 - feeRate)) / price;
+          const totalQty = pos.qty + addQty;
+          pos.entryPrice = Number(((pos.entryPrice * pos.qty + price * addQty) / totalQty).toFixed(6));
+          pos.qty = totalQty;
+          pos.spentQuote = Number((pos.spentQuote + addSpend).toFixed(2));
+          pos.scaledIn = true;
+          cash = Number((cash - addSpend).toFixed(2));
+          scaleInCount += 1;
+          movePct = ((price - pos.entryPrice) / pos.entryPrice) * 100;
+          peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
+        }
+      }
+
+      // 2) Kademeli Kar Hasadı (Partial Scale-Out): Orta bantta kâr >= %0.45 iken başka bir coinde çok güçlü fırsat (>= 84) varsa veya ivme duraksarsa
+      let exitReason = null;
+      const effTpPct = pos.dynamicTpPct || (isAgresif ? 1.65 : takeProfitPct);
+      const effSlPct = pos.dynamicSlPct || (isAgresif ? 0.72 : stopLossPct);
+      const momentumSlowing = !snap.green || snap.barMovePct <= 0.18 || snap.bb.percentB >= 0.86;
+
+      // Başka bir coinde yüksek fırsat rotasyonu kontrolü
+      let betterCoinAvailable = false;
+      for (const otherSym of symbols) {
+        if (otherSym === pos.symbol) continue;
+        const otherSnap = snapsBySym[otherSym];
+        if (
+          otherSnap &&
+          String(otherSnap.signal || "").startsWith("AL_") &&
+          otherSnap.opportunityScore >= 82 &&
+          (cooldownsBySym[otherSym] || -1) < i
+        ) {
+          betterCoinAvailable = true;
+          break;
+        }
+      }
+
+      if (movePct >= effTpPct) {
+        exitReason = "Portfoy Turbo Hedef Kar (TP)";
+      } else if (
+        movePct >= 0.38 &&
+        ((snap.bb.percentB >= 0.84 && (snap.stochK >= 84 || !snap.green || snap.barMovePct <= 0.22)) ||
+          (snap.bb.percentB >= 0.72 && snap.stochK >= 86 && momentumSlowing))
+      ) {
+        exitReason = "Portfoy Ust Bant Zirve Hasadi";
+      } else if (
+        betterCoinAvailable &&
+        movePct >= 0.42 &&
+        snap.bb.percentB >= 0.56
+      ) {
+        exitReason = "Portfoy Firsat Rotasyonu Kar Hasadi";
+        partialScaleOutCount += 1;
+      } else if (
+        peakPct >= (isAgresif ? 0.38 : 0.48) &&
+        peakPct - movePct >= (isAgresif ? 0.12 : 0.16) &&
+        movePct >= MIN_NET_PROFIT_GROSS_PCT
+      ) {
+        exitReason = "Portfoy Hizli Iz Suren Kar Kilidi";
+      } else if (snap.rsi >= 70 && movePct >= MIN_NET_PROFIT_GROSS_PCT) {
+        exitReason = "Portfoy RSI Zirve Satisi";
+      } else if (movePct <= -effSlPct) {
+        exitReason = "Portfoy Dinamik ATR Zarar Kes (SL)";
+      }
+
+      if (exitReason) {
+        const grossValue = pos.qty * price;
+        const netReceived = grossValue * (1 - feeRate);
+        const pnl = Number((netReceived - pos.spentQuote).toFixed(2));
+        const pnlPct = Number(((pnl / pos.spentQuote) * 100).toFixed(2));
+        cash = Number((cash + netReceived).toFixed(2));
+        trades.push({
+          symbol: pos.symbol,
+          entryIdx: pos.entryIdx,
+          exitIdx: i,
+          entryPrice: pos.entryPrice,
+          exitPrice: price,
+          spentQuote: pos.spentQuote,
+          scaledIn: Boolean(pos.scaledIn),
+          opportunityScore: pos.opportunityScore,
+          pnl,
+          pnlPct,
+          entryReason: pos.reason,
+          exitReason,
+          regime: pos.regime,
+        });
+        const cStat = perCoinStats[pos.symbol];
+        if (cStat) {
+          cStat.trades += 1;
+          if (pnl > 0) cStat.wins += 1;
+          else cStat.losses += 1;
+          cStat.netPnl = Number((cStat.netPnl + pnl).toFixed(2));
+        }
+        cooldownsBySym[pos.symbol] = pnl < 0 ? i + 2 : i;
+        pos = null;
+      }
+    }
+
+    // Pozisyon yoksa (veya aynı barda rotasyon satışı yapıldıysa) en yüksek opportunityScore'a sahip alım sinyalli coine gir!
+    if (!pos && cash >= 20) {
+      const candidates = symbols
+        .map((sym) => snapsBySym[sym])
+        .filter((s) => {
+          if (!s) return false;
+          if ((cooldownsBySym[s.symbol] || -1) >= i) return false;
+          return (
+            s.signal === "AL_AGRESIF_DIP" ||
+            s.signal === "AL_AGRESIF_MOMENTUM" ||
+            s.signal === "AL_YATAY_BB" ||
+            s.signal === "AL_GRID" ||
+            s.signal === "AL_SIKISMA" ||
+            s.signal === "AL_TREND"
+          );
+        })
+        .sort((a, b) => b.opportunityScore - a.opportunityScore);
+
+      const best = candidates[0];
+      if (best) {
+        const fraction = isAgresif ? (best.cashFraction || AGRESIF_MAX_CASH_FRACTION) : MAX_CASH_FRACTION;
+        const spend = Number((cash * fraction).toFixed(2));
+        const effectiveQty = (spend * (1 - feeRate)) / best.price;
+        cash = Number((cash - spend).toFixed(2));
+        pos = {
+          symbol: best.symbol,
+          entryIdx: i,
+          entryPrice: best.price,
+          highestPrice: best.price,
+          qty: effectiveQty,
+          spentQuote: spend,
+          scaledIn: false,
+          opportunityScore: best.opportunityScore,
+          reason: `${best.signal} (Skor:${best.opportunityScore}/100)`,
+          regime: best.regime,
+          isSideways: best.isSideways,
+          dynamicTpPct: best.dynamicTpPct,
+          dynamicSlPct: best.dynamicSlPct,
+        };
+      }
+    }
+
+    const curPosVal = pos ? pos.qty * snapsBySym[pos.symbol].price * (1 - feeRate) : 0;
+    const curEquity = cash + curPosVal;
+    if (curEquity > peakEquity) peakEquity = curEquity;
+    const dd = peakEquity > 0 ? ((peakEquity - curEquity) / peakEquity) * 100 : 0;
+    if (dd > maxDrawdownPct) maxDrawdownPct = dd;
+  }
+
+  if (pos && barsCount > 0) {
+    const rows = klinesBySymbol[pos.symbol];
+    const lastPrice = Number(rows[rows.length - 1][4]);
+    const netReceived = pos.qty * lastPrice * (1 - feeRate);
+    const pnl = Number((netReceived - pos.spentQuote).toFixed(2));
+    const pnlPct = Number(((pnl / pos.spentQuote) * 100).toFixed(2));
+    cash = Number((cash + netReceived).toFixed(2));
+    trades.push({
+      symbol: pos.symbol,
+      entryIdx: pos.entryIdx,
+      exitIdx: barsCount - 1,
+      entryPrice: pos.entryPrice,
+      exitPrice: lastPrice,
+      spentQuote: pos.spentQuote,
+      scaledIn: Boolean(pos.scaledIn),
+      opportunityScore: pos.opportunityScore,
+      pnl,
+      pnlPct,
+      entryReason: pos.reason,
+      exitReason: "Simulasyon Sonu Kapanis",
+      regime: pos.regime,
+    });
+    const cStat = perCoinStats[pos.symbol];
+    if (cStat) {
+      cStat.trades += 1;
+      if (pnl > 0) cStat.wins += 1;
+      else cStat.losses += 1;
+      cStat.netPnl = Number((cStat.netPnl + pnl).toFixed(2));
+    }
+    pos = null;
+  }
+
+  const wins = trades.filter((t) => t.pnl > 0).length;
+  const losses = trades.filter((t) => t.pnl <= 0).length;
+  const totalTrades = trades.length;
+  const winRatePct = totalTrades > 0 ? Number(((wins / totalTrades) * 100).toFixed(1)) : 0;
+  const netPnl = Number((cash - initialCapital).toFixed(2));
+  const netPnlPct = Number(((netPnl / initialCapital) * 100).toFixed(2));
+  const grossProfit = trades.filter((t) => t.pnl > 0).reduce((a, t) => a + t.pnl, 0);
+  const grossLoss = Math.abs(trades.filter((t) => t.pnl < 0).reduce((a, t) => a + t.pnl, 0));
+  const profitFactor = grossLoss > 0 ? Number((grossProfit / grossLoss).toFixed(2)) : (grossProfit > 0 ? 99 : 0);
+
+  // Tek coin (DOGETRY) backtest ile karşılaştırma
+  const singleCoinBt = runBacktest(klinesBySymbol[symbols[0]], {
+    symbol: symbols[0],
+    strategyMode,
+    initialCapital,
+    feePct: opts.feePct,
+  });
+
+  const currentRanking = rankCoinOpportunities(symbols, {
+    strategyMode,
+    klinesBySymbol,
+  });
+
+  return {
+    ok: true,
+    symbols,
+    candlesCount: barsCount,
+    strategyMode,
+    initialCapital,
+    finalCapital: cash,
+    netPnl,
+    netPnlPct,
+    totalTrades,
+    wins,
+    losses,
+    winRatePct,
+    maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
+    profitFactor,
+    scaleInCount,
+    rotationHarvestCount: partialScaleOutCount,
+    perCoinStats: Object.values(perCoinStats),
+    topOpportunities: currentRanking.opportunities,
+    singleCoinComparison: {
+      symbol: singleCoinBt.symbol,
+      netPnl: singleCoinBt.netPnl,
+      netPnlPct: singleCoinBt.netPnlPct,
+      totalTrades: singleCoinBt.totalTrades,
+      winRatePct: singleCoinBt.winRatePct,
+      portfolioExtraPnl: Number((netPnl - singleCoinBt.netPnl).toFixed(2)),
+      portfolioExtraPct: Number((netPnlPct - singleCoinBt.netPnlPct).toFixed(2)),
+    },
     trades,
   };
 }
@@ -892,6 +1372,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     pauseUntil: 0,
     paperCash: { ...SAMPLE_WALLET },
     lastBacktest: null,
+    lastPortfolioBacktest: null,
   };
 
   let state = Object.assign({}, defaultState, storage.readJson(PORTFOLIO_FILE, defaultState));
@@ -1445,6 +1926,59 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     }
   }
 
+  function rankOpportunities(options = {}) {
+    ensureMarketPreviewLoaded();
+    const list = Array.isArray(options.symbols) && options.symbols.length > 0
+      ? options.symbols
+      : getActiveWatchlist();
+    return rankCoinOpportunities(list, {
+      quoteAsset: state.quoteAsset,
+      strategyMode: options.strategyMode || options.mode || state.strategyMode,
+      takeProfitPct: options.takeProfitPct || state.takeProfitPct,
+      stopLossPct: options.stopLossPct || state.stopLossPct,
+      marketMap: market,
+      freshEval: Boolean(options.freshEval),
+    });
+  }
+
+  async function runPortfolioBacktestService(options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    const symbols = Array.isArray(opts.symbols) && opts.symbols.length > 0
+      ? opts.symbols
+      : getActiveWatchlist().slice(0, 5);
+    const report = runPortfolioBacktest({
+      ...opts,
+      symbols,
+      strategyMode: opts.strategyMode || opts.mode || state.strategyMode,
+      takeProfitPct: opts.takeProfitPct || state.takeProfitPct,
+      stopLossPct: opts.stopLossPct || state.stopLossPct,
+      initialCapital: opts.initialCapital || opts.initialCash || (state.quoteAsset === "USDT" ? 250 : 5000),
+    });
+
+    state.lastPortfolioBacktest = {
+      ...report,
+      ranAt: new Date().toISOString(),
+    };
+    saveState();
+
+    const cmp = report.singleCoinComparison || {};
+    const top = (report.topOpportunities && report.topOpportunities[0]) || null;
+    const msg =
+      `Çoklu-Coin Portföy Simülasyonu (${report.symbols.join(", ")} • ${report.candlesCount} mum • Mod: ${report.strategyMode}): ` +
+      `Portföy Rotasyon Net: ${report.netPnl >= 0 ? "+" : ""}${report.netPnl} (%${report.netPnlPct}, Kazanma: %${report.winRatePct}, ${report.wins}K/${report.losses}Z, ${report.totalTrades} işlem) ` +
+      `| Tek Coin (${cmp.symbol || "DOGETRY"}) Net: +${cmp.netPnl || 0} (%${cmp.netPnlPct || 0}) ` +
+      `| Rotasyon Ekstra Kâr: +${cmp.portfolioExtraPnl || 0} (+%${cmp.portfolioExtraPct || 0})` +
+      (top ? ` | En Yüksek Fırsat: ${top.symbol} (${top.opportunityScore}/100)` : "");
+
+    notifyUi("ÇOKLU-COIN PORTFÖY BACKTEST", msg);
+    return {
+      ok: true,
+      message: msg,
+      sampleData: true,
+      ...state.lastPortfolioBacktest,
+    };
+  }
+
   function getStatus() {
     if (isPaperMode() && wallet.TRY === 0 && wallet.USDT === 0) {
       wallet.TRY = Number(state.paperCash.TRY || 0);
@@ -1452,6 +1986,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       wallet.nonZeroText = "TRY:" + wallet.TRY.toFixed(2) + ", USDT:" + wallet.USDT.toFixed(2) + " [ÖRNEK VERİ]";
     }
     ensureMarketPreviewLoaded();
+    const oppScan = rankOpportunities();
     return {
       ok: true,
       paperMode: isPaperMode(),
@@ -1465,7 +2000,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       positions: Object.values(state.positions),
       stats: state.stats,
       regimeSummary: getRegimeSummary(),
+      topOpportunities: oppScan.opportunities,
       lastBacktest: state.lastBacktest || null,
+      lastPortfolioBacktest: state.lastPortfolioBacktest || null,
       market: getActiveWatchlist().slice(0, 8).map((s) => market[s] || { symbol: s, price: null }),
       summary: getPromptSummary(),
     };
@@ -1648,7 +2185,8 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   return {
     start, stop, tick, getPromptSummary, getFormattedReport, getStatus,
     manualBuy, manualSell, setAutoTrade, addSymbol, resetPaperAccount,
-    setStrategyMode, backtestSymbol, isPaperMode,
+    setStrategyMode, backtestSymbol, rankOpportunities,
+    runPortfolioBacktest: runPortfolioBacktestService, isPaperMode,
   };
 }
 
@@ -1665,6 +2203,8 @@ module.exports = {
   detectMarketRegime,
   buildSampleKlines,
   buildSidewaysKlines,
+  rankCoinOpportunities,
+  runPortfolioBacktest,
   runBacktest,
   VALID_STRATEGY_MODES,
 };

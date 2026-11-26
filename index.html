@@ -465,6 +465,7 @@
         </select>
         <button class="primary" onclick="changeTraderStrategy()">Strateji Uygula</button>
         <button class="amber" onclick="runTraderBacktest()">🧪 Yatay Piyasa Backtest &amp; Kar Simülasyonu</button>
+        <button class="green" onclick="runTraderPortfolioBacktest()">🎯 Canlı Fırsat Tarayıcı &amp; Çoklu-Coin Portföy Simülatörü</button>
         <button onclick="toggleTraderAuto()" id="traderToggleBtn">Otonom Aç/Kapat</button>
         <button class="danger" onclick="resetTraderPaper()">Örnek Kasayı Sıfırla</button>
       </div>
@@ -478,6 +479,7 @@
       </div>
 
       <div id="traderBacktestBox" style="display:none;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.4);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
+      <div id="traderPortfolioBox" style="display:none;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
 
       <div style="overflow-x:auto;">
         <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
@@ -485,6 +487,7 @@
             <tr style="border-bottom:1px solid var(--border);color:var(--muted);">
               <th style="padding:6px;">Parite</th>
               <th style="padding:6px;">Fiyat</th>
+              <th style="padding:6px;">Fırsat Skoru</th>
               <th style="padding:6px;">Rejim / Strateji</th>
               <th style="padding:6px;">ADX</th>
               <th style="padding:6px;">RSI / StochK</th>
@@ -1216,9 +1219,12 @@
               ? `%B:${m.bb.percentB} (${m.bb.lower} / ${m.bb.middle} / ${m.bb.upper} | BW:%${m.bb.bandwidthPct})`
               : "-";
             const gridText = m.grid ? `Al≤${m.grid.buyZoneMax} / Sat≥${m.grid.sellZoneMin}` : "-";
+            const oppScore = m.opportunityScore ?? "-";
+            const oppColor = oppScore >= 75 ? "#6ee7b7" : oppScore >= 55 ? "#fcd34d" : "#94a3b8";
             return `<tr style="border-bottom:1px solid rgba(30,44,68,0.6);">
               <td style="padding:6px;font-weight:700;color:#fff;">${m.symbol}</td>
               <td style="padding:6px;">${m.price ?? "-"}</td>
+              <td style="padding:6px;font-weight:700;color:${oppColor};">🎯 ${oppScore}/100</td>
               <td style="padding:6px;"><span class="badge">${m.regime || "YATAY_RANGE"} • ${m.activeStrategy || "auto"}</span></td>
               <td style="padding:6px;">${m.adx ?? "-"}</td>
               <td style="padding:6px;">${m.rsi ?? "-"} / ${m.stochK ?? "-"}</td>
@@ -1231,6 +1237,7 @@
         }
 
         if (t.lastBacktest) renderBacktestBox(t.lastBacktest);
+        if (t.lastPortfolioBacktest) renderPortfolioBox(t.lastPortfolioBacktest);
       } catch {}
     }
 
@@ -1249,6 +1256,21 @@
         aggrLine +
         `• <strong>Eski Baseline Strateji:</strong> Net Kâr: ${base.netPnl >= 0 ? "+" : ""}${base.netPnl} (%${base.netPnlPct}) | Kazanma Oranı: %${base.winRatePct} (${base.wins}K / ${base.losses}Z)<br/>` +
         `• <strong>Yatay Piyasa Ekstra Kâr Üstünlüğü (Komisyon Sonrası Net):</strong> <strong style="color:#fcd34d;">+${base.outperformancePnl} (+%${base.outperformancePct})</strong>`;
+    }
+
+    function renderPortfolioBox(pb) {
+      const box = document.getElementById("traderPortfolioBox");
+      if (!box || !pb) return;
+      box.style.display = "block";
+      const cmp = pb.singleCoinComparison || {};
+      const topRanks = (pb.topOpportunities || []).slice(0, 5).map(o => `${o.rank}. ${o.symbol} (${o.opportunityScore}/100 • ${o.signal})`).join(" | ");
+      const coinBreakdown = (pb.perCoinStats || []).map(c => `${c.symbol}: ${c.netPnl >= 0 ? "+" : ""}${c.netPnl} (${c.wins}K/${c.losses}Z)`).join(" • ");
+      box.innerHTML =
+        `<strong>🎯 Canlı Fırsat Tarayıcı &amp; Çoklu-Coin Portföy Rotasyon Simülasyonu (${(pb.symbols || []).join(", ")} • ${pb.candlesCount} Mum • Mod: ${pb.strategyMode}):</strong><br/>` +
+        `• <strong>Çoklu-Coin Bileşik Rotasyon Net Kâr:</strong> <strong style="color:#6ee7b7;">${pb.netPnl >= 0 ? "+" : ""}${pb.netPnl} (%${pb.netPnlPct})</strong> | Kazanma: <strong>%${pb.winRatePct}</strong> (${pb.wins}K / ${pb.losses}Z, Toplam: ${pb.totalTrades} işlem, MaxDD: %${pb.maxDrawdownPct})<br/>` +
+        `• <strong>Tek Coin (${cmp.symbol || "DOGETRY"}) Karşılaştırması:</strong> Tek Coin Net: +${cmp.netPnl || 0} (%${cmp.netPnlPct || 0}) | <strong>Portföy Rotasyon Ekstra Kâr Üstünlüğü:</strong> <strong style="color:#38bdf8;">+${cmp.portfolioExtraPnl || 0} (+%${cmp.portfolioExtraPct || 0})</strong><br/>` +
+        `• <strong>Canlı Fırsat Sıralaması (0–100):</strong> ${topRanks || "-"}<br/>` +
+        `• <strong>Parite Bazlı Kâr Dağılımı:</strong> ${coinBreakdown || "-"}`;
     }
 
     async function changeTraderStrategy() {
@@ -1274,6 +1296,19 @@
       const data = await res.json();
       renderBacktestBox(data);
       showToast(data.message || "Backtest tamamlandı");
+      loadTraderDashboard();
+    }
+
+    async function runTraderPortfolioBacktest() {
+      const strategyMode = document.getElementById("traderStrategySelect").value || "agresif";
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "portfolio_backtest", strategyMode, bars: 120 })
+      });
+      const data = await res.json();
+      renderPortfolioBox(data);
+      showToast(data.message || "Çoklu-coin portföy simülasyonu tamamlandı");
       loadTraderDashboard();
     }
 
