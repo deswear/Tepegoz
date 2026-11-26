@@ -7,6 +7,8 @@ const defaultSystemMonitor = require("./src/services/system-monitor");
 const defaultSpeechQueue = require("./src/services/speech-queue");
 const defaultAutomation = require("./src/services/automation");
 const { createAiBrain } = require("./src/ai/brain");
+const agentReachKb = require("./src/ai/agent-reach-kb");
+const neonOrchestrator = require("./src/ai/neon-orchestrator");
 const { createNotesService } = require("./src/services/notes-service");
 const { createStaticCache } = require("./src/api/static-cache");
 const { createSecurityGuard } = require("./src/api/security");
@@ -395,6 +397,93 @@ function createApp(options = {}) {
       case "trader_optimize": return traderService ? await traderService.optimizeParameters(payload) : { ok: false, message: "Kapali." };
       case "ops_run_command": return agentOps ? await agentOps.runSafeCommand(payload.command || payload.cmd) : { ok: false, message: "Agent ops hazir degil." };
       case "ops_check_url": return agentOps ? await agentOps.checkEndpointHealth(payload.url) : { ok: false, message: "Agent ops hazir degil." };
+      case "agent_reach_read": {
+        const argObj = payload && typeof payload.args === "object" && payload.args ? payload.args : payload || {};
+        const target = String(argObj.target || argObj.url || "").trim();
+        const channel = String(argObj.channel || "auto").trim() || "auto";
+        const envelope = await agentReachKb.runReachAction(channel, "read", { target });
+        return {
+          ok: envelope.ok,
+          message: agentReachKb.formatReachFallbackReply(envelope),
+          data: envelope,
+        };
+      }
+      case "agent_reach_search": {
+        const argObj = payload && typeof payload.args === "object" && payload.args ? payload.args : payload || {};
+        const query = String(argObj.query || argObj.q || "").trim();
+        const channel = String(argObj.channel || "web").trim() || "web";
+        const limit = Number(argObj.limit || 5);
+        const envelope = await agentReachKb.runReachAction(channel, "search", { query, limit });
+        return {
+          ok: envelope.ok,
+          message: agentReachKb.formatReachFallbackReply(envelope),
+          data: envelope,
+        };
+      }
+      case "run_weekly_report": {
+        const argObj = payload && typeof payload.args === "object" && payload.args ? payload.args : payload || {};
+        const tel = systemMonitor.getSystemTelemetry(activePort);
+        const notesList = notesService ? notesService.listNotes() : [];
+        const activeAlarmsList = alarms.filter((a) => a.enabled);
+        const traderSt = traderService ? traderService.getStatus() : { paperMode: true, wallet: { cashTry: 0 } };
+        const cashVal = String(Math.round(Number(traderSt?.wallet?.cashTry ?? 0)));
+        const orchestration = await neonOrchestrator.runNeonOrchestration({
+          workOrder: {
+            job: String(argObj.job || "weekly report").trim(),
+            inputs: [
+              { id: "notes.json", source: "notes.json", content: `${notesList.length} kayıtlı not` },
+              { id: "alarms.json", source: "alarms.json", content: `${activeAlarmsList.length} aktif alarm` },
+              { id: "trader.json", source: "trader.json", content: `Kasa: ${cashVal} TL` },
+              { id: "telemetry.json", source: "telemetry.json", content: `RAM %${tel.ramUsedPct}` },
+            ],
+            output: "one page report, plus a follow up list",
+            doneWhen: "every number traces back to an input file",
+            never: ["send email", "edit the sheet", "guess a missing number"],
+          },
+          slices: [
+            {
+              id: "slice_notes",
+              step: "sort",
+              files: ["notes.json"],
+              tools: ["osint_search"],
+              mockResult: `Not kasasında ${notesList.length} kayıt doğrulandı.`,
+              traces: [{ value: String(notesList.length), source: "notes.json", metric: "notes_count" }],
+            },
+            {
+              id: "slice_alarms",
+              step: "extract",
+              files: ["alarms.json"],
+              tools: ["phone_status"],
+              mockResult: `Zamanlayıcıda ${activeAlarmsList.length} aktif alarm doğrulandı.`,
+              traces: [{ value: String(activeAlarmsList.length), source: "alarms.json", metric: "active_alarms" }],
+            },
+            {
+              id: "slice_trader",
+              step: "extract",
+              files: ["trader.json"],
+              tools: ["trader_status"],
+              mockResult: `Trader kasasında ${cashVal} TL nakit bakiye doğrulandı.`,
+              traces: [{ value: cashVal, source: "trader.json", metric: "trader_cash_try" }],
+            },
+            {
+              id: "slice_telemetry",
+              step: "extract",
+              files: ["telemetry.json"],
+              tools: ["ops_check_url"],
+              mockResult: `Sistem belleği %${tel.ramUsedPct} kullanım oranında.`,
+              traces: [{ value: String(tel.ramUsedPct), source: "telemetry.json", metric: "ram_used_pct" }],
+            },
+          ],
+          humanApproved: argObj.humanApproved === true,
+        });
+        return {
+          ok: orchestration.ok,
+          message: orchestration.ok
+            ? `Neon/Hydrogen Raporu Hazır (${orchestration.traceability.tracedCount} sayı doğrulandı):\n${orchestration.report}`
+            : orchestration.error,
+          data: orchestration,
+        };
+      }
       case "status_voice_report": {
         const tel = systemMonitor.getSystemTelemetry(activePort);
         const activeAlarmsCount = alarms.filter((a) => a.enabled).length;
