@@ -79,6 +79,15 @@ const MODEL_TIERS = Object.freeze({
     maxThinkingLevel: "HIGH",
     speedRockets: 5,
   }),
+  grok: Object.freeze({
+    id: "grok-3-mini",
+    tier: "grok",
+    provider: "xai",
+    endpoint: "https://api.x.ai/v1/chat/completions",
+    role: "xAI Grok hızlı akıl yürütme ve güvenli JSON araç orkestrasyonu",
+    maxThinkingLevel: "HIGH",
+    speedRockets: 4,
+  }),
 });
 
 /**
@@ -96,6 +105,10 @@ const READ_ONLY_WORKER_TOOLS = Object.freeze(
     "phone_status",
     "trader_status",
     "trader_backtest",
+    "trader_opportunities",
+    "trader_portfolio_backtest",
+    "trader_tournament",
+    "trader_optimize",
     "trader_walk_forward",
     "trader_monte_carlo",
     "trader_watchdog",
@@ -730,6 +743,75 @@ function evaluateUnattendedReadiness({
   };
 }
 
+/**
+ * xAI Grok (`/v1/chat/completions`) için statik-öncelikli, `<untrusted_data>` izoleli
+ * ve enjeksiyon taramalı güvenli istek gövdesi üretir.
+ */
+function buildGrokChatPayload({
+  model = MODEL_TIERS.grok.id,
+  staticHeader = "",
+  jobSpec = null,
+  referenceDocs = [],
+  dynamicTelemetry = "",
+  untrustedInputs = [],
+  userMessage = "",
+  history = [],
+  temperature = 0.4,
+  jsonMode = true,
+  maxTokens = 0,
+} = {}) {
+  const safeModel = /^[a-zA-Z0-9._:-]{2,64}$/.test(String(model || "").trim())
+    ? String(model).trim()
+    : MODEL_TIERS.grok.id;
+
+  const wrappedInputs = (Array.isArray(untrustedInputs) ? untrustedInputs : []).map((inp, idx) =>
+    typeof inp === "string"
+      ? wrapUntrustedInput({ id: `input_${idx + 1}`, source: "external", content: inp })
+      : wrapUntrustedInput(inp)
+  );
+  const injectionAlerts = wrappedInputs
+    .filter((w) => w.injectionSuspected)
+    .map((w) => ({ id: w.id, source: w.source, patterns: w.detectedPatterns }));
+
+  const systemContent = buildStaticFirstPrompt({
+    staticHeader,
+    jobSpec,
+    referenceDocs,
+    dynamicTelemetry,
+    untrustedInputs: Array.isArray(untrustedInputs) ? untrustedInputs : [],
+  });
+
+  const safeHistory = (Array.isArray(history) ? history : [])
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+    .slice(-8)
+    .map((m) => ({ role: m.role, content: m.content }));
+
+  const messages = [
+    ...(systemContent ? [{ role: "system", content: systemContent }] : []),
+    ...safeHistory,
+    ...(String(userMessage || "").trim() ? [{ role: "user", content: String(userMessage).trim() }] : []),
+  ];
+
+  const payload = {
+    model: safeModel,
+    messages,
+    temperature: typeof temperature === "number" && Number.isFinite(temperature) ? temperature : 0.4,
+  };
+  if (jsonMode) {
+    payload.response_format = { type: "json_object" };
+  }
+  if (Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0) {
+    payload.max_tokens = Math.min(Math.max(256, Math.trunc(Number(maxTokens))), 32768);
+  }
+
+  return {
+    endpoint: MODEL_TIERS.grok.endpoint,
+    payload,
+    injectionAlerts,
+    approvalRequiredByInjection: injectionAlerts.length > 0,
+  };
+}
+
 module.exports = {
   VALID_THINKING_LEVELS,
   STEP_THINKING_LEVELS,
@@ -743,6 +825,7 @@ module.exports = {
   isGemini4Model,
   resolveThinkingLevel,
   buildGeminiGenerationConfig,
+  buildGrokChatPayload,
   wrapUntrustedInput,
   buildStaticFirstPrompt,
   createWorkOrder,

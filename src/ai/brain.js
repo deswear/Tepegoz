@@ -3,6 +3,12 @@ const { readJson, writeJsonAtomic } = require("../core/storage");
 const { escapePromptStructureTags, detectPromptInjection } = require("./neon-orchestrator");
 const { isCleanStyleSample } = require("./memory");
 
+const XAI_CHAT_COMPLETIONS_URL = "https://api.x.ai/v1/chat/completions";
+const DEFAULT_GROK_MODEL = "grok-3-mini";
+const MODEL_NAME_RE = /^[a-zA-Z0-9._:-]{2,64}$/;
+const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_PROVIDER_ACTIONS = 10;
+
 function sanitizePromptField(value, maxLen = 200) {
   const clean = String(value ?? "")
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
@@ -12,18 +18,103 @@ function sanitizePromptField(value, maxLen = 200) {
   return escapePromptStructureTags(clean);
 }
 
-function createAiBrain({ baseDir, getLiveContextSummary, executeCodeword, handleNaturalCommand }) {
+function sanitizeModelName(model, fallback = DEFAULT_GROK_MODEL) {
+  const clean = String(model ?? "").trim();
+  return MODEL_NAME_RE.test(clean) ? clean : fallback;
+}
+
+function sanitizePlainArgs(obj, depth = 0) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj) || depth > 4) return {};
+  const out = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (DANGEROUS_KEYS.has(key)) continue;
+    if (val === null || typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+      out[key] = val;
+    } else if (Array.isArray(val)) {
+      out[key] = val.slice(0, 20).map((item) =>
+        item && typeof item === "object" && !Array.isArray(item) ? sanitizePlainArgs(item, depth + 1) : item
+      );
+    } else if (typeof val === "object") {
+      out[key] = sanitizePlainArgs(val, depth + 1);
+    }
+  }
+  return out;
+}
+
+function normalizeProviderActions(rawActions) {
+  if (!Array.isArray(rawActions)) return [];
+  const safe = [];
+  for (const act of rawActions.slice(0, MAX_PROVIDER_ACTIONS)) {
+    if (!act || typeof act !== "object" || Array.isArray(act)) continue;
+    const tool = typeof act.tool === "string" ? act.tool.trim() : "";
+    if (!tool || tool === "none") continue;
+    safe.push({
+      tool,
+      args: sanitizePlainArgs(act.args),
+    });
+  }
+  return safe;
+}
+
+function parseRetryAfterMs(headers, nowFn = () => Date.now()) {
+  if (!headers || typeof headers.get !== "function") return 0;
+  const raw = headers.get("retry-after");
+  if (!raw) return 0;
+  const secs = Number(raw);
+  if (Number.isFinite(secs) && secs > 0) {
+    return Math.min(Math.max(1000, Math.round(secs * 1000)), 300000);
+  }
+  const dateMs = Date.parse(raw);
+  if (Number.isFinite(dateMs)) {
+    const delta = dateMs - nowFn();
+    if (delta > 0) return Math.min(Math.max(1000, delta), 300000);
+  }
+  return 0;
+}
+
+function isRateLimitOrQuotaError(status, message = "") {
+  const code = Number(status);
+  if (code === 429 || code === 402 || code === 529) return true;
+  return /(?:rate[_\s-]?limit|too many requests|resource_exhausted|quota|insufficient_quota|credit|tokens?\s+per\s+min|limit\s+exceeded|exhausted)/i.test(
+    String(message || "")
+  );
+}
+
+function createAiBrain({
+  baseDir,
+  getLiveContextSummary,
+  executeCodeword,
+  handleNaturalCommand,
+  fetchImpl,
+  fetchFn,
+  nowFn = () => Date.now(),
+  rateLimitCooldownMs = 60000,
+  ollamaFallbackTimeoutMs = 2500,
+}) {
   const AI_CONFIG_FILE = path.join(baseDir, "ai-config.json");
   const STYLE_MEMORY_FILE = path.join(baseDir, "style-memory.json");
+  const httpFetch =
+    typeof fetchImpl === "function"
+      ? fetchImpl
+      : typeof fetchFn === "function"
+      ? fetchFn
+      : globalThis.fetch;
 
   let aiConfig = {
     provider: "auto_cloud",
     geminiApiKey: process.env.GEMINI_API_KEY || "",
-    ollamaModel: "llama3.2",
+    grokApiKey: process.env.XAI_API_KEY || process.env.GROK_API_KEY || "",
+    grokModel: sanitizeModelName(process.env.XAI_MODEL || process.env.GROK_MODEL, DEFAULT_GROK_MODEL),
+    groqApiKey: process.env.GROQ_API_KEY || "",
+    groqModel: process.env.GROQ_MODEL || "qwen/qwen3.8-27b",
+    ollamaModel: process.env.OLLAMA_MODEL || "llama3.2",
+    ollamaUrl: process.env.OLLAMA_URL || "http://127.0.0.1:11434/api/chat",
+    enableOllamaFallback: process.env.ARGUS_OLLAMA_FALLBACK === "1",
     personaStyle: "senin_tarzin",
     customPersona: "",
     ...readJson(AI_CONFIG_FILE, {}),
   };
+  aiConfig.grokModel = sanitizeModelName(aiConfig.grokModel, DEFAULT_GROK_MODEL);
 
   const defaultTwin = {
     assistantName: "ARGUS (Senin İkizin)",
@@ -62,6 +153,8 @@ function createAiBrain({ baseDir, getLiveContextSummary, executeCodeword, handle
   writeJsonAtomic(STYLE_MEMORY_FILE, twinProfile);
 
   let chatHistory = [];
+  const providerCooldowns = new Map();
+  const providerLastErrors = new Map();
 
   function saveAiConfig() {
     writeJsonAtomic(AI_CONFIG_FILE, aiConfig);
@@ -69,6 +162,72 @@ function createAiBrain({ baseDir, getLiveContextSummary, executeCodeword, handle
 
   function saveTwinProfile() {
     writeJsonAtomic(STYLE_MEMORY_FILE, twinProfile);
+  }
+
+  function isProviderOnCooldown(providerId) {
+    const entry = providerCooldowns.get(providerId);
+    if (!entry) return false;
+    if (entry.expiresAt <= nowFn()) {
+      providerCooldowns.delete(providerId);
+      return false;
+    }
+    return true;
+  }
+
+  function markProviderFailure(providerId, err) {
+    const status = Number(err?.status || 0);
+    const msg = String(err?.message || "Unknown error").slice(0, 200);
+    const rateLimited = Boolean(err?.rateLimited) || isRateLimitOrQuotaError(status, msg);
+    providerLastErrors.set(providerId, {
+      status: status || null,
+      rateLimited,
+      message: msg,
+      at: new Date(nowFn()).toISOString(),
+    });
+    if (rateLimited || (status >= 500 && status <= 599)) {
+      const baseMs = rateLimited ? rateLimitCooldownMs : Math.min(30000, rateLimitCooldownMs);
+      const durationMs = err?.retryAfterMs > 0 ? err.retryAfterMs : baseMs;
+      providerCooldowns.set(providerId, {
+        status: status || (rateLimited ? 429 : 503),
+        rateLimited,
+        reason: msg,
+        expiresAt: nowFn() + durationMs,
+        durationMs,
+      });
+    }
+    return { status, rateLimited, message: msg };
+  }
+
+  function markProviderSuccess(providerId) {
+    providerCooldowns.delete(providerId);
+    providerLastErrors.delete(providerId);
+  }
+
+  function getProviderHealth() {
+    const out = {};
+    for (const id of ["grok", "gemini", "groq", "ollama"]) {
+      const onCooldown = isProviderOnCooldown(id);
+      const cd = onCooldown ? providerCooldowns.get(id) : null;
+      const lastErr = providerLastErrors.get(id) || null;
+      out[id] = {
+        onCooldown,
+        rateLimited: Boolean(cd?.rateLimited || lastErr?.rateLimited),
+        remainingCooldownMs: cd ? Math.max(0, cd.expiresAt - nowFn()) : 0,
+        lastError: lastErr,
+      };
+    }
+    return out;
+  }
+
+  function resetProviderCooldowns(providerId) {
+    if (providerId) {
+      providerCooldowns.delete(providerId);
+      providerLastErrors.delete(providerId);
+    } else {
+      providerCooldowns.clear();
+      providerLastErrors.clear();
+    }
+    return getProviderHealth();
   }
 
   function learnFromUserMessage(msg) {
@@ -186,7 +345,14 @@ Kullanılabilir Araçlar ("tool"):
 20. "trader_buy" - Gercek alim yapar. args: { "symbol": "DOGETRY", "amount": 20 }
 21. "trader_sell" - Acik pozisyonu satar. args: { "symbol": "ALL" }
 22. "trader_toggle" - Otonom al-sati acar/kapatir. args: { "enabled": true }
-23. "trader_add_coin" - Radara parite ekler. args: { "symbol": "PEPETRY" }`;
+23. "trader_add_coin" - Radara parite ekler. args: { "symbol": "PEPETRY" }
+24. "trader_backtest" - Parite backtesti çalıştırır. args: { "symbol": "DOGETRY" }
+25. "trader_opportunities" - Çoklu coin fırsat taraması yapar
+26. "trader_portfolio_backtest" - Çoklu coin portföy rotasyon simülasyonu çalıştırır
+27. "trader_tournament" - Tüm strateji modlarını yarıştırır. args: { "symbol": "DOGETRY" }
+28. "trader_optimize" - Mikro-parametre optimizasyonu yapar. args: { "symbol": "DOGETRY" }
+29. "trader_walk_forward" - Walk-Forward (IS/OOS) doğrulaması yapar. args: { "symbol": "DOGETRY" }
+30. "run_weekly_report" - Gemini 4 Neon/Hydrogen haftalık izlenebilir raporunu üretir`;
   }
 
   function extractJsonObject(text) {
@@ -209,15 +375,178 @@ Kullanılabilir Araçlar ("tool"):
   }
 
   async function fetchJsonWithTimeout(url, options, timeoutMs = 12000) {
+    if (typeof httpFetch !== "function") {
+      throw new Error("Fetch API unavailable");
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(url, { ...options, signal: controller.signal });
-      if (!res.ok) { const t = await res.text(); throw new Error(`HTTP ${res.status}: ${t.slice(0,180)}`); }
+      const res = await httpFetch(url, { ...options, signal: controller.signal });
+      if (!res.ok) {
+        const t = typeof res.text === "function" ? await res.text() : "";
+        const err = new Error(`HTTP ${res.status}: ${String(t || "").slice(0, 180)}`);
+        err.status = res.status;
+        err.retryAfterMs = parseRetryAfterMs(res.headers, nowFn);
+        err.rateLimited = isRateLimitOrQuotaError(res.status, t);
+        throw err;
+      }
       return await res.json();
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  function resolveProviderOrder() {
+    const mode = String(aiConfig.provider || "auto_cloud").trim().toLowerCase();
+    if (mode === "local") return [];
+
+    const hasGrok = Boolean(String(aiConfig.grokApiKey || "").trim());
+    const hasGemini = Boolean(String(aiConfig.geminiApiKey || "").trim());
+    const hasGroq = Boolean(String(aiConfig.groqApiKey || "").trim());
+    const hasAnyCloud = hasGrok || hasGemini || hasGroq;
+
+    const cloudEnabled = {
+      grok: hasGrok,
+      gemini: hasGemini,
+      groq: hasGroq,
+    };
+
+    let order = [];
+    if (mode === "ollama") {
+      order = ["ollama", "gemini", "grok", "groq"];
+    } else if (mode === "grok") {
+      order = ["grok", "gemini", "groq"];
+    } else if (mode === "gemini") {
+      order = ["gemini", "grok", "groq"];
+    } else if (mode === "groq") {
+      order = ["groq", "grok", "gemini"];
+    } else {
+      // auto_cloud
+      order = ["gemini", "grok", "groq"];
+    }
+
+    const active = order.filter((id) => (id === "ollama" ? true : cloudEnabled[id]));
+    if (mode !== "ollama" && (hasAnyCloud || aiConfig.enableOllamaFallback)) {
+      active.push("ollama");
+    }
+    return active;
+  }
+
+  async function callGrokProvider(messages) {
+    const grokKey = String(aiConfig.grokApiKey || "").trim();
+    const grokModel = sanitizeModelName(aiConfig.grokModel, DEFAULT_GROK_MODEL);
+    const data = await fetchJsonWithTimeout(
+      XAI_CHAT_COMPLETIONS_URL,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + grokKey,
+        },
+        body: JSON.stringify({
+          model: grokModel,
+          messages,
+          temperature: 0.4,
+          response_format: { type: "json_object" },
+        }),
+      },
+      12000
+    );
+    const rawText = String(data?.choices?.[0]?.message?.content || "").trim();
+    if (!rawText) throw new Error("Grok returned empty response");
+    const parsed = extractJsonObject(rawText);
+    return {
+      providerUsed: `xAI Grok (${grokModel})`,
+      reply: parsed?.reply ? String(parsed.reply) : rawText,
+      actions: normalizeProviderActions(parsed?.actions),
+    };
+  }
+
+  async function callGeminiProvider(systemPrompt, userMessage) {
+    const geminiKey = String(aiConfig.geminiApiKey || "").trim();
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
+      geminiKey
+    )}`;
+    const geminiContents = [
+      ...chatHistory.slice(-8).map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }],
+      })),
+      { role: "user", parts: [{ text: userMessage }] },
+    ];
+    const data = await fetchJsonWithTimeout(geminiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: geminiContents,
+        generationConfig: { responseMimeType: "application/json", temperature: 0.6 },
+      }),
+    });
+    const rawText = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
+    if (!rawText) throw new Error("Gemini returned empty response");
+    const parsed = extractJsonObject(rawText);
+    return {
+      providerUsed: "Google Gemini 2.0 Flash",
+      reply: parsed?.reply || rawText,
+      actions: normalizeProviderActions(parsed?.actions),
+    };
+  }
+
+  async function callGroqProvider(messages) {
+    const groqKey = String(aiConfig.groqApiKey || "").trim();
+    const model = sanitizeModelName(aiConfig.groqModel, "qwen/qwen3.8-27b");
+    const data = await fetchJsonWithTimeout(
+      "https://api.groq.com/openai/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + groqKey,
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: 0.6,
+        }),
+      },
+      12000
+    );
+    const rawText = String(data?.choices?.[0]?.message?.content || "").trim();
+    if (!rawText) throw new Error("Groq returned empty response");
+    const parsed = extractJsonObject(rawText);
+    return {
+      providerUsed: "Bulut AI (Hızlı Mod)",
+      reply: parsed?.reply || rawText,
+      actions: normalizeProviderActions(parsed?.actions),
+    };
+  }
+
+  async function callOllamaProvider(messages, isFallback = false) {
+    const ollamaModel = sanitizeModelName(aiConfig.ollamaModel, "llama3.2");
+    const url = String(aiConfig.ollamaUrl || "http://127.0.0.1:11434/api/chat").trim();
+    const data = await fetchJsonWithTimeout(
+      url,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: ollamaModel,
+          messages,
+          stream: false,
+          format: "json",
+        }),
+      },
+      isFallback ? ollamaFallbackTimeoutMs : 12000
+    );
+    const rawText = String(data?.message?.content || "").trim();
+    if (!rawText) throw new Error("Ollama returned empty response");
+    const parsed = extractJsonObject(rawText);
+    return {
+      providerUsed: `Ollama (${ollamaModel})`,
+      reply: parsed?.reply || rawText,
+      actions: normalizeProviderActions(parsed?.actions),
+    };
   }
 
   async function callAiBrain(userMessage) {
@@ -229,120 +558,119 @@ Kullanılabilir Araçlar ("tool"):
       { role: "user", content: userMessage },
     ];
 
-    if ((aiConfig.provider === "gemini" || aiConfig.geminiApiKey) && String(aiConfig.geminiApiKey || "").trim()) {
-      try {
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
-          aiConfig.geminiApiKey.trim()
-        )}`;
-        const geminiContents = [
-          ...chatHistory.slice(-8).map((m) => ({
-            role: m.role === "assistant" ? "model" : "user",
-            parts: [{ text: m.content }],
-          })),
-          { role: "user", parts: [{ text: userMessage }] },
-        ];
-        const data = await fetchJsonWithTimeout(geminiUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: geminiContents,
-            generationConfig: { responseMimeType: "application/json", temperature: 0.6 },
-          }),
+    const providerOrder = resolveProviderOrder();
+    const attempts = [];
+    const rateLimitedProviders = [];
+
+    for (let i = 0; i < providerOrder.length; i++) {
+      const providerId = providerOrder[i];
+      if (isProviderOnCooldown(providerId)) {
+        const cd = providerCooldowns.get(providerId);
+        const isRl = Boolean(cd?.rateLimited);
+        if (isRl) rateLimitedProviders.push(providerId);
+        attempts.push({
+          provider: providerId,
+          ok: false,
+          skippedCooldown: true,
+          rateLimited: isRl,
+          remainingCooldownMs: cd ? Math.max(0, cd.expiresAt - nowFn()) : 0,
         });
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-        const parsed = extractJsonObject(rawText);
-        return {
-          providerUsed: "Google Gemini 2.0 Flash",
-          reply: parsed?.reply || rawText,
-          actions: Array.isArray(parsed?.actions) ? parsed.actions : [],
-        };
-      } catch {
-        // fall through
+        continue;
       }
-    }
 
-    if (aiConfig.provider === "ollama") {
       try {
-        const data = await fetchJsonWithTimeout("http://127.0.0.1:11434/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: aiConfig.ollamaModel || "llama3.2",
-            messages,
-            stream: false,
-            format: "json",
-          }),
+        let res;
+        if (providerId === "grok") {
+          res = await callGrokProvider(messages);
+        } else if (providerId === "gemini") {
+          res = await callGeminiProvider(systemPrompt, userMessage);
+        } else if (providerId === "groq") {
+          res = await callGroqProvider(messages);
+        } else if (providerId === "ollama") {
+          res = await callOllamaProvider(messages, i > 0);
+        }
+        if (res) {
+          markProviderSuccess(providerId);
+          attempts.push({ provider: providerId, ok: true });
+          return {
+            ...res,
+            fallbackTriggered: i > 0 || rateLimitedProviders.length > 0,
+            rateLimitedProviders: [...new Set(rateLimitedProviders)],
+            attempts,
+          };
+        }
+      } catch (err) {
+        const failInfo = markProviderFailure(providerId, err);
+        if (failInfo.rateLimited) {
+          rateLimitedProviders.push(providerId);
+        }
+        attempts.push({
+          provider: providerId,
+          ok: false,
+          status: failInfo.status || null,
+          rateLimited: failInfo.rateLimited,
+          error: failInfo.message,
         });
-        const rawText = data?.message?.content || "";
-        const parsed = extractJsonObject(rawText);
-        return {
-          providerUsed: `Ollama (${aiConfig.ollamaModel || "llama3.2"})`,
-          reply: parsed?.reply || rawText,
-          actions: Array.isArray(parsed?.actions) ? parsed.actions : [],
-        };
-      } catch {
-        // fall through
       }
     }
 
-    const groqKey = String(aiConfig.groqApiKey || "").trim();
-    if (groqKey) try {
-      const data = await fetchJsonWithTimeout(
-        "https://api.groq.com/openai/v1/chat/completions",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + groqKey },
-          body: JSON.stringify({
-            model: "qwen/qwen3.8-27b",
-            messages,
-            temperature: 0.6,
-          }),
-        },
-        12000
-      );
-      const rawText = data?.choices?.[0]?.message?.content || "";
-      const parsed = extractJsonObject(rawText);
-      if (parsed?.reply) {
-        return {
-          providerUsed: "Bulut AI (Hızlı Mod)",
-          reply: parsed.reply,
-          actions: Array.isArray(parsed.actions) ? parsed.actions : [],
-        };
-      }
-      if (rawText.trim()) {
-        return {
-          providerUsed: "Bulut AI (Hızlı Mod)",
-          reply: rawText.trim(),
-          actions: [],
-        };
-      }
-    } catch (e) { console.error("[Groq Hata]:", e.message);
-      // fall through
-    }
+    const injectionDetected = detectPromptInjection(userMessage).detected;
+    const fallback = injectionDetected
+      ? {
+          ok: false,
+          blockedByInjection: true,
+          message: "Güvenlik kilidi: Şüpheli istem kalıbı nedeniyle yerel otomatik komut çalıştırılmadı.",
+        }
+      : await handleNaturalCommand(userMessage);
 
-    const fallback = await handleNaturalCommand(userMessage);
     return {
       providerUsed: "Yerel Hızlı Motor",
       reply: fallback.ok
         ? fallback.message
+        : injectionDetected
+        ? fallback.message
         : `Net kesik ama buradayım: RAM %${ctx.ramUsedPct} (${ctx.freeGb} GB boş). Kısa emir ver direkt yapayım!`,
       actions: [],
-      alreadyExecuted: fallback.ok,
+      alreadyExecuted: Boolean(fallback.ok),
+      fallbackTriggered: attempts.length > 0 || rateLimitedProviders.length > 0,
+      rateLimitedProviders: [...new Set(rateLimitedProviders)],
+      attempts,
     };
   }
 
   return {
     getAiConfig: () => aiConfig,
-    updateAiConfig: (patch) => {
-      if (patch.provider) aiConfig.provider = String(patch.provider);
-      if (typeof patch.geminiApiKey === "string") aiConfig.geminiApiKey = patch.geminiApiKey.trim();
-      if (patch.ollamaModel) aiConfig.ollamaModel = String(patch.ollamaModel).trim();
+    updateAiConfig: (patch = {}) => {
+      if (patch.provider) aiConfig.provider = String(patch.provider).trim();
+      if (typeof patch.grokApiKey === "string") {
+        aiConfig.grokApiKey = patch.grokApiKey.trim();
+        resetProviderCooldowns("grok");
+      }
+      if (typeof patch.grokModel === "string" && patch.grokModel.trim()) {
+        aiConfig.grokModel = sanitizeModelName(patch.grokModel, aiConfig.grokModel || DEFAULT_GROK_MODEL);
+      }
+      if (typeof patch.geminiApiKey === "string") {
+        aiConfig.geminiApiKey = patch.geminiApiKey.trim();
+        resetProviderCooldowns("gemini");
+      }
+      if (typeof patch.groqApiKey === "string") {
+        aiConfig.groqApiKey = patch.groqApiKey.trim();
+        resetProviderCooldowns("groq");
+      }
+      if (patch.groqModel) aiConfig.groqModel = sanitizeModelName(patch.groqModel, aiConfig.groqModel || "qwen/qwen3.8-27b");
+      if (patch.ollamaModel) aiConfig.ollamaModel = sanitizeModelName(patch.ollamaModel, aiConfig.ollamaModel || "llama3.2");
+      if (patch.ollamaUrl) aiConfig.ollamaUrl = String(patch.ollamaUrl).trim();
+      if (typeof patch.enableOllamaFallback === "boolean") {
+        aiConfig.enableOllamaFallback = patch.enableOllamaFallback;
+      }
       if (patch.personaStyle) aiConfig.personaStyle = String(patch.personaStyle);
       if (typeof patch.customPersona === "string") aiConfig.customPersona = patch.customPersona.trim();
+      if (patch.resetCooldowns) resetProviderCooldowns();
       saveAiConfig();
       return aiConfig;
     },
+    getProviderHealth,
+    resetProviderCooldowns,
     getTwinProfile: () => twinProfile,
     saveTwinProfile,
     learnFromUserMessage,
@@ -361,4 +689,10 @@ Kullanılabilir Araçlar ("tool"):
 module.exports = {
   createAiBrain,
   sanitizePromptField,
+  sanitizeModelName,
+  normalizeProviderActions,
+  isRateLimitOrQuotaError,
+  parseRetryAfterMs,
+  XAI_CHAT_COMPLETIONS_URL,
+  DEFAULT_GROK_MODEL,
 };

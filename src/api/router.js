@@ -4,7 +4,7 @@ const mobilePwa = require("./mobile-pwa");
 const desktopApp = require("./desktop-app");
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
-const VALID_AI_PROVIDERS = new Set(["auto_cloud", "gemini", "ollama"]);
+const VALID_AI_PROVIDERS = new Set(["auto_cloud", "grok", "groq", "gemini", "ollama", "local"]);
 const VALID_PERSONA_STYLES = new Set(["senin_tarzin", "demir_adam", "hacker_kanka"]);
 const VALID_RUN_ACTIONS = new Set([
   "morning",
@@ -82,6 +82,9 @@ const CHAT_ALLOWED_TOOLS = new Set([
   "trader_status",
   "trader_backtest",
   "trader_opportunities",
+  "trader_portfolio_backtest",
+  "trader_tournament",
+  "trader_optimize",
   "trader_walk_forward",
   "trader_monte_carlo",
   "trader_watchdog",
@@ -380,6 +383,8 @@ function createRouter(deps) {
         const tel = systemMonitor.getSystemTelemetry(getActivePort());
         const aiCfg = brain.getAiConfig();
         const twin = brain.getTwinProfile();
+        const providerHealth =
+          typeof brain.getProviderHealth === "function" ? brain.getProviderHealth() : null;
         const traderStatus =
           traderService && typeof traderService.getStatus === "function"
             ? traderService.getStatus()
@@ -391,11 +396,19 @@ function createRouter(deps) {
           autopilotActive: true,
           autopilotLog: getAutopilotLog(),
           personaStyle: aiCfg.personaStyle,
-          aiProvider: aiCfg.geminiApiKey
-            ? "Google Gemini 2.0"
-            : aiCfg.provider === "ollama"
-            ? "Yerel Ollama"
-            : "Bulut AI (Hızlı)",
+          aiProvider:
+            aiCfg.provider === "grok" && aiCfg.grokApiKey && !providerHealth?.grok?.onCooldown
+              ? `xAI Grok (${aiCfg.grokModel || "grok-3-mini"})`
+              : aiCfg.provider === "ollama"
+              ? "Yerel Ollama"
+              : aiCfg.provider === "local"
+              ? "Yerel Hızlı Motor"
+              : aiCfg.geminiApiKey && !providerHealth?.gemini?.onCooldown
+              ? "Google Gemini 2.0"
+              : aiCfg.grokApiKey && !providerHealth?.grok?.onCooldown
+              ? `xAI Grok (${aiCfg.grokModel || "grok-3-mini"})`
+              : "Bulut AI (Hızlı)",
+          aiProviderHealth: providerHealth,
           twinName: twin.assistantName,
           trader: traderStatus
             ? {
@@ -594,24 +607,42 @@ function createRouter(deps) {
     },
     "/api/ai-config": {
       GET: async (_req, res) => {
-        const cfg = getBrain().getAiConfig();
+        const brain = getBrain();
+        const cfg = brain.getAiConfig();
+        const providerHealth =
+          typeof brain.getProviderHealth === "function" ? brain.getProviderHealth() : {};
         sendJson(res, 200, {
           provider: cfg.provider,
+          hasGrokKey: Boolean(cfg.grokApiKey),
           hasGeminiKey: Boolean(cfg.geminiApiKey),
+          hasGroqKey: Boolean(cfg.groqApiKey),
+          grokModel: cfg.grokModel || "grok-3-mini",
+          groqModel: cfg.groqModel || "qwen/qwen3.8-27b",
           ollamaModel: cfg.ollamaModel,
+          enableOllamaFallback: Boolean(cfg.enableOllamaFallback),
           personaStyle: cfg.personaStyle,
           customPersona: cfg.customPersona,
+          providerHealth,
         });
       },
       POST: async (req, res) => {
         const body = await readJsonBody(req);
         if (body.provider !== undefined && !VALID_AI_PROVIDERS.has(body.provider)) {
-          throw new HttpError(400, "Geçersiz AI sağlayıcı (auto_cloud|gemini|ollama).");
+          throw new HttpError(400, "Geçersiz AI sağlayıcı (auto_cloud|grok|groq|gemini|ollama|local).");
         }
         if (body.personaStyle !== undefined && !VALID_PERSONA_STYLES.has(body.personaStyle)) {
           throw new HttpError(400, "Geçersiz karakter stili.");
         }
-        const updated = getBrain().updateAiConfig(body);
+        if (
+          body.grokModel !== undefined &&
+          (typeof body.grokModel !== "string" || !/^[a-zA-Z0-9._:-]{2,64}$/.test(body.grokModel.trim()))
+        ) {
+          throw new HttpError(400, "Geçersiz Grok model adı.");
+        }
+        const brain = getBrain();
+        const updated = brain.updateAiConfig(body);
+        const providerHealth =
+          typeof brain.getProviderHealth === "function" ? brain.getProviderHealth() : {};
         addAutopilotLog(
           "AI & Karakter Güncellendi",
           `Motor: ${updated.provider} • Tarz: ${updated.personaStyle}`
@@ -620,8 +651,14 @@ function createRouter(deps) {
           ok: true,
           provider: updated.provider,
           personaStyle: updated.personaStyle,
+          hasGrokKey: Boolean(updated.grokApiKey),
           hasGeminiKey: Boolean(updated.geminiApiKey),
+          hasGroqKey: Boolean(updated.groqApiKey),
+          grokModel: updated.grokModel || "grok-3-mini",
+          groqModel: updated.groqModel || "qwen/qwen3.8-27b",
           ollamaModel: updated.ollamaModel,
+          enableOllamaFallback: Boolean(updated.enableOllamaFallback),
+          providerHealth,
         });
       },
     },
@@ -658,6 +695,12 @@ function createRouter(deps) {
         }
 
         const brain = await brainRef.callAiBrain(message);
+        if (Array.isArray(brain.rateLimitedProviders) && brain.rateLimitedProviders.length > 0) {
+          addAutopilotLog(
+            "⚡ AI Kota/Limit Yedek Motoru",
+            `Limit dolan sağlayıcı: ${brain.rateLimitedProviders.join(", ")} -> ${brain.providerUsed} devrede.`
+          );
+        }
 
         const executedTools = [];
         const pendingActions = [];
@@ -711,6 +754,10 @@ function createRouter(deps) {
           providerUsed: brain.providerUsed,
           reply: brain.reply,
           executedTools,
+          ...(brain.fallbackTriggered ? { fallbackTriggered: true } : {}),
+          ...(Array.isArray(brain.rateLimitedProviders) && brain.rateLimitedProviders.length > 0
+            ? { rateLimitedProviders: brain.rateLimitedProviders }
+            : {}),
           ...(pendingActions.length > 0 ? { approvalRequired: true, pendingActions } : {}),
           ...(blockedTools.length > 0 ? { blockedTools } : {}),
           ...(injectionScan.detected ? { injectionWarning: true } : {}),

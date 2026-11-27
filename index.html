@@ -200,10 +200,13 @@
           <select id="aiProviderSelect">
             <option value="auto_cloud">Hazır Bulut AI (Anahtarsız)</option>
             <option value="gemini">Google Gemini 2.0 Flash (API Key)</option>
+            <option value="grok">xAI Grok (API Key)</option>
             <option value="ollama">Yerel Ollama (İnternetsiz)</option>
           </select>
-          <input type="password" id="geminiKeyInput" placeholder="Google Gemini API Key (AIza...)" style="flex:1;min-width:200px;" />
-          <input type="text" id="ollamaModelInput" placeholder="Ollama model" value="llama3.2" style="width:140px;" />
+          <input type="password" id="geminiKeyInput" placeholder="Google Gemini API Key (AIza...)" style="flex:1;min-width:180px;" />
+          <input type="password" id="grokKeyInput" placeholder="xAI Grok API Key (xai-...)" style="flex:1;min-width:180px;" />
+          <input type="text" id="grokModelInput" placeholder="Grok model" value="grok-3-mini" style="width:130px;" />
+          <input type="text" id="ollamaModelInput" placeholder="Ollama model" value="llama3.2" style="width:120px;" />
           <button class="green" onclick="saveAiSettings()">Kaydet</button>
         </div>
       </div>
@@ -632,6 +635,10 @@
         const res = await fetch("/api/ai-config");
         const cfg = await res.json();
         document.getElementById("aiProviderSelect").value = cfg.provider || "auto_cloud";
+        document.getElementById("grokModelInput").value = cfg.grokModel || "grok-3-mini";
+        if (cfg.hasGrokKey) {
+          document.getElementById("grokKeyInput").placeholder = "xAI Grok API Key (kayıtlı — değiştirmek için yaz)";
+        }
         document.getElementById("ollamaModelInput").value = cfg.ollamaModel || "llama3.2";
         document.getElementById("personaSelect").value = cfg.personaStyle || "senin_tarzin";
         document.getElementById("customPersonaInput").value = cfg.customPersona || "";
@@ -642,16 +649,22 @@
     async function saveAiSettings() {
       const provider = document.getElementById("aiProviderSelect").value;
       const geminiApiKey = document.getElementById("geminiKeyInput").value.trim();
+      const grokApiKey = document.getElementById("grokKeyInput").value.trim();
+      const grokModel = document.getElementById("grokModelInput").value.trim();
       const ollamaModel = document.getElementById("ollamaModelInput").value.trim();
       const personaStyle = document.getElementById("personaSelect").value;
       const customPersona = document.getElementById("customPersonaInput").value.trim();
       const payload = { provider, ollamaModel, personaStyle, customPersona };
       if (geminiApiKey) payload.geminiApiKey = geminiApiKey;
+      if (grokApiKey) payload.grokApiKey = grokApiKey;
+      if (grokModel) payload.grokModel = grokModel;
       await fetch("/api/ai-config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
+      if (grokApiKey) document.getElementById("grokKeyInput").value = "";
+      if (geminiApiKey) document.getElementById("geminiKeyInput").value = "";
       showToast("✅ Karakter ve AI ayarları kaydedildi!");
       toggleAiSettings();
       fetchStatus();

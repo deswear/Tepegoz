@@ -42,10 +42,10 @@ fix-v7.js
 bt_1h_trend.js.txt
 # Stray empty files from a broken shell paste
 const
-[(][{]
-1)
-Number(x\[1\]))
+\(\{
+1\)
+Number\(x\[1\]\)\)
 b.asset
-cases)
+cases\)
 /'const
-/Number(x\[1\]))
+/Number\(x\[1\]\)\)

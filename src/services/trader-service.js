@@ -1452,11 +1452,21 @@ function rankCoinOpportunities(symbolsInput, options = {}) {
     item.rank = index + 1;
   });
 
+  const top = ranked[0] || null;
+  const topPreview = ranked
+    .slice(0, 3)
+    .map((item) => `#${item.rank} ${item.symbol} (${item.opportunityScore}/100)`)
+    .join(" | ");
+  const message = top
+    ? `🎯 Fırsat Radarı (${ranked.length} parite • Mod: ${strategyMode}): ${topPreview}`
+    : "Fırsat radarında parite bulunamadı.";
+
   return {
     ok: true,
+    message,
     strategyMode,
     scannedCount: ranked.length,
-    topOpportunity: ranked[0] || null,
+    topOpportunity: top,
     opportunities: ranked,
   };
 }
