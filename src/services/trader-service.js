@@ -2946,6 +2946,12 @@ function createTraderService({
       for (const pos of Object.values(state.positions)) eq += Number(pos.margin || pos.spentQuote || 0);
       return eq;
     }
+    if (state.quoteAsset === "USDT" && Number(wallet.totalAllWalletsUSDT || 0) > 0) {
+      return Number(wallet.totalAllWalletsUSDT);
+    }
+    if (state.quoteAsset === "TRY" && Number(wallet.totalAllWalletsTRY || 0) > 0) {
+      return Number(wallet.totalAllWalletsTRY);
+    }
     return Number(wallet.TRY || 0) + Number(wallet.USDT || 0) + Number(wallet.futuresUSDT || 0);
   }
 
@@ -2958,7 +2964,55 @@ function createTraderService({
 
   const market = {};
   const rulesCache = {};
-  let wallet = { TRY: 0, USDT: 0, nonZeroText: "Yok", raw: [] };
+  let wallet = {
+    TRY: 0,
+    USDT: 0,
+    freeTRY: 0,
+    freeUSDT: 0,
+    usdtTryRate: 36.5,
+    btcUsdtRate: 96500,
+    spotCashTRY: 0,
+    spotCashUSDT: 0,
+    spotCoinsUSDT: 0,
+    spotCoinsTRY: 0,
+    spotTotalUSDT: 0,
+    spotTotalTRY: 0,
+    spotAssetsText: "Yok",
+    futuresUSDT: 0,
+    futuresTRY: 0,
+    futuresWalletUSDT: 0,
+    futuresAvailableUSDT: 0,
+    futuresUnrealizedPnl: 0,
+    futuresAssetsText: "Yok",
+    futuresPositions: [],
+    coinmFuturesUSDT: 0,
+    coinmFuturesTRY: 0,
+    coinmAssetsText: "Yok",
+    fundingUSDT: 0,
+    fundingTRY: 0,
+    fundingAssetsText: "Yok",
+    earnUSDT: 0,
+    earnTRY: 0,
+    earnFlexibleUSDT: 0,
+    earnLockedUSDT: 0,
+    earnAssetsText: "Yok",
+    marginUSDT: 0,
+    marginTRY: 0,
+    crossMarginUSDT: 0,
+    isolatedMarginUSDT: 0,
+    marginAssetsText: "Yok",
+    optionsUSDT: 0,
+    totalAllWalletsUSDT: 0,
+    totalAllWalletsTRY: 0,
+    nonZeroText: "Yok",
+    allWalletsText: "Yok",
+    walletsBreakdown: [],
+    raw: [],
+    updatedAt: null,
+  };
+  let lastWalletSyncAt = 0;
+  let walletSyncInFlight = null;
+  let tickerPriceMapCache = { ts: 0, map: {} };
   let timeOffset = 0;
   let timeSyncedAt = 0;
   let timer = null;
@@ -3272,34 +3326,600 @@ function createTraderService({
 
   async function refreshWallet() {
     if (isPaperMode()) {
+      const fx = Number(wallet.usdtTryRate || 36.5);
       wallet.TRY = Number(state.paperCash.TRY || 0);
       wallet.USDT = Number(state.paperCash.USDT || 0);
+      wallet.freeTRY = wallet.TRY;
+      wallet.freeUSDT = wallet.USDT;
       const nz = [];
       if (wallet.TRY > 0) nz.push("TRY:" + wallet.TRY.toFixed(2));
       if (wallet.USDT > 0) nz.push("USDT:" + wallet.USDT.toFixed(2));
+      let posTryVal = 0;
       for (const pos of Object.values(state.positions)) {
         nz.push(pos.baseAsset + ":" + Number(pos.qty || 0).toFixed(4));
+        posTryVal += Number(pos.spentQuote || pos.margin || 0);
       }
       wallet.raw = nz.map((line) => {
         const [asset, free] = line.split(":");
         return { asset, free: String(free), locked: "0" };
       });
+      wallet.spotCashTRY = wallet.TRY;
+      wallet.spotCashUSDT = wallet.USDT;
+      wallet.spotCoinsTRY = Number(posTryVal.toFixed(2));
+      wallet.spotCoinsUSDT = Number((fx > 0 ? posTryVal / fx : 0).toFixed(2));
+      wallet.spotTotalTRY = Number((wallet.TRY + posTryVal + wallet.USDT * fx).toFixed(2));
+      wallet.spotTotalUSDT = Number((wallet.USDT + (fx > 0 ? (wallet.TRY + posTryVal) / fx : 0)).toFixed(2));
+      wallet.spotAssetsText = nz.length ? nz.join(", ") : "Yok";
+      wallet.totalAllWalletsTRY = Number((wallet.spotTotalTRY + (wallet.futuresUSDT + wallet.fundingUSDT + wallet.earnUSDT + wallet.marginUSDT) * fx).toFixed(2));
+      wallet.totalAllWalletsUSDT = Number((wallet.spotTotalUSDT + wallet.futuresUSDT + wallet.fundingUSDT + wallet.earnUSDT + wallet.marginUSDT).toFixed(2));
       wallet.nonZeroText = nz.length ? nz.join(", ") + " [ÖRNEK VERİ]" : "Örnek bakiye 0";
+      wallet.allWalletsText = wallet.nonZeroText;
       if (wallet.USDT >= 5.2 && wallet.TRY < 10.5) state.quoteAsset = "USDT";
       else if (wallet.TRY >= 10.5) state.quoteAsset = "TRY";
       return wallet;
     }
+
+    const withFastTimeout = (promise, ms = 2500) =>
+      new Promise((resolve, reject) => {
+        const timerId = setTimeout(() => reject(new Error("wallet_sub_timeout")), ms);
+        if (typeof timerId.unref === "function") timerId.unref();
+        Promise.resolve(promise).then(
+          (val) => {
+            clearTimeout(timerId);
+            resolve(val);
+          },
+          (err) => {
+            clearTimeout(timerId);
+            reject(err);
+          }
+        );
+      });
+
+    // 1. Primary Spot account request (authenticates & syncs server time first)
     const acc = await signedFetch("GET", "/api/v3/account");
-    const bals = acc.balances || [];
+    const bals = Array.isArray(acc && acc.balances) ? acc.balances : [];
     const getFree = (a) => Number((bals.find((x) => x.asset === a) || {}).free || 0);
+    const getTotal = (a) => {
+      const b = bals.find((x) => x.asset === a);
+      return b ? Number(b.free || 0) + Number(b.locked || 0) : 0;
+    };
     wallet.TRY = getFree("TRY");
     wallet.USDT = getFree("USDT");
+    wallet.freeTRY = wallet.TRY;
+    wallet.freeUSDT = wallet.USDT;
     wallet.raw = bals;
-    const nz = bals.filter((b) => Number(b.free) + Number(b.locked) > 0).map((b) => b.asset + ":" + Number(b.free));
-    wallet.nonZeroText = nz.length ? nz.join(", ") : "Bakiye 0";
-    if (wallet.USDT >= 5.2) state.quoteAsset = "USDT";
-    else if (wallet.TRY >= 10.5) state.quoteAsset = "TRY";
+
+    const spotRawNz = bals
+      .filter((b) => Number(b.free || 0) + Number(b.locked || 0) > 0)
+      .map((b) => {
+        const tot = Number(b.free || 0) + Number(b.locked || 0);
+        return b.asset + ":" + Number(tot.toFixed(6));
+      });
+    wallet.nonZeroText = spotRawNz.length ? spotRawNz.join(", ") : "Bakiye 0";
+
+    // 2. Fetch all other Binance wallets + live ticker prices in parallel
+    const needPriceFetch = Date.now() - tickerPriceMapCache.ts > 12000;
+    const [
+      pricesRes,
+      fapiAccRes,
+      fapiBalRes,
+      dapiAccRes,
+      fundingRes,
+      earnAccRes,
+      earnFlexRes,
+      marginAccRes,
+      isoMarginRes,
+      allWalletsUsdtRes,
+      allWalletsBtcRes,
+    ] = await Promise.allSettled([
+      needPriceFetch ? withFastTimeout(publicFetch("/api/v3/ticker/price"), 2200) : Promise.resolve(null),
+      withFastTimeout(signedFetch("GET", "/fapi/v2/account", {}, FAPI_BASE), 2500),
+      withFastTimeout(signedFetch("GET", "/fapi/v2/balance", {}, FAPI_BASE), 2500),
+      withFastTimeout(signedFetch("GET", "/dapi/v1/account", {}, "https://dapi.binance.com"), 2200),
+      withFastTimeout(signedFetch("POST", "/sapi/v1/asset/get-funding-asset", {}), 2500),
+      withFastTimeout(signedFetch("GET", "/sapi/v1/simple-earn/account", {}), 2500),
+      withFastTimeout(signedFetch("GET", "/sapi/v1/simple-earn/flexible/position", { size: 100 }), 2500),
+      withFastTimeout(signedFetch("GET", "/sapi/v1/margin/account", {}), 2500),
+      withFastTimeout(signedFetch("GET", "/sapi/v1/margin/isolated/account", {}), 2500),
+      withFastTimeout(signedFetch("GET", "/sapi/v1/asset/wallet/balance", { quoteAsset: "USDT" }), 2500),
+      withFastTimeout(signedFetch("GET", "/sapi/v1/asset/wallet/balance", {}), 2500),
+    ]);
+
+    if (pricesRes.status === "fulfilled" && Array.isArray(pricesRes.value)) {
+      const nextMap = {};
+      for (const item of pricesRes.value) {
+        if (item && item.symbol && Number(item.price) > 0) {
+          nextMap[String(item.symbol).toUpperCase()] = Number(item.price);
+        }
+      }
+      if (Object.keys(nextMap).length > 0) {
+        tickerPriceMapCache = { ts: Date.now(), map: nextMap };
+      }
+    }
+    const priceMap = Object.assign({}, tickerPriceMapCache.map);
+    for (const [sym, snap] of Object.entries(market)) {
+      if (snap && Number(snap.price) > 0 && !priceMap[sym]) {
+        priceMap[sym] = Number(snap.price);
+      }
+    }
+
+    const usdtTryRate = Number(priceMap.USDTTRY || (market.USDTTRY && market.USDTTRY.price) || wallet.usdtTryRate || 36.5);
+    const btcUsdtRate = Number(priceMap.BTCUSDT || (market.BTCUSDT && market.BTCUSDT.price) || wallet.btcUsdtRate || 96500);
+    wallet.usdtTryRate = usdtTryRate;
+    wallet.btcUsdtRate = btcUsdtRate;
+
+    const STABLES = new Set(["USDT", "USDC", "FDUSD", "BUSD", "TUSD", "USDP", "DAI"]);
+    const assetToUsdt = (rawAsset, amount) => {
+      const qty = Number(amount || 0);
+      if (!(qty > 0)) return 0;
+      const a = String(rawAsset || "").toUpperCase().replace(/^LD/, "");
+      if (!a) return 0;
+      if (STABLES.has(a)) return qty;
+      if (a === "TRY") return usdtTryRate > 0 ? qty / usdtTryRate : 0;
+      if (a === "BTC") return qty * btcUsdtRate;
+      if (priceMap[a + "USDT"] > 0) return qty * priceMap[a + "USDT"];
+      if (priceMap[a + "FDUSD"] > 0) return qty * priceMap[a + "FDUSD"];
+      if (priceMap[a + "BUSD"] > 0) return qty * priceMap[a + "BUSD"];
+      if (priceMap[a + "USDC"] > 0) return qty * priceMap[a + "USDC"];
+      if (priceMap[a + "TRY"] > 0 && usdtTryRate > 0) return (qty * priceMap[a + "TRY"]) / usdtTryRate;
+      if (priceMap[a + "BTC"] > 0 && btcUsdtRate > 0) return qty * priceMap[a + "BTC"] * btcUsdtRate;
+      return 0;
+    };
+
+    // --- A. Spot Wallet Breakdown (Cash TRY + Cash USDT/Stables + All Spot Crypto Coins) ---
+    let spotCashTRY = getTotal("TRY");
+    let spotCashUSDT = 0;
+    let spotCoinsUSDT = 0;
+    let ldEarnUSDT = 0;
+    const spotAssetsList = [];
+    const ldEarnAssetsList = [];
+
+    for (const b of bals) {
+      if (!b || !b.asset) continue;
+      const tot = Number(b.free || 0) + Number(b.locked || 0);
+      if (!(tot > 0)) continue;
+      const asset = String(b.asset).toUpperCase();
+      if (asset.startsWith("LD") && asset.length > 2) {
+        const underlying = asset.slice(2);
+        const valU = assetToUsdt(underlying, tot);
+        ldEarnUSDT += valU;
+        ldEarnAssetsList.push(underlying + ":" + Number(tot.toFixed(4)));
+        continue;
+      }
+      if (asset === "TRY") {
+        spotAssetsList.push("TRY:" + Number(tot.toFixed(2)));
+      } else if (STABLES.has(asset)) {
+        spotCashUSDT += tot;
+        spotAssetsList.push(asset + ":" + Number(tot.toFixed(2)));
+      } else {
+        const valU = assetToUsdt(asset, tot);
+        spotCoinsUSDT += valU;
+        spotAssetsList.push(asset + ":" + Number(tot.toFixed(4)) + (valU >= 0.05 ? " ($" + valU.toFixed(2) + ")" : ""));
+      }
+    }
+
+    let spotTotalUSDT = spotCashUSDT + (usdtTryRate > 0 ? spotCashTRY / usdtTryRate : 0) + spotCoinsUSDT;
+    let spotTotalTRY = spotCashTRY + (spotCashUSDT + spotCoinsUSDT) * usdtTryRate;
+
+    // --- B. USDⓈ-M Futures Wallet & Positions (/fapi/v2/account + /fapi/v2/balance) ---
+    let futuresUSDT = 0;
+    let futuresWalletUSDT = 0;
+    let futuresAvailableUSDT = 0;
+    let futuresUnrealizedPnl = 0;
+    const futuresAssetsList = [];
+    const futuresPositions = [];
+
+    if (fapiAccRes.status === "fulfilled" && fapiAccRes.value && typeof fapiAccRes.value === "object") {
+      const fAcc = fapiAccRes.value;
+      futuresWalletUSDT = Number(fAcc.totalWalletBalance || 0);
+      futuresUnrealizedPnl = Number(fAcc.totalUnrealizedProfit || 0);
+      futuresAvailableUSDT = Number(fAcc.availableBalance || 0);
+      const marginBal = Number(fAcc.totalMarginBalance || 0);
+      futuresUSDT = marginBal > 0 ? marginBal : Math.max(0, futuresWalletUSDT + futuresUnrealizedPnl);
+
+      if (Array.isArray(fAcc.assets)) {
+        let sumAssetsUsdt = 0;
+        for (const a of fAcc.assets) {
+          const mb = Number(a.marginBalance !== undefined ? a.marginBalance : a.walletBalance || 0);
+          if (mb > 0) {
+            const valU = assetToUsdt(a.asset, mb);
+            sumAssetsUsdt += valU;
+            futuresAssetsList.push(a.asset + ":" + Number(mb.toFixed(4)));
+          }
+        }
+        if (sumAssetsUsdt > futuresUSDT) futuresUSDT = sumAssetsUsdt;
+      }
+
+      if (Array.isArray(fAcc.positions)) {
+        for (const p of fAcc.positions) {
+          const amt = Number(p && p.positionAmt || 0);
+          if (!p || !p.symbol || Math.abs(amt) === 0) continue;
+          const entry = Number(p.entryPrice || 0);
+          const lev = Math.max(1, Number(p.leverage || 1));
+          const unPnl = Number(p.unrealizedProfit || 0);
+          const mark = Number(p.markPrice || priceMap[p.symbol] || entry || 0);
+          const initMargin =
+            Number(p.initialMargin || p.positionInitialMargin || 0) ||
+            (entry > 0 ? (Math.abs(amt) * entry) / lev : 0);
+          futuresPositions.push({
+            symbol: String(p.symbol).toUpperCase(),
+            baseAsset: String(p.symbol).toUpperCase().replace(/(USDT|USDC|BUSD)$/, ""),
+            quoteAsset: "USDT",
+            market: "futures",
+            side: amt < 0 ? "SHORT" : "LONG",
+            qty: Math.abs(amt),
+            entryPrice: entry,
+            highestPrice: Math.max(entry, mark),
+            markPrice: mark,
+            unrealizedPnl: unPnl,
+            leverage: lev,
+            margin: Number(initMargin.toFixed(2)),
+            spentQuote: Number(initMargin.toFixed(2)),
+            reason: "Canlı Binance Vadeli (USDⓈ-M Futures)",
+            externalFutures: true,
+          });
+        }
+      }
+    }
+
+    if (fapiBalRes.status === "fulfilled" && Array.isArray(fapiBalRes.value)) {
+      let sumBalUsdt = 0;
+      let sumAvailUsdt = 0;
+      let sumUnPnl = 0;
+      for (const b of fapiBalRes.value) {
+        if (!b || !b.asset) continue;
+        const bal = Number(b.balance || 0);
+        const unPnl = Number(b.crossUnPnl || 0);
+        const avail = Number(b.availableBalance || 0);
+        const tot = bal + unPnl;
+        if (tot > 0 || bal > 0) {
+          const valU = assetToUsdt(b.asset, tot > 0 ? tot : bal);
+          sumBalUsdt += valU;
+          sumAvailUsdt += assetToUsdt(b.asset, avail);
+          sumUnPnl += assetToUsdt(b.asset, unPnl);
+          const tag = b.asset + ":" + Number((tot > 0 ? tot : bal).toFixed(4));
+          if (!futuresAssetsList.some((x) => x.startsWith(b.asset + ":"))) {
+            futuresAssetsList.push(tag);
+          }
+        }
+      }
+      if (sumBalUsdt > futuresUSDT) futuresUSDT = sumBalUsdt;
+      if (sumAvailUsdt > futuresAvailableUSDT) futuresAvailableUSDT = sumAvailUsdt;
+      if (futuresUnrealizedPnl === 0 && sumUnPnl !== 0) futuresUnrealizedPnl = sumUnPnl;
+    }
+
+    // --- C. COIN-M Futures Wallet (/dapi/v1/account) ---
+    let coinmFuturesUSDT = 0;
+    const coinmAssetsList = [];
+    if (dapiAccRes.status === "fulfilled" && dapiAccRes.value && typeof dapiAccRes.value === "object") {
+      const dAcc = dapiAccRes.value;
+      if (Array.isArray(dAcc.assets)) {
+        for (const a of dAcc.assets) {
+          const mb = Number(a.marginBalance !== undefined ? a.marginBalance : a.walletBalance || 0);
+          if (mb > 0) {
+            const valU = assetToUsdt(a.asset, mb);
+            coinmFuturesUSDT += valU;
+            coinmAssetsList.push(a.asset + ":" + Number(mb.toFixed(5)) + (valU > 0 ? " ($" + valU.toFixed(2) + ")" : ""));
+          }
+        }
+      }
+      if (Array.isArray(dAcc.positions)) {
+        for (const p of dAcc.positions) {
+          const amt = Number(p && p.positionAmt || 0);
+          if (!p || !p.symbol || Math.abs(amt) === 0) continue;
+          const entry = Number(p.entryPrice || 0);
+          const lev = Math.max(1, Number(p.leverage || 1));
+          futuresPositions.push({
+            symbol: String(p.symbol).toUpperCase(),
+            baseAsset: String(p.symbol).toUpperCase().replace(/USD.*$/, ""),
+            quoteAsset: "USD",
+            market: "coinm-futures",
+            side: amt < 0 ? "SHORT" : "LONG",
+            qty: Math.abs(amt),
+            entryPrice: entry,
+            highestPrice: entry,
+            markPrice: Number(p.markPrice || entry || 0),
+            unrealizedPnl: Number(p.unrealizedProfit || 0),
+            leverage: lev,
+            margin: Number(p.initialMargin || 0),
+            spentQuote: Number(p.initialMargin || 0),
+            reason: "Canlı Binance COIN-M Futures",
+            externalFutures: true,
+          });
+        }
+      }
+    }
+
+    // --- D. Fonlama / Funding Wallet (POST /sapi/v1/asset/get-funding-asset) ---
+    let fundingUSDT = 0;
+    const fundingAssetsList = [];
+    if (fundingRes.status === "fulfilled" && Array.isArray(fundingRes.value)) {
+      for (const item of fundingRes.value) {
+        if (!item || !item.asset) continue;
+        const tot =
+          Number(item.free || 0) +
+          Number(item.locked || 0) +
+          Number(item.freeze || 0) +
+          Number(item.withdrawing || 0);
+        if (!(tot > 0)) continue;
+        const btcVal = Number(item.btcValuation || 0);
+        const valU = btcVal > 0 ? btcVal * btcUsdtRate : assetToUsdt(item.asset, tot);
+        fundingUSDT += valU;
+        fundingAssetsList.push(item.asset + ":" + Number(tot.toFixed(4)) + (valU >= 0.05 ? " ($" + valU.toFixed(2) + ")" : ""));
+      }
+    }
+
+    // --- E. Simple Earn / Birikim Wallet (/sapi/v1/simple-earn/account + flexible/position) ---
+    let earnUSDT = 0;
+    let earnFlexibleUSDT = 0;
+    let earnLockedUSDT = 0;
+    const earnAssetsList = [];
+    if (earnAccRes.status === "fulfilled" && earnAccRes.value && typeof earnAccRes.value === "object") {
+      const eAcc = earnAccRes.value;
+      earnFlexibleUSDT = Number(eAcc.totalFlexibleAmountInUSDT || (Number(eAcc.totalFlexibleAmountInBTC || 0) * btcUsdtRate) || 0);
+      earnLockedUSDT = Number(eAcc.totalLockedInUSDT || (Number(eAcc.totalLockedInBTC || 0) * btcUsdtRate) || 0);
+      earnUSDT = Number(
+        eAcc.totalAmountInUSDT ||
+        (Number(eAcc.totalAmountInBTC || 0) * btcUsdtRate) ||
+        (earnFlexibleUSDT + earnLockedUSDT) ||
+        0
+      );
+    }
+    if (earnFlexRes.status === "fulfilled" && earnFlexRes.value && Array.isArray(earnFlexRes.value.rows)) {
+      let flexSum = 0;
+      for (const r of earnFlexRes.value.rows) {
+        if (!r || !r.asset) continue;
+        const amt = Number(r.totalAmount || 0);
+        if (amt > 0) {
+          const valU = assetToUsdt(r.asset, amt);
+          flexSum += valU;
+          earnAssetsList.push(r.asset + ":" + Number(amt.toFixed(4)));
+        }
+      }
+      if (flexSum > earnUSDT) {
+        earnUSDT = flexSum;
+        earnFlexibleUSDT = Math.max(earnFlexibleUSDT, flexSum);
+      }
+    }
+    if (!(earnUSDT > 0) && ldEarnUSDT > 0) {
+      earnUSDT = ldEarnUSDT;
+      earnFlexibleUSDT = ldEarnUSDT;
+    }
+    if (earnAssetsList.length === 0 && ldEarnAssetsList.length > 0) {
+      earnAssetsList.push(...ldEarnAssetsList);
+    }
+
+    // --- F. Margin Wallet (Cross Margin + Isolated Margin) ---
+    let crossMarginUSDT = 0;
+    let isolatedMarginUSDT = 0;
+    const marginAssetsList = [];
+    if (marginAccRes.status === "fulfilled" && marginAccRes.value && typeof marginAccRes.value === "object") {
+      const mAcc = marginAccRes.value;
+      const netBtc = Number(mAcc.totalNetAssetOfBtc || 0);
+      if (netBtc > 0) crossMarginUSDT = netBtc * btcUsdtRate;
+      if (Array.isArray(mAcc.userAssets)) {
+        let sumMarginU = 0;
+        for (const ua of mAcc.userAssets) {
+          if (!ua || !ua.asset) continue;
+          const net = Number(ua.netAsset !== undefined ? ua.netAsset : (Number(ua.free || 0) + Number(ua.locked || 0)));
+          if (net > 0) {
+            const valU = assetToUsdt(ua.asset, net);
+            sumMarginU += valU;
+            marginAssetsList.push(ua.asset + ":" + Number(net.toFixed(4)));
+          }
+        }
+        if (sumMarginU > crossMarginUSDT) crossMarginUSDT = sumMarginU;
+      }
+    }
+    if (isoMarginRes.status === "fulfilled" && isoMarginRes.value && typeof isoMarginRes.value === "object") {
+      const isoAcc = isoMarginRes.value;
+      const isoBtc = Number(isoAcc.totalNetAssetOfBtc || 0);
+      if (isoBtc > 0) isolatedMarginUSDT = isoBtc * btcUsdtRate;
+    }
+
+    // --- G. Reconcile with Official All-Wallets Overview (/sapi/v1/asset/wallet/balance) ---
+    let optionsUSDT = 0;
+    const applyAllWalletsOverview = (rows, isUsdtQuote) => {
+      if (!Array.isArray(rows)) return;
+      for (const item of rows) {
+        if (!item || !item.walletName) continue;
+        const rawBal = Number(item.balance || 0);
+        if (!(rawBal > 0)) continue;
+        const balUsdt = isUsdtQuote ? rawBal : rawBal * btcUsdtRate;
+        const name = String(item.walletName).toLowerCase();
+        if (name === "spot") {
+          if (balUsdt > spotTotalUSDT) spotTotalUSDT = balUsdt;
+        } else if (name.includes("usd") && name.includes("future")) {
+          if (balUsdt > futuresUSDT) futuresUSDT = balUsdt;
+        } else if (name.includes("coin") && name.includes("future")) {
+          if (balUsdt > coinmFuturesUSDT) coinmFuturesUSDT = balUsdt;
+        } else if (name.includes("funding")) {
+          if (balUsdt > fundingUSDT) fundingUSDT = balUsdt;
+        } else if (name.includes("earn")) {
+          if (balUsdt > earnUSDT) earnUSDT = balUsdt;
+        } else if (name.includes("cross") && name.includes("margin")) {
+          if (balUsdt > crossMarginUSDT) crossMarginUSDT = balUsdt;
+        } else if (name.includes("isolated") && name.includes("margin")) {
+          if (balUsdt > isolatedMarginUSDT) isolatedMarginUSDT = balUsdt;
+        } else if (name.includes("option")) {
+          if (balUsdt > optionsUSDT) optionsUSDT = balUsdt;
+        }
+      }
+    };
+    if (allWalletsUsdtRes.status === "fulfilled" && Array.isArray(allWalletsUsdtRes.value)) {
+      applyAllWalletsOverview(allWalletsUsdtRes.value, true);
+    } else if (allWalletsBtcRes.status === "fulfilled" && Array.isArray(allWalletsBtcRes.value)) {
+      applyAllWalletsOverview(allWalletsBtcRes.value, false);
+    }
+
+    const marginUSDT = Number((crossMarginUSDT + isolatedMarginUSDT).toFixed(2));
+    const totalFuturesUSDT = Number((futuresUSDT + coinmFuturesUSDT).toFixed(2));
+    spotTotalUSDT = Number(spotTotalUSDT.toFixed(2));
+    spotTotalTRY = Number(Math.max(spotTotalTRY, spotTotalUSDT * usdtTryRate).toFixed(2));
+    const totalFuturesTRY = Number((totalFuturesUSDT * usdtTryRate).toFixed(2));
+    const fundingTRY = Number((fundingUSDT * usdtTryRate).toFixed(2));
+    const earnTRY = Number((earnUSDT * usdtTryRate).toFixed(2));
+    const marginTRY = Number((marginUSDT * usdtTryRate).toFixed(2));
+    const totalAllWalletsUSDT = Number(
+      (spotTotalUSDT + totalFuturesUSDT + fundingUSDT + earnUSDT + marginUSDT + optionsUSDT).toFixed(2)
+    );
+    const totalAllWalletsTRY = Number(
+      (spotTotalTRY + (totalFuturesUSDT + fundingUSDT + earnUSDT + marginUSDT + optionsUSDT) * usdtTryRate).toFixed(2)
+    );
+
+    wallet.spotCashTRY = Number(spotCashTRY.toFixed(2));
+    wallet.spotCashUSDT = Number(spotCashUSDT.toFixed(2));
+    wallet.spotCoinsUSDT = Number(spotCoinsUSDT.toFixed(2));
+    wallet.spotCoinsTRY = Number((spotCoinsUSDT * usdtTryRate).toFixed(2));
+    wallet.spotTotalUSDT = spotTotalUSDT;
+    wallet.spotTotalTRY = spotTotalTRY;
+    wallet.spotAssetsText = spotAssetsList.length ? spotAssetsList.join(", ") : "Bakiye 0";
+
+    wallet.futuresUSDT = totalFuturesUSDT;
+    wallet.futuresTRY = totalFuturesTRY;
+    wallet.futuresWalletUSDT = Number(futuresWalletUSDT.toFixed(2));
+    wallet.futuresAvailableUSDT = Number((futuresAvailableUSDT || totalFuturesUSDT).toFixed(2));
+    wallet.futuresUnrealizedPnl = Number(futuresUnrealizedPnl.toFixed(2));
+    wallet.futuresAssetsText = futuresAssetsList.length
+      ? futuresAssetsList.join(", ")
+      : totalFuturesUSDT > 0
+      ? "USDT:" + totalFuturesUSDT.toFixed(2)
+      : "Bakiye 0";
+    wallet.futuresPositions = futuresPositions;
+    wallet.coinmFuturesUSDT = Number(coinmFuturesUSDT.toFixed(2));
+    wallet.coinmFuturesTRY = Number((coinmFuturesUSDT * usdtTryRate).toFixed(2));
+    wallet.coinmAssetsText = coinmAssetsList.length ? coinmAssetsList.join(", ") : "Bakiye 0";
+
+    wallet.fundingUSDT = Number(fundingUSDT.toFixed(2));
+    wallet.fundingTRY = fundingTRY;
+    wallet.fundingAssetsText = fundingAssetsList.length
+      ? fundingAssetsList.join(", ")
+      : fundingUSDT > 0
+      ? "$" + fundingUSDT.toFixed(2)
+      : "Bakiye 0";
+
+    wallet.earnUSDT = Number(earnUSDT.toFixed(2));
+    wallet.earnTRY = earnTRY;
+    wallet.earnFlexibleUSDT = Number(earnFlexibleUSDT.toFixed(2));
+    wallet.earnLockedUSDT = Number(earnLockedUSDT.toFixed(2));
+    wallet.earnAssetsText = earnAssetsList.length
+      ? earnAssetsList.join(", ")
+      : earnUSDT > 0
+      ? "$" + earnUSDT.toFixed(2)
+      : "Bakiye 0";
+
+    wallet.marginUSDT = marginUSDT;
+    wallet.marginTRY = marginTRY;
+    wallet.crossMarginUSDT = Number(crossMarginUSDT.toFixed(2));
+    wallet.isolatedMarginUSDT = Number(isolatedMarginUSDT.toFixed(2));
+    wallet.marginAssetsText = marginAssetsList.length
+      ? marginAssetsList.join(", ")
+      : marginUSDT > 0
+      ? "$" + marginUSDT.toFixed(2)
+      : "Bakiye 0";
+
+    wallet.optionsUSDT = Number(optionsUSDT.toFixed(2));
+    wallet.totalAllWalletsUSDT = totalAllWalletsUSDT;
+    wallet.totalAllWalletsTRY = totalAllWalletsTRY;
+
+    const allParts = [];
+    if (spotAssetsList.length) allParts.push("Spot:[" + spotAssetsList.join(", ") + "]");
+    if (totalFuturesUSDT > 0 || futuresAssetsList.length) {
+      allParts.push("Vadeli(Futures):$" + totalFuturesUSDT.toFixed(2) + (futuresUnrealizedPnl !== 0 ? " (PnL:" + (futuresUnrealizedPnl >= 0 ? "+" : "") + "$" + futuresUnrealizedPnl.toFixed(2) + ")" : ""));
+    }
+    if (fundingUSDT > 0 || fundingAssetsList.length) {
+      allParts.push("Fonlama:$" + fundingUSDT.toFixed(2) + (fundingAssetsList.length ? " [" + fundingAssetsList.join(", ") + "]" : ""));
+    }
+    if (earnUSDT > 0 || earnAssetsList.length) {
+      allParts.push("Earn(Birikim):$" + earnUSDT.toFixed(2) + (earnAssetsList.length ? " [" + earnAssetsList.join(", ") + "]" : ""));
+    }
+    if (marginUSDT > 0 || marginAssetsList.length) {
+      allParts.push("Marjin:$" + marginUSDT.toFixed(2) + (marginAssetsList.length ? " [" + marginAssetsList.join(", ") + "]" : ""));
+    }
+    wallet.allWalletsText = allParts.length ? allParts.join(" • ") : wallet.nonZeroText;
+
+    wallet.walletsBreakdown = [
+      {
+        id: "spot",
+        name: "Spot Cüzdanı",
+        usdt: spotTotalUSDT,
+        tryVal: spotTotalTRY,
+        cashTry: wallet.spotCashTRY,
+        cashUsdt: wallet.spotCashUSDT,
+        coinsUsdt: wallet.spotCoinsUSDT,
+        assetsText: wallet.spotAssetsText,
+        active: spotTotalUSDT > 0 || spotTotalTRY > 0,
+      },
+      {
+        id: "futures",
+        name: "Vadeli İşlemler (USDⓈ-M & COIN-M)",
+        usdt: totalFuturesUSDT,
+        tryVal: totalFuturesTRY,
+        availableUsdt: wallet.futuresAvailableUSDT,
+        unrealizedPnlUsdt: wallet.futuresUnrealizedPnl,
+        coinmUsdt: wallet.coinmFuturesUSDT,
+        openPositionsCount: futuresPositions.length,
+        assetsText: wallet.futuresAssetsText,
+        active: totalFuturesUSDT > 0 || futuresPositions.length > 0,
+      },
+      {
+        id: "funding",
+        name: "Fonlama (Funding / P2P / Pay)",
+        usdt: wallet.fundingUSDT,
+        tryVal: fundingTRY,
+        assetsText: wallet.fundingAssetsText,
+        active: wallet.fundingUSDT > 0,
+      },
+      {
+        id: "earn",
+        name: "Simple Earn (Esnek & Kilitli Birikim)",
+        usdt: wallet.earnUSDT,
+        tryVal: earnTRY,
+        flexibleUsdt: wallet.earnFlexibleUSDT,
+        lockedUsdt: wallet.earnLockedUSDT,
+        assetsText: wallet.earnAssetsText,
+        active: wallet.earnUSDT > 0,
+      },
+      {
+        id: "margin",
+        name: "Marjin (Çapraz & İzole Margin)",
+        usdt: marginUSDT,
+        tryVal: marginTRY,
+        crossUsdt: wallet.crossMarginUSDT,
+        isolatedUsdt: wallet.isolatedMarginUSDT,
+        assetsText: wallet.marginAssetsText,
+        active: marginUSDT > 0,
+      },
+    ];
+    wallet.updatedAt = new Date().toISOString();
+    lastWalletSyncAt = Date.now();
+
+    if (wallet.USDT >= 5.2 || (wallet.TRY < 10.5 && (wallet.futuresAvailableUSDT >= 5.2 || wallet.futuresUSDT >= 5.2))) {
+      state.quoteAsset = "USDT";
+    } else if (wallet.TRY >= 10.5) {
+      state.quoteAsset = "TRY";
+    }
     return wallet;
+  }
+
+  async function ensureWalletSynced(maxAgeMs = 8000) {
+    if (isPaperMode()) return wallet;
+    if (Date.now() - lastWalletSyncAt < maxAgeMs && wallet.updatedAt) {
+      return wallet;
+    }
+    if (walletSyncInFlight) {
+      try {
+        return await walletSyncInFlight;
+      } catch {
+        return wallet;
+      }
+    }
+    walletSyncInFlight = refreshWallet()
+      .catch(() => wallet)
+      .finally(() => {
+        walletSyncInFlight = null;
+      });
+    return await walletSyncInFlight;
   }
 
   function getActiveWatchlist() {
@@ -3967,7 +4587,12 @@ function createTraderService({
 
           const symQuote = sym.endsWith("TRY") ? "TRY" : "USDT";
           if (symQuote !== state.quoteAsset) continue;
-          const freeCash = symQuote === "TRY" ? wallet.TRY : wallet.USDT;
+          const freeCash =
+            symQuote === "TRY"
+              ? wallet.TRY
+              : risk.market === "futures"
+              ? Math.max(Number(wallet.USDT || 0), Number(wallet.futuresAvailableUSDT || wallet.futuresUSDT || 0))
+              : wallet.USDT;
           const minReq = symQuote === "TRY" ? 11 : 5.2;
           if (freeCash < minReq) continue;
 
@@ -4547,8 +5172,52 @@ function createTraderService({
       takeProfitPct: state.takeProfitPct,
       stopLossPct: state.stopLossPct,
       quoteAsset: state.quoteAsset,
-      wallet: { TRY: wallet.TRY, USDT: wallet.USDT, nonZeroText: wallet.nonZeroText },
+      wallet: {
+        TRY: wallet.TRY,
+        USDT: wallet.USDT,
+        freeTRY: wallet.freeTRY || wallet.TRY,
+        freeUSDT: wallet.freeUSDT || wallet.USDT,
+        usdtTryRate: wallet.usdtTryRate || 36.5,
+        spotCashTRY: wallet.spotCashTRY || wallet.TRY,
+        spotCashUSDT: wallet.spotCashUSDT || wallet.USDT,
+        spotCoinsUSDT: wallet.spotCoinsUSDT || 0,
+        spotCoinsTRY: wallet.spotCoinsTRY || 0,
+        spotTotalUSDT: wallet.spotTotalUSDT || wallet.USDT,
+        spotTotalTRY: wallet.spotTotalTRY || wallet.TRY,
+        spotAssetsText: wallet.spotAssetsText || wallet.nonZeroText,
+        futuresUSDT: wallet.futuresUSDT || 0,
+        futuresTRY: wallet.futuresTRY || 0,
+        futuresWalletUSDT: wallet.futuresWalletUSDT || 0,
+        futuresAvailableUSDT: wallet.futuresAvailableUSDT || 0,
+        futuresUnrealizedPnl: wallet.futuresUnrealizedPnl || 0,
+        futuresAssetsText: wallet.futuresAssetsText || "Bakiye 0",
+        futuresPositions: wallet.futuresPositions || [],
+        coinmFuturesUSDT: wallet.coinmFuturesUSDT || 0,
+        coinmFuturesTRY: wallet.coinmFuturesTRY || 0,
+        coinmAssetsText: wallet.coinmAssetsText || "Bakiye 0",
+        fundingUSDT: wallet.fundingUSDT || 0,
+        fundingTRY: wallet.fundingTRY || 0,
+        fundingAssetsText: wallet.fundingAssetsText || "Bakiye 0",
+        earnUSDT: wallet.earnUSDT || 0,
+        earnTRY: wallet.earnTRY || 0,
+        earnFlexibleUSDT: wallet.earnFlexibleUSDT || 0,
+        earnLockedUSDT: wallet.earnLockedUSDT || 0,
+        earnAssetsText: wallet.earnAssetsText || "Bakiye 0",
+        marginUSDT: wallet.marginUSDT || 0,
+        marginTRY: wallet.marginTRY || 0,
+        crossMarginUSDT: wallet.crossMarginUSDT || 0,
+        isolatedMarginUSDT: wallet.isolatedMarginUSDT || 0,
+        marginAssetsText: wallet.marginAssetsText || "Bakiye 0",
+        optionsUSDT: wallet.optionsUSDT || 0,
+        totalAllWalletsUSDT: wallet.totalAllWalletsUSDT || (wallet.USDT + (wallet.futuresUSDT || 0)),
+        totalAllWalletsTRY: wallet.totalAllWalletsTRY || wallet.TRY,
+        nonZeroText: wallet.nonZeroText,
+        allWalletsText: wallet.allWalletsText || wallet.nonZeroText,
+        walletsBreakdown: wallet.walletsBreakdown || [],
+        updatedAt: wallet.updatedAt || null,
+      },
       positions: Object.values(state.positions),
+      futuresPositions: wallet.futuresPositions || [],
       closedTrades: closedList.slice(0, 25),
       liveJournalMetrics,
       stats: state.stats,
@@ -4849,7 +5518,12 @@ function createTraderService({
     let sym = String(rawSym || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (!sym.endsWith("TRY") && !sym.endsWith("USDT")) sym += state.quoteAsset;
     await refreshWallet();
-    const free = sym.endsWith("TRY") ? wallet.TRY : wallet.USDT;
+    const risk = appliedRisk(sym);
+    const free = sym.endsWith("TRY")
+      ? wallet.TRY
+      : risk.market === "futures"
+      ? Math.max(Number(wallet.USDT || 0), Number(wallet.futuresAvailableUSDT || wallet.futuresUSDT || 0))
+      : wallet.USDT;
     const spend = amount ? Math.min(Number(amount), free * 0.98) : free * 0.98;
     return await executeRealBuy(sym, spend, "Manuel Emir");
   }
@@ -5189,8 +5863,9 @@ function createTraderService({
     } catch {}
     const msg =
       `🟢 7/24 Tam Otonom Canlı Binance Emir Modu AKTİF! ` +
-      `| Strateji: ${state.strategyMode.toUpperCase()} | 11D Risk Kalkanı & Kâr Kasası (%50 Kilitli / %50 Bileşik) Devrede ` +
-      `| Kasa: ${wallet.TRY.toFixed(2)} TRY / $${wallet.USDT.toFixed(2)} USDT | Skor: ${state.stats.wins}K / ${state.stats.losses}Z (+${state.stats.netPnl} ${state.quoteAsset})`;
+      `| Strateji: ${state.strategyMode.toUpperCase()} | Tüm Cüzdanlar Toplamı: ₺${(wallet.totalAllWalletsTRY || wallet.TRY || 0).toFixed(2)} ($${(wallet.totalAllWalletsUSDT || wallet.USDT || 0).toFixed(2)}) ` +
+      `[Spot: ₺${(wallet.spotTotalTRY || wallet.TRY || 0).toFixed(2)} / $${(wallet.spotTotalUSDT || wallet.USDT || 0).toFixed(2)} • Vadeli: $${(wallet.futuresUSDT || 0).toFixed(2)} • Fonlama: $${(wallet.fundingUSDT || 0).toFixed(2)} • Earn: $${(wallet.earnUSDT || 0).toFixed(2)} • Marjin: $${(wallet.marginUSDT || 0).toFixed(2)}] ` +
+      `| Skor: ${state.stats.wins}K / ${state.stats.losses}Z (+${state.stats.netPnl} ${state.quoteAsset})`;
     notifyUi("CANLI EMİR MODU AKTİF", msg);
     return {
       ok: true,
@@ -5202,13 +5877,14 @@ function createTraderService({
       message: msg,
       stats: state.stats,
       profitVault: state.profitVault,
-      wallet: { TRY: wallet.TRY, USDT: wallet.USDT },
+      wallet: getStatus().wallet,
     };
   }
 
   return {
     start, stop, tick, getPromptSummary, getFormattedReport, getStatus, getWidgetSnapshot,
     getCredDiagnostics,
+    refreshWallet, ensureWalletSynced,
     manualBuy, manualSell, setAutoTrade, addSymbol, resetPaperAccount,
     refreshCoinPlan,
     setStrategyMode, backtestSymbol, rankOpportunities,

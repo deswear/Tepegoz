@@ -668,6 +668,13 @@ function createRouter(deps) {
         if (!traderService || typeof traderService.getStatus !== "function") {
           throw new HttpError(503, "Trader servisi hazır değil.");
         }
+        if (
+          typeof traderService.isPaperMode === "function" &&
+          !traderService.isPaperMode() &&
+          typeof traderService.ensureWalletSynced === "function"
+        ) {
+          await traderService.ensureWalletSynced(8000);
+        }
         sendJson(res, 200, traderService.getStatus());
       },
       POST: async (req, res) => {
@@ -711,6 +718,13 @@ function createRouter(deps) {
       GET: async (_req, res) => {
         if (!traderService || typeof traderService.getStatus !== "function") {
           throw new HttpError(503, "Trader servisi hazır değil.");
+        }
+        if (
+          typeof traderService.isPaperMode === "function" &&
+          !traderService.isPaperMode() &&
+          typeof traderService.ensureWalletSynced === "function"
+        ) {
+          await traderService.ensureWalletSynced(8000);
         }
         sendJson(res, 200, traderService.getStatus());
       },
