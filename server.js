@@ -49,6 +49,19 @@ function cloneDefaults(arr) {
   return arr.map((item) => ({ ...item, ...(Array.isArray(item.urls) ? { urls: [...item.urls] } : {}), ...(Array.isArray(item.apps) ? { apps: [...item.apps] } : {}) }));
 }
 
+function resolveBindHost(options = {}, env = process.env) {
+  if (typeof options.host === "string" && options.host.trim()) {
+    return options.host.trim();
+  }
+  if (typeof env.ARGUS_HOST === "string" && env.ARGUS_HOST.trim()) {
+    return env.ARGUS_HOST.trim();
+  }
+  if (env.ARGUS_LAN === "1") {
+    return "0.0.0.0";
+  }
+  return "127.0.0.1";
+}
+
 function createApp(options = {}) {
   const baseDir = path.resolve(options.baseDir || __dirname);
   const dataDir = path.resolve(options.dataDir || process.env.ARGUS_DATA_DIR || baseDir);
@@ -57,7 +70,7 @@ function createApp(options = {}) {
   const lockPath = path.resolve(
     options.lockPath || options.lockFile || process.env.ARGUS_LOCK_FILE || path.join(dataDir, ".argus.lock")
   );
-  const host = options.host || "0.0.0.0";
+  const host = resolveBindHost(options, process.env);
   const initialPort =
     options.port !== undefined
       ? Number(options.port)
@@ -69,10 +82,11 @@ function createApp(options = {}) {
   const speechQueue = options.speechQueue || defaultSpeechQueue;
   const automation = options.automation || defaultAutomation;
 
+  const isWindows = process.platform === "win32";
   const enableAutoStart =
     options.enableAutoStart !== undefined
       ? Boolean(options.enableAutoStart)
-      : process.env.ARGUS_NO_AUTOSTART !== "1";
+      : isWindows && process.env.ARGUS_NO_AUTOSTART !== "1";
   const enableBackgroundTimers =
     options.enableBackgroundTimers !== undefined ? Boolean(options.enableBackgroundTimers) : true;
   const enableDesktopShortcut =
@@ -80,7 +94,7 @@ function createApp(options = {}) {
       ? Boolean(options.enableDesktopShortcut)
       : options.ensureShortcut !== undefined
       ? Boolean(options.ensureShortcut)
-      : process.env.ARGUS_DISABLE_SHORTCUT !== "1";
+      : isWindows && process.env.ARGUS_DISABLE_SHORTCUT !== "1";
   const enableInstanceLock =
     options.enableInstanceLock !== undefined
       ? Boolean(options.enableInstanceLock)
@@ -431,8 +445,9 @@ function createApp(options = {}) {
         const tel = systemMonitor.getSystemTelemetry(activePort);
         const notesList = notesService ? notesService.listNotes() : [];
         const activeAlarmsList = alarms.filter((a) => a.enabled);
-        const traderSt = traderService ? traderService.getStatus() : { paperMode: true, wallet: { cashTry: 0 } };
-        const cashVal = String(Math.round(Number(traderSt?.wallet?.cashTry ?? 0)));
+        const traderSt = traderService ? traderService.getStatus() : { paperMode: true, wallet: { TRY: 0 } };
+        const rawCashTry = traderSt?.wallet?.TRY ?? traderSt?.wallet?.cashTry ?? 0;
+        const cashVal = String(Math.round(Number.isFinite(Number(rawCashTry)) ? Number(rawCashTry) : 0));
         const orchestration = await neonOrchestrator.runNeonOrchestration({
           workOrder: {
             job: String(argObj.job || "weekly report").trim(),
@@ -851,7 +866,7 @@ function createApp(options = {}) {
   }
 
   async function start(overridePort) {
-    if (started) return { port: activePort, server };
+    if (started) return { port: activePort, host, server };
     const targetPort = overridePort !== undefined ? Number(overridePort) : initialPort;
 
     if (enableInstanceLock) {
@@ -898,7 +913,7 @@ function createApp(options = {}) {
         server.listen(targetPort, host);
       });
 
-      return { port: activePort, server };
+      return { port: activePort, host, server };
     } catch (err) {
       if (lockAcquired) {
         storage.releaseInstanceLock(lockPath);
@@ -949,6 +964,7 @@ function createApp(options = {}) {
     close: stop,
     shutdown: stop,
     getPort: () => activePort,
+    getHost: () => host,
     getRouter: () => requestHandler,
     getEventBus: () => eventBus,
     getStorage: () => storage,
@@ -1003,9 +1019,13 @@ if (require.main === module) {
     .then((app) => {
       activeApp = app;
       const port = app.getPort();
+      const boundHost = app.getHost();
       const tel = defaultSystemMonitor.getSystemTelemetry(port);
+      const isLoopbackHost = boundHost === "127.0.0.1" || boundHost === "::1" || boundHost === "localhost";
       console.log(
-        `ARGUS v8.0 GERCEK BINANCE OTONOM TRADER aktif: http://localhost:${port} | Mobil Wi-Fi: http://${tel.lanIp}:${port}`
+        isLoopbackHost
+          ? `ARGUS v8.0 GERCEK BINANCE OTONOM TRADER aktif (${boundHost}): http://localhost:${port} (LAN icin ARGUS_LAN=1 veya ARGUS_HOST=0.0.0.0)`
+          : `ARGUS v8.0 GERCEK BINANCE OTONOM TRADER aktif (${boundHost}): http://localhost:${port} | Mobil Wi-Fi: http://${tel.lanIp}:${port}`
       );
     })
     .catch((err) => {
@@ -1022,4 +1042,5 @@ module.exports = {
   createApp,
   createServerInstance: createApp,
   startServer,
+  resolveBindHost,
 };

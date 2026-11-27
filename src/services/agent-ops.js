@@ -22,6 +22,10 @@ const ALLOWED_OPS_COMMANDS = Object.freeze({
   git: { allowedFirstArgs: new Set(["status", "log", "branch", "rev-parse", "diff", "--version"]) },
 });
 
+const GIT_BRANCH_ALLOWED_ARGS = Object.freeze(
+  new Set(["--show-current", "-a", "--all", "-r", "--remotes", "-l", "--list", "-v", "-vv", "--verbose"])
+);
+
 function tokenizeCommand(rawCmd) {
   const tokens = [];
   let current = "";
@@ -89,6 +93,30 @@ function parseSafeCommand(command) {
   if (policy.allowedFirstArgs) {
     if (args.length === 0 || !policy.allowedFirstArgs.has(args[0])) {
       return { ok: false, error: `Guvenlik kilidi: '${bin}' alt komutu izinli degil.` };
+    }
+  }
+  if (bin === "git") {
+    const subcmd = args[0];
+    const subArgs = args.slice(1);
+    if (subcmd === "branch") {
+      for (const arg of subArgs) {
+        if (!GIT_BRANCH_ALLOWED_ARGS.has(arg)) {
+          return {
+            ok: false,
+            error: `Guvenlik kilidi: 'git branch' icin yalnizca salt-okunur bayraklara izin verilir ('${arg}' engellendi).`,
+          };
+        }
+      }
+    }
+    if (subcmd === "diff" || subcmd === "log") {
+      for (const arg of subArgs) {
+        if (/^--output(?:=|$)/i.test(arg)) {
+          return {
+            ok: false,
+            error: `Guvenlik kilidi: 'git ${subcmd}' icin dosya yazma bayragi ('${arg}') engellendi.`,
+          };
+        }
+      }
     }
   }
   return { ok: true, bin, args };
@@ -178,5 +206,5 @@ function createAgentOps({ addAutopilotLog, eventBus }) {
   return { runSafeCommand, checkEndpointHealth };
 }
 
-module.exports = { createAgentOps, BLOCKED_RE, ALLOWED_OPS_COMMANDS, parseSafeCommand };
+module.exports = { createAgentOps, BLOCKED_RE, ALLOWED_OPS_COMMANDS, GIT_BRANCH_ALLOWED_ARGS, parseSafeCommand };
 

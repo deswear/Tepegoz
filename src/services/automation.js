@@ -172,7 +172,13 @@ function readClipboardText() {
   });
 }
 
-function isAutoStartEnabled() {
+function isWindowsPlatform(opts) {
+  if (opts && typeof opts.platform === "string") return opts.platform === "win32";
+  return process.platform === "win32";
+}
+
+function isAutoStartEnabled(opts) {
+  if (!isWindowsPlatform(opts)) return false;
   try {
     return fs.existsSync(STARTUP_CMD_PATH);
   } catch {
@@ -180,7 +186,16 @@ function isAutoStartEnabled() {
   }
 }
 
-function setAutoStart(enable, batPath, logFn) {
+function setAutoStart(enable, batPath, logFn, opts) {
+  if (!isWindowsPlatform(opts)) {
+    return {
+      ok: false,
+      enabled: false,
+      skipped: true,
+      reason: "windows_only",
+      message: "Windows oto-başlatma yalnızca win32 ortamında desteklenir.",
+    };
+  }
   try {
     if (enable) {
       fs.mkdirSync(STARTUP_DIR, { recursive: true });
@@ -194,11 +209,14 @@ function setAutoStart(enable, batPath, logFn) {
       return { ok: true, enabled: false };
     }
   } catch (err) {
-    return { ok: false, enabled: isAutoStartEnabled(), error: err.message };
+    return { ok: false, enabled: isAutoStartEnabled(opts), error: err.message };
   }
 }
 
-function ensureDesktopShortcut(port) {
+function ensureDesktopShortcut(port, opts) {
+  if (!isWindowsPlatform(opts)) {
+    return { ok: false, skipped: true, reason: "windows_only" };
+  }
   try {
     const home = os.homedir();
     const candidateDirs = [
@@ -224,8 +242,9 @@ function ensureDesktopShortcut(port) {
         }
       }
     }
+    return { ok: true, skipped: false };
   } catch {
-    // ignore
+    return { ok: false, skipped: false };
   }
 }
 
