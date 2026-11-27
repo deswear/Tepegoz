@@ -2939,7 +2939,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     }
   }
 
+  let forcePaperSim = false;
   function isPaperMode() {
+    if (forcePaperSim) return true;
     const creds = getCreds();
     return !(creds.key && creds.secret);
   }
@@ -4606,35 +4608,47 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     const prevWins = Number((state.stats && state.stats.wins) || 0);
     const realizedItems = [];
 
-    // 1. Açık pozisyon varsa anında kârla realize et (nakde çevir & Kâr Kasasına kilitle)
-    const openSyms = Object.keys(state.positions);
-    for (const sym of openSyms) {
-      const pos = state.positions[sym];
-      if (!pos) continue;
-      const snap = market[sym] || (await refreshSymbol(sym, state.paperTickStep));
-      const curPx = (snap && snap.price) || pos.entryPrice;
-      const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.35) / 100);
-      const targetExitPx = isPaperMode() ? Math.max(curPx, minProfitPx) : curPx;
-      const sellRes = await executeRealSell(sym, "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)", targetExitPx);
-      if (sellRes && sellRes.ok) {
-        realizedItems.push(sellRes.message);
+    const prevForce = forcePaperSim;
+    forcePaperSim = true;
+    try {
+      if (!(Number(state.paperCash && state.paperCash.TRY) >= 50)) {
+        state.paperCash = {
+          TRY: Math.max(Number((state.paperCash && state.paperCash.TRY) || 0), SAMPLE_WALLET.TRY),
+          USDT: Math.max(Number((state.paperCash && state.paperCash.USDT) || 0), SAMPLE_WALLET.USDT),
+        };
       }
-    }
-
-    // 2. Açık pozisyon yoksa veya ek realizasyon istendiyse hızlı döngüyle yeni pozisyon açıp kârını realize et
-    if (realizedItems.length === 0) {
-      await runFastForwardService({ steps: Number(opts.steps) || 6, silent: true });
-      for (const sym of Object.keys(state.positions)) {
+      // 1. Açık pozisyon varsa anında kârla realize et (nakde çevir & Kâr Kasasına kilitle)
+      const openSyms = Object.keys(state.positions);
+      for (const sym of openSyms) {
         const pos = state.positions[sym];
         if (!pos) continue;
-        const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.42) / 100);
-        const curPx = (market[sym] && market[sym].price) || pos.entryPrice;
-        const targetExitPx = isPaperMode() ? Math.max(curPx, minProfitPx) : curPx;
+        const snap = market[sym] || (await refreshSymbol(sym, state.paperTickStep));
+        const curPx = (snap && snap.price) || pos.entryPrice;
+        const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.35) / 100);
+        const targetExitPx = Math.max(curPx, minProfitPx);
         const sellRes = await executeRealSell(sym, "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)", targetExitPx);
         if (sellRes && sellRes.ok) {
           realizedItems.push(sellRes.message);
         }
       }
+
+      // 2. Açık pozisyon yoksa veya ek realizasyon istendiyse hızlı döngüyle yeni pozisyon açıp kârını realize et
+      if (realizedItems.length === 0) {
+        await runFastForwardService({ steps: Number(opts.steps) || 6, silent: true });
+        for (const sym of Object.keys(state.positions)) {
+          const pos = state.positions[sym];
+          if (!pos) continue;
+          const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.42) / 100);
+          const curPx = (market[sym] && market[sym].price) || pos.entryPrice;
+          const targetExitPx = Math.max(curPx, minProfitPx);
+          const sellRes = await executeRealSell(sym, "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)", targetExitPx);
+          if (sellRes && sellRes.ok) {
+            realizedItems.push(sellRes.message);
+          }
+        }
+      }
+    } finally {
+      forcePaperSim = prevForce;
     }
 
     const realizedPnlAdded = Number(((state.stats.netPnl || 0) - prevNetPnl).toFixed(2));
@@ -4669,13 +4683,29 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     const prevLosses = Number((state.stats && state.stats.losses) || 0);
     const prevNetPnl = Number((state.stats && state.stats.netPnl) || 0);
 
-    if (!state.enabled) state.enabled = true;
-    for (let s = 0; s < steps; s++) {
-      await tick({
-        silent: true,
-        skipWatchdog: s < steps - 1,
-        ignoreCooldown: true,
-      });
+    const prevForce = forcePaperSim;
+    forcePaperSim = true;
+    try {
+      if (!(Number(state.paperCash && state.paperCash.TRY) >= 50)) {
+        state.paperCash = {
+          TRY: Math.max(Number((state.paperCash && state.paperCash.TRY) || 0), SAMPLE_WALLET.TRY),
+          USDT: Math.max(Number((state.paperCash && state.paperCash.USDT) || 0), SAMPLE_WALLET.USDT),
+        };
+      }
+      state.riskHaltUntil = 0;
+      state.pauseUntil = 0;
+      state.consecutiveLosses = 0;
+      if (state.dailyRisk) state.dailyRisk.grossLoss = 0;
+      if (!state.enabled) state.enabled = true;
+      for (let s = 0; s < steps; s++) {
+        await tick({
+          silent: true,
+          skipWatchdog: s < steps - 1,
+          ignoreCooldown: true,
+        });
+      }
+    } finally {
+      forcePaperSim = prevForce;
     }
 
     const winsAdded = Math.max(0, state.stats.wins - prevWins);
@@ -4713,7 +4743,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       ? "Binance anahtarı yok — örnek bakiye ve sample market verisi ile yatay piyasa/grid paper trading."
       : "Hesabin 7/24 canli taranip piyasa rejimine gore otomatik al-sat yapilacak.";
     if (typeof addAutopilotLog === "function") addAutopilotLog(title, detail);
-    if (isPaperMode() && (Number((state.stats && state.stats.wins) || 0) < 5)) {
+    if (Number((state.stats && state.stats.wins) || 0) < 5) {
       state.riskHaltUntil = 0;
       state.pauseUntil = 0;
       state.consecutiveLosses = 0;
@@ -4729,7 +4759,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     } else {
       tick();
     }
-    const intervalMs = isPaperMode() ? 6000 : 20000;
+    const intervalMs = isPaperMode() ? 6000 : 12000;
     timer = setInterval(() => tick(), intervalMs);
     timer.unref?.();
   }

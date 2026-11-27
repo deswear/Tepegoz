@@ -1348,9 +1348,8 @@
         if (!res.ok) return;
         const t = await res.json();
         if (
-          t.paperMode &&
           !indexAutoWarmupDone &&
-          (!t.stats || ((t.stats.wins || 0) === 0 && (t.stats.losses || 0) === 0))
+          (!t.stats || (t.stats.wins || 0) === 0)
         ) {
           indexAutoWarmupDone = true;
           await runTraderFastForward(24, true);

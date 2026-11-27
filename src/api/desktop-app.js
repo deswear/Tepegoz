@@ -743,9 +743,8 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
         isStandaloneOffline = false;
         latestTraderData = t;
         if (
-          t.paperMode &&
           !autoWarmupTriggered &&
-          (!t.stats || ((t.stats.wins || 0) === 0 && (t.stats.losses || 0) === 0))
+          (!t.stats || (t.stats.wins || 0) === 0)
         ) {
           autoWarmupTriggered = true;
           await runFastForward(24, true);
