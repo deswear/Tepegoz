@@ -1,8 +1,10 @@
 const crypto = require("crypto");
+const { sealSecret, unsealSecret } = require("../core/dpapi-vault");
 
 const LOCAL_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const MUTATING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
-const PUBLIC_GET_PATHS = new Set(["/", "/mobile", "/desktop", "/manifest.json", "/sw.js", "/icon.svg", "/api/security"]);
+const PUBLIC_GET_PATHS = new Set(["/", "/mobile", "/desktop", "/widget", "/manifest.json", "/sw.js", "/icon.svg", "/api/security"]);
+const MAX_FAILED_ATTEMPT_ENTRIES = 1000;
 
 function hashPin(pin, salt) {
   return crypto.scryptSync(String(pin), String(salt), 32).toString("hex");
@@ -63,14 +65,16 @@ function extractCredential(req) {
 
 function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {}) {
   const saved = securityFile && storage ? storage.readJson(securityFile, null) : null;
+  const unsealedTokenSecret =
+    typeof saved?.tokenSecret === "string" ? unsealSecret(saved.tokenSecret) : "";
   const state = {
     lanLockEnabled: Boolean(saved?.lanLockEnabled),
     pinHash: typeof saved?.pinHash === "string" ? saved.pinHash : null,
     pinSalt: typeof saved?.pinSalt === "string" ? saved.pinSalt : null,
     requireLocalhostAuth: Boolean(saved?.requireLocalhostAuth),
     tokenSecret:
-      typeof saved?.tokenSecret === "string" && saved.tokenSecret.length >= 32
-        ? saved.tokenSecret
+      unsealedTokenSecret.length >= 32
+        ? unsealedTokenSecret
         : crypto.randomBytes(32).toString("hex"),
   };
 
@@ -83,6 +87,68 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
   if (typeof initialConfig.pin === "string" && initialConfig.pin.trim().length >= 4) {
     state.pinSalt = crypto.randomBytes(16).toString("hex");
     state.pinHash = hashPin(initialConfig.pin.trim(), state.pinSalt);
+  }
+
+  const failedAttempts = new Map();
+  const RATE_LIMIT_WINDOW_MS = Number(initialConfig.rateLimitWindowMs) || 60 * 1000;
+  const RATE_LIMIT_MAX_FAILURES = Number(initialConfig.rateLimitMaxFailures) || 15;
+  const MAX_INTRUSION_ALERTS = 50;
+  const intrusionAlerts = [];
+
+  function clientKey(req) {
+    return String(req?.socket?.remoteAddress || "unknown");
+  }
+
+  function recordIntrusionAlert(req, pathname, reason) {
+    const entry = {
+      ts: new Date().toISOString(),
+      ip: clientKey(req),
+      path: String(pathname || "/").split("?")[0].slice(0, 120),
+      reason: String(reason || "unauthorized").slice(0, 80),
+    };
+    intrusionAlerts.push(entry);
+    if (intrusionAlerts.length > MAX_INTRUSION_ALERTS) {
+      intrusionAlerts.splice(0, intrusionAlerts.length - MAX_INTRUSION_ALERTS);
+    }
+    return entry;
+  }
+
+  function isRateLimited(req) {
+    const key = clientKey(req);
+    const now = Date.now();
+    const rec = failedAttempts.get(key);
+    if (!rec) return false;
+    if (now - rec.windowStart > RATE_LIMIT_WINDOW_MS) {
+      failedAttempts.delete(key);
+      return false;
+    }
+    return rec.count >= RATE_LIMIT_MAX_FAILURES;
+  }
+
+  function recordAuthFailure(req, pathname = "/", reason = "unauthorized") {
+    const key = clientKey(req);
+    const now = Date.now();
+    const rec = failedAttempts.get(key);
+    if (!rec || now - rec.windowStart > RATE_LIMIT_WINDOW_MS) {
+      if (!rec && failedAttempts.size >= MAX_FAILED_ATTEMPT_ENTRIES) {
+        for (const [k, v] of failedAttempts.entries()) {
+          if (now - v.windowStart > RATE_LIMIT_WINDOW_MS) failedAttempts.delete(k);
+        }
+        while (failedAttempts.size >= MAX_FAILED_ATTEMPT_ENTRIES) {
+          const oldest = failedAttempts.keys().next().value;
+          if (oldest === undefined) break;
+          failedAttempts.delete(oldest);
+        }
+      }
+      failedAttempts.set(key, { windowStart: now, count: 1 });
+    } else {
+      rec.count += 1;
+    }
+    recordIntrusionAlert(req, pathname, reason);
+  }
+
+  function clearAuthFailures(req) {
+    failedAttempts.delete(clientKey(req));
   }
 
   function verifyPin(pin) {
@@ -162,10 +228,22 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
       return { ok: true };
     }
 
+    if (isRateLimited(req)) {
+      recordIntrusionAlert(req, pathname, "rate_limited");
+      return {
+        ok: false,
+        status: 429,
+        error: "Çok fazla hatalı doğrulama denemesi. Lütfen 1 dakika bekleyin.",
+        requiresPin: true,
+      };
+    }
+
     if (isCredentialValid(req)) {
+      clearAuthFailures(req);
       return { ok: true };
     }
 
+    recordAuthFailure(req, pathname, "invalid_credential");
     return {
       ok: false,
       status: 401,
@@ -181,7 +259,7 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
         pinHash: state.pinHash,
         pinSalt: state.pinSalt,
         requireLocalhostAuth: state.requireLocalhostAuth,
-        tokenSecret: state.tokenSecret,
+        tokenSecret: sealSecret(state.tokenSecret),
       });
     }
   }
@@ -193,6 +271,8 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
       hasPin: Boolean(state.pinHash),
       requireLocalhostAuth: state.requireLocalhostAuth,
       isLocalClient: isLocalRequest(req),
+      rateLimited: isRateLimited(req),
+      intrusionAlertCount: intrusionAlerts.length,
     };
   }
 
@@ -207,6 +287,17 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
         : "";
 
     if (action === "verify") {
+      if (isRateLimited(req)) {
+        recordIntrusionAlert(req, "/api/security", "rate_limited_verify");
+        return {
+          status: 429,
+          body: {
+            ok: false,
+            error: "Çok fazla hatalı PIN denemesi. Lütfen 1 dakika bekleyin.",
+            requiresPin: true,
+          },
+        };
+      }
       if (!state.pinHash) {
         return {
           status: 400,
@@ -215,11 +306,13 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
       }
       const candidatePin = typeof body.pin === "string" ? body.pin.trim() : "";
       if (!verifyPin(candidatePin)) {
+        recordAuthFailure(req, "/api/security", "invalid_pin");
         return {
           status: 401,
           body: { ok: false, error: "Geçersiz PIN.", requiresPin: true },
         };
       }
+      clearAuthFailures(req);
       return {
         status: 200,
         body: {
@@ -318,6 +411,8 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
     verifyPin,
     verifyToken,
     issueToken,
+    isRateLimited,
+    getIntrusionAlerts: () => [...intrusionAlerts],
   };
 }
 

@@ -40,3 +40,5 @@ setup-v7.js
 patch-live.js
 fix-v7.js
 bt_1h_trend.js.txt
+__pycache__/
+*.pyc

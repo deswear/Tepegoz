@@ -101,6 +101,9 @@ function createAiBrain({
       ? fetchFn
       : globalThis.fetch;
 
+  const loadedAiCfg = require("../core/dpapi-vault").unsealConfigSecrets(
+    readJson(AI_CONFIG_FILE, {})
+  );
   let aiConfig = {
     provider: "auto_cloud",
     geminiApiKey: process.env.GEMINI_API_KEY || "",
@@ -114,7 +117,7 @@ function createAiBrain({
     enableOllamaFallback: process.env.ARGUS_OLLAMA_FALLBACK === "1",
     personaStyle: "senin_tarzin",
     customPersona: "",
-    ...readJson(AI_CONFIG_FILE, {}),
+    ...loadedAiCfg,
   };
   aiConfig.grokModel = sanitizeModelName(aiConfig.grokModel, DEFAULT_GROK_MODEL);
   aiConfig.geminiModel = sanitizeModelName(aiConfig.geminiModel, DEFAULT_GEMINI_MODEL);
@@ -160,7 +163,8 @@ function createAiBrain({
   const providerLastErrors = new Map();
 
   function saveAiConfig() {
-    writeJsonAtomic(AI_CONFIG_FILE, aiConfig);
+    const { sealConfigSecrets } = require("../core/dpapi-vault");
+    writeJsonAtomic(AI_CONFIG_FILE, sealConfigSecrets(aiConfig));
   }
 
   function saveTwinProfile() {

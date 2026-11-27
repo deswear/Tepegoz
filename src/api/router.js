@@ -1,8 +1,18 @@
+const crypto = require("crypto");
 const agentReachKb = require("../ai/agent-reach-kb");
 const neonOrchestrator = require("../ai/neon-orchestrator");
 const { DEFAULT_GROK_MODEL, DEFAULT_GEMINI_MODEL, MODEL_NAME_RE } = require("../ai/brain");
 const mobilePwa = require("./mobile-pwa");
 const desktopApp = require("./desktop-app");
+const widgetView = require("./widget-view");
+
+const BASELINE_SECURITY_HEADERS = Object.freeze({
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+});
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const VALID_AI_PROVIDERS = new Set(["auto_cloud", "grok", "groq", "gemini", "ollama", "local"]);
@@ -109,13 +119,84 @@ class HttpError extends Error {
   }
 }
 
-function sendHtml(res, html) {
+function sha256CspToken(text) {
+  const digest = crypto.createHash("sha256").update(String(text || ""), "utf8").digest("base64");
+  return `'sha256-${digest}'`;
+}
+
+function decodeBasicHtmlEntities(str) {
+  return String(str || "").replace(
+    /&(quot|#0*34|#x0*22|#0*39|#x0*27|apos|lt|#0*60|#x0*3c|gt|#0*62|#x0*3e|amp|#0*38|#x0*26);/gi,
+    (match, entity) => {
+      const lower = entity.toLowerCase();
+      if (lower === "quot" || /^#0*34$/.test(lower) || /^#x0*22$/.test(lower)) return '"';
+      if (lower === "apos" || /^#0*39$/.test(lower) || /^#x0*27$/.test(lower)) return "'";
+      if (lower === "lt" || /^#0*60$/.test(lower) || /^#x0*3c$/.test(lower)) return "<";
+      if (lower === "gt" || /^#0*62$/.test(lower) || /^#x0*3e$/.test(lower)) return ">";
+      if (lower === "amp" || /^#0*38$/.test(lower) || /^#x0*26$/.test(lower)) return "&";
+      return match;
+    }
+  );
+}
+
+function buildHtmlCsp(html) {
+  const source = (Buffer.isBuffer(html) ? html.toString("utf8") : String(html || "")).replace(/\r\n?/g, "\n");
+  const scriptHashes = [];
+  const scriptHashSet = new Set();
+  const handlerHashes = [];
+  const handlerHashSet = new Set();
+
+  const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+  let match;
+  while ((match = scriptRe.exec(source)) !== null) {
+    const attrs = match[1] || "";
+    if (/\bsrc\s*=/i.test(attrs)) continue;
+    const token = sha256CspToken(match[2] || "");
+    if (!scriptHashSet.has(token)) {
+      scriptHashSet.add(token);
+      scriptHashes.push(token);
+    }
+  }
+
+  const strippedForHandlers = source.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "");
+  const handlerRe = /\bon[a-z]+\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+  while ((match = handlerRe.exec(strippedForHandlers)) !== null) {
+    const rawVal = match[1] !== undefined ? match[1] : match[2] || "";
+    const token = sha256CspToken(decodeBasicHtmlEntities(rawVal));
+    if (!handlerHashSet.has(token)) {
+      handlerHashSet.add(token);
+      handlerHashes.push(token);
+    }
+  }
+
+  const scriptSrcParts = ["'self'", ...scriptHashes];
+  if (handlerHashes.length > 0) {
+    scriptSrcParts.push("'unsafe-hashes'", ...handlerHashes);
+  }
+
+  return [
+    "default-src 'self'",
+    `script-src ${scriptSrcParts.join(" ")}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+function sendHtml(res, html, cspHeader) {
   if (res.writableEnded || res.destroyed) return;
   const buf = Buffer.isBuffer(html) ? html : Buffer.from(String(html || ""), "utf8");
   res.writeHead(200, {
+    ...BASELINE_SECURITY_HEADERS,
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": buf.length,
     "Cache-Control": "no-cache",
+    "Content-Security-Policy": cspHeader || buildHtmlCsp(buf),
   });
   res.end(buf);
 }
@@ -123,6 +204,7 @@ function sendHtml(res, html) {
 function sendJson(res, status, data, extraHeaders = {}) {
   if (res.writableEnded || res.destroyed) return;
   res.writeHead(status, {
+    ...BASELINE_SECURITY_HEADERS,
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     ...extraHeaders,
@@ -238,15 +320,39 @@ function createRouter(deps) {
     batPath,
   } = deps;
 
+  const mobileCsp = buildHtmlCsp(mobilePwa.MOBILE_APP_HTML);
+  const widgetCsp = buildHtmlCsp(widgetView.WIDGET_HTML);
+  let cachedIndexBuf = null;
+  let cachedIndexCsp = null;
+
   const routes = {
     "/": {
       GET: async (_req, res) => {
+        if (typeof staticCache.getAsset === "function") {
+          const asset = await staticCache.getAsset();
+          if (!asset) {
+            res.writeHead(500, { ...BASELINE_SECURITY_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+            res.end("index.html bulunamadi");
+            return;
+          }
+          if (asset !== cachedIndexBuf) {
+            cachedIndexBuf = asset;
+            cachedIndexCsp = buildHtmlCsp(asset);
+          }
+          sendHtml(res, asset, cachedIndexCsp);
+          return;
+        }
         await staticCache.serve(res);
       },
     },
     "/mobile": {
       GET: async (_req, res) => {
-        sendHtml(res, mobilePwa.MOBILE_APP_HTML);
+        sendHtml(res, mobilePwa.MOBILE_APP_HTML, mobileCsp);
+      },
+    },
+    "/widget": {
+      GET: async (_req, res) => {
+        sendHtml(res, widgetView.WIDGET_HTML, widgetCsp);
       },
     },
     "/desktop": {
@@ -586,6 +692,14 @@ function createRouter(deps) {
         else if (action === "report") result = { ok: true, message: traderService.getFormattedReport(), sampleData: traderService.isPaperMode() };
         else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|tournament|optimize|walk_forward|monte_carlo|watchdog|fast_forward|realize_profit|report).");
         sendJson(res, 200, result);
+      },
+    },
+    "/api/trader/widget": {
+      GET: async (_req, res) => {
+        if (!traderService || typeof traderService.getWidgetSnapshot !== "function") {
+          throw new HttpError(503, "Trader widget servisi hazır değil.");
+        }
+        sendJson(res, 200, traderService.getWidgetSnapshot());
       },
     },
     "/api/ops/health": {
@@ -1103,6 +1217,9 @@ module.exports = {
   createRouter,
   readJsonBody,
   sendJson,
+  sendHtml,
+  buildHtmlCsp,
+  BASELINE_SECURITY_HEADERS,
   HttpError,
   MAX_JSON_BODY_BYTES,
   VALID_RUN_ACTIONS,
