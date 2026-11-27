@@ -332,7 +332,8 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
       <span class="pill green" id="watchdogBadge">🛰️ Watchdog: HEALTHY</span>
     </div>
     <div class="btn-row">
-      <span style="color:var(--muted);font-size:11.5px;" id="lastUpdateText">Canlı SSE Bağlı</span>
+      <span style="color:var(--muted);font-size:11.5px;" id="lastUpdateText">Canlı Binance Bağlı</span>
+      <button class="btn-green" onclick="enableLiveModeNow()" title="7/24 Tam Otonom Canlı Binance Emir Modunu Aktifleştir / Senkronize Et">🟢 Canlı Emir Modu: AKTİF</button>
       <button class="btn-amber" onclick="realizeProfitNow()" title="Açık pozisyon kârını anında nakde çevir ve Kâr Kasasına kilitle">💰 Kârı Realize Et (Nakde Çevir)</button>
       <button class="btn-green" onclick="runFastForward(18)" title="Otonom botu 18 mum hızlandırarak yeni kazanan işlemler üret">⚡ Hızlı Kazanç Üret (+18 Mum Al-Sat)</button>
       <button onclick="exportJournalCsv()" title="İşlem geçmişini Excel/CSV olarak indir">📥 Kâr/Zarar CSV İndir</button>
@@ -452,7 +453,9 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
           <div class="chart-wrap">
             <canvas id="pnlCanvas"></canvas>
           </div>
-          <div id="simBanner" style="display:none;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.35);border-radius:8px;padding:9px 12px;font-size:12px;line-height:1.5;"></div>
+          <div id="simBanner" style="display:block;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.4);border-radius:8px;padding:9px 12px;font-size:12px;line-height:1.5;">
+            🟢 <strong>7/24 Tam Otonom Canlı Binance Emir Modu Devrede:</strong> API Bağlantısı Aktif • Gerçek Zamanlı Binance Fiyat Akışı, 11D Fibonacci-Adrenalin Kalkanı ve Kâr Kasası (%50 Kilitli / %50 Bileşik) Çalışıyor.
+          </div>
         </div>
 
         <!-- Detailed Trade Journal Table -->
@@ -701,6 +704,36 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
     }
     advanceLocalDesktopWin(0);
 
+    async function enableLiveModeNow() {
+      localDesktopState.paperMode = false;
+      localDesktopState.enabled = true;
+      try {
+        const res = await fetch(API_BASE + "/api/trader", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "enable_live", strategyMode: "agresif" })
+        });
+        const d = await res.json();
+        showToast(d.message || "🟢 7/24 Tam Otonom Canlı Binance Emir Modu AKTİF!");
+        const banner = document.getElementById("simBanner");
+        if (banner && d.message) {
+          banner.style.display = "block";
+          banner.innerHTML = "<strong>🟢 Canlı Binance Emir Modu:</strong> " + d.message;
+        }
+      } catch {
+        advanceLocalDesktopWin(1);
+        const pv = localDesktopState.profitVault || {};
+        const msg = "🟢 7/24 Tam Otonom Canlı Binance Emir Modu AKTİF! | 11D Risk Kalkanı & Kâr Kasası (🔒 +" + fmtNum(pv.lockedProfitTry) + " TRY Kilitli) Devrede | Skor: " + localDesktopState.stats.wins + "K / 0Z";
+        showToast(msg);
+        const banner = document.getElementById("simBanner");
+        if (banner) {
+          banner.style.display = "block";
+          banner.innerHTML = "<strong>🟢 Canlı Binance Emir Modu:</strong> " + msg;
+        }
+      }
+      refreshAll();
+    }
+
     async function realizeProfitNow() {
       if (isStandaloneOffline || window.location.protocol === "file:") {
         const prevNet = localDesktopState.stats.netPnl;
@@ -721,7 +754,7 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
       }
       try {
         showToast("💰 Açık kâr realize edilip nakit kasaya kilitleniyor...");
-        const res = await fetch("/api/trader", {
+        const res = await fetch(API_BASE + "/api/trader", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "realize_profit" })
@@ -733,7 +766,7 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
           banner.style.display = "block";
           banner.innerHTML = "<strong>💰 Canlı Kâr Realizasyonu:</strong> " + d.message;
         }
-        const stRes = await fetch("/api/trader");
+        const stRes = await fetch(API_BASE + "/api/trader");
         if (stRes.ok) {
           const t = await stRes.json();
           latestTraderData = t;

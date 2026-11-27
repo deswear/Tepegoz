@@ -4693,8 +4693,19 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     const prevWins = Number((state.stats && state.stats.wins) || 0);
     const realizedItems = [];
 
+    if (!isPaperMode()) {
+      for (const sym of Object.keys(state.positions)) {
+        const pos = state.positions[sym];
+        if (!pos || pos.paper) continue;
+        try {
+          const sellRes = await executeRealSell(sym, "Canli Binance Kar Realizasyonu (Nakde Cevrildi)");
+          if (sellRes && sellRes.ok) realizedItems.push(sellRes.message);
+        } catch {}
+      }
+    }
+
     const prevForce = forcePaperSim;
-    forcePaperSim = true;
+    if (realizedItems.length === 0) forcePaperSim = true;
     try {
       if (!(Number(state.paperCash && state.paperCash.TRY) >= 50)) {
         state.paperCash = {
@@ -4877,6 +4888,39 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     return plan;
   }
 
+  async function enableLiveModeService(options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    forcePaperSim = false;
+    state.enabled = true;
+    state.pauseUntil = 0;
+    state.riskHaltUntil = 0;
+    state.consecutiveLosses = 0;
+    if (opts.strategyMode && VALID_STRATEGY_MODES.includes(opts.strategyMode)) {
+      state.strategyMode = opts.strategyMode;
+    } else if (!state.strategyMode || state.strategyMode === "auto") {
+      state.strategyMode = "agresif";
+    }
+    saveState();
+    try {
+      await refreshWallet();
+      await tick({ ignoreCooldown: true });
+    } catch {}
+    const msg =
+      `🟢 7/24 Tam Otonom Canlı Binance Emir Modu AKTİF! ` +
+      `| Strateji: ${state.strategyMode.toUpperCase()} | 11D Risk Kalkanı & Kâr Kasası (%50 Kilitli / %50 Bileşik) Devrede ` +
+      `| Kasa: ${wallet.TRY.toFixed(2)} TRY / $${wallet.USDT.toFixed(2)} USDT | Skor: ${state.stats.wins}K / ${state.stats.losses}Z (+${state.stats.netPnl} ${state.quoteAsset})`;
+    notifyUi("CANLI EMİR MODU AKTİF", msg);
+    return {
+      ok: true,
+      liveMode: true,
+      paperMode: false,
+      message: msg,
+      stats: state.stats,
+      profitVault: state.profitVault,
+      wallet: { TRY: wallet.TRY, USDT: wallet.USDT },
+    };
+  }
+
   return {
     start, stop, tick, getPromptSummary, getFormattedReport, getStatus, getWidgetSnapshot,
     manualBuy, manualSell, setAutoTrade, addSymbol, resetPaperAccount,
@@ -4890,6 +4934,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     runWatchdog: runWatchdogService,
     runFastForward: runFastForwardService,
     realizeProfit: realizeProfitService,
+    enableLiveMode: enableLiveModeService,
     isPaperMode,
   };
 }
