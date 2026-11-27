@@ -1,0 +1,235 @@
+"use strict";
+
+const WIDGET_HTML = `<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ARGUS Kâr</title>
+<style>
+  :root {
+    --bg: #0f141b;
+    --panel: #131a24;
+    --border: #223041;
+    --ink: #eef4fb;
+    --muted: #8b9bb0;
+    --green: #38d989;
+    --red: #ff6b6b;
+    --amber: #f5b942;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 8px;
+  }
+  .card {
+    width: 100%;
+    max-width: 340px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: #0c1117;
+    border-bottom: 1px solid #1c2735;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .brand { display: flex; align-items: center; gap: 7px; }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 8px rgba(56, 217, 137, 0.7);
+  }
+  .dot.offline { background: var(--red); box-shadow: none; }
+  .actions { display: flex; gap: 6px; }
+  .btn {
+    background: transparent;
+    border: 1px solid #263447;
+    color: var(--muted);
+    border-radius: 4px;
+    padding: 1px 7px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .btn:hover { color: var(--ink); border-color: #466080; }
+  .body { padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .equity { font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
+  .sub { font-size: 12px; color: var(--muted); }
+  .today { font-size: 15px; font-weight: 700; margin-top: 4px; }
+  .pos { color: var(--green); }
+  .neg { color: var(--red); }
+  .neu { color: var(--muted); }
+  .breakdown { font-size: 12px; }
+  .counts { font-size: 12px; color: var(--amber); margin-bottom: 4px; }
+  .positions {
+    border-top: 1px solid #1e2a38;
+    padding-top: 8px;
+    margin-top: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 12px;
+  }
+  .pos-row {
+    display: grid;
+    grid-template-columns: 1.35fr 0.65fr 0.9fr 0.9fr;
+    gap: 4px;
+    align-items: center;
+  }
+  .pos-row .r { text-align: right; }
+  .foot {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid #1a2431;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .collapsed .details { display: none; }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="bar">
+    <div class="brand">
+      <span class="dot" id="dot"></span>
+      <span>ARGUS Kâr</span>
+    </div>
+    <div class="actions">
+      <button class="btn" id="btnRefresh" type="button" title="Yenile">↻</button>
+      <button class="btn" id="btnCompact" type="button" title="Küçült">—</button>
+    </div>
+  </div>
+  <div class="body">
+    <div class="equity" id="equity">Kasa --</div>
+    <div class="sub" id="peak">Zirve -- • Düşüş %0.00</div>
+    <div class="details">
+      <div class="today neu" id="today">Bugün: $0.000</div>
+      <div class="breakdown sub" id="breakdown">Gerçekleşen $0.000 • Açık $0.000</div>
+      <div class="counts" id="counts">Kapanan 0 • kazanan 0</div>
+      <div class="positions" id="positions">
+        <div class="sub">Açık pozisyon yok</div>
+      </div>
+      <div class="foot" id="foot">Veri --:--:-- • yenileme --:--:-- • bağlanıyor</div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  const card = document.getElementById("card");
+  const dot = document.getElementById("dot");
+  const elEquity = document.getElementById("equity");
+  const elPeak = document.getElementById("peak");
+  const elToday = document.getElementById("today");
+  const elBreakdown = document.getElementById("breakdown");
+  const elCounts = document.getElementById("counts");
+  const elPositions = document.getElementById("positions");
+  const elFoot = document.getElementById("foot");
+  const btnRefresh = document.getElementById("btnRefresh");
+  const btnCompact = document.getElementById("btnCompact");
+
+  function fmtSigned(val, sym, digits) {
+    const n = Number(val) || 0;
+    const sign = n > 0 ? "+" : n < 0 ? "-" : "";
+    return sign + sym + Math.abs(n).toFixed(digits);
+  }
+  function fmtPct(val) {
+    const n = Number(val) || 0;
+    const sign = n > 0 ? "+" : n < 0 ? "-" : "";
+    return sign + Math.abs(n).toFixed(2) + "%";
+  }
+  function clsFor(val) {
+    const n = Number(val) || 0;
+    return n > 0 ? "pos" : n < 0 ? "neg" : "neu";
+  }
+  function render(d) {
+    const sym = d.currencySymbol || "$";
+    dot.className = "dot";
+    elEquity.textContent = "Kasa " + sym + Number(d.equity || 0).toFixed(2);
+    elPeak.textContent =
+      "Zirve " + sym + Number(d.peakEquity || 0).toFixed(2) +
+      " • Düşüş %" + Number(d.drawdownPct || 0).toFixed(2);
+    elToday.className = "today " + clsFor(d.todayPnl);
+    elToday.textContent = "Bugün: " + fmtSigned(d.todayPnl, sym, 3);
+    elBreakdown.textContent =
+      "Gerçekleşen " + fmtSigned(d.realizedPnl, sym, 3) +
+      " • Açık " + fmtSigned(d.unrealizedPnl, sym, 3);
+    elCounts.textContent =
+      "Kapanan " + Number(d.closedCount || 0) +
+      " • kazanan " + Number(d.winningCount || 0);
+
+    elPositions.replaceChildren();
+    const list = Array.isArray(d.positions) ? d.positions : [];
+    if (list.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "sub";
+      empty.textContent = "Açık pozisyon yok";
+      elPositions.appendChild(empty);
+    } else {
+      for (const p of list.slice(0, 8)) {
+        const row = document.createElement("div");
+        row.className = "pos-row";
+        const c1 = document.createElement("span");
+        c1.textContent = String(p.symbol || "");
+        const c2 = document.createElement("span");
+        c2.className = "neu";
+        c2.textContent = String(p.badge || "L");
+        const c3 = document.createElement("span");
+        c3.className = "r " + clsFor(p.pnlUsd);
+        c3.textContent = fmtSigned(p.pnlUsd, sym, 2);
+        const c4 = document.createElement("span");
+        c4.className = "r " + clsFor(p.pnlPct);
+        c4.textContent = fmtPct(p.pnlPct);
+        row.append(c1, c2, c3, c4);
+        elPositions.appendChild(row);
+      }
+    }
+    elFoot.textContent =
+      "Veri " + (d.dataTime || "--:--:--") +
+      " • yenileme " + (d.refreshedAt || "--:--:--") +
+      " • " + (d.priceSource || "canlı fiyat");
+  }
+
+  async function refresh() {
+    try {
+      const headers = {};
+      const savedToken = localStorage.getItem("argus_lan_token") || "";
+      if (savedToken) headers["X-Argus-Token"] = savedToken;
+      const res = await fetch("/api/trader/widget", { headers, cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      render(data);
+    } catch (err) {
+      dot.className = "dot offline";
+      elFoot.textContent = "Bağlantı bekleniyor (" + (err && err.message ? err.message : "hata") + ")";
+    }
+  }
+
+  btnRefresh.addEventListener("click", refresh);
+  btnCompact.addEventListener("click", function () {
+    card.classList.toggle("collapsed");
+  });
+
+  refresh();
+  setInterval(refresh, 5000);
+})();
+</script>
+</body>
+</html>`;
+
+module.exports = { WIDGET_HTML };

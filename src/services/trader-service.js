@@ -2215,13 +2215,20 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   let usingSampleMarket = false;
 
   function getCreds() {
-    // Sunucuda anahtarlar ortam değişkeninden gelir; yerelde ai-config.json kullanılır.
+    // Sunucuda anahtarlar ortam değişkeninden gelir; yerelde ai-config.json (DPAPI kasalı) kullanılır.
+    const { unsealSecret } = require("../core/dpapi-vault");
     if (process.env.BINANCE_API_KEY && process.env.BINANCE_API_SECRET) {
-      return { key: process.env.BINANCE_API_KEY.trim(), secret: process.env.BINANCE_API_SECRET.trim() };
+      return {
+        key: unsealSecret(process.env.BINANCE_API_KEY.trim()).trim(),
+        secret: unsealSecret(process.env.BINANCE_API_SECRET.trim()).trim(),
+      };
     }
     try {
       const c = JSON.parse(fs.readFileSync(AI_CFG_FILE, "utf8").replace(/^\uFEFF/, ""));
-      return { key: (c.binanceApiKey || "").trim(), secret: (c.binanceApiSecret || "").trim() };
+      return {
+        key: unsealSecret(String(c.binanceApiKey || "")).trim(),
+        secret: unsealSecret(String(c.binanceApiSecret || "")).trim(),
+      };
     } catch {
       return { key: "", secret: "" };
     }
@@ -3205,6 +3212,133 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     };
   }
 
+  function formatClock(dateObj) {
+    const d = dateObj instanceof Date && !Number.isNaN(dateObj.getTime()) ? dateObj : new Date();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    const ss = String(d.getSeconds()).padStart(2, "0");
+    return `${hh}:${mm}:${ss}`;
+  }
+
+  function getWidgetSnapshot() {
+    if (isPaperMode() && wallet.TRY === 0 && wallet.USDT === 0) {
+      wallet.TRY = Number(state.paperCash.TRY || 0);
+      wallet.USDT = Number(state.paperCash.USDT || 0);
+    }
+    ensureMarketPreviewLoaded();
+    const now = new Date();
+    const todayKey = now.toISOString().slice(0, 10);
+
+    let unrealizedPnl = 0;
+    const widgetPositions = [];
+    let latestMarketTs = 0;
+
+    for (const rawPos of Object.values(state.positions || {})) {
+      if (!rawPos || !rawPos.symbol) continue;
+      const sym = String(rawPos.symbol).toUpperCase();
+      const snap = market[sym];
+      const entry = Number(rawPos.entryPrice || rawPos.avgPrice || 0);
+      const mark = Number(snap?.price || rawPos.markPrice || entry || 0);
+      if (snap?.updatedAt) {
+        const ts = Date.parse(snap.updatedAt);
+        if (Number.isFinite(ts) && ts > latestMarketTs) latestMarketTs = ts;
+      }
+      const qty = Number(rawPos.qty || rawPos.quantity || 0);
+      const leverage = Math.max(1, Math.round(Number(rawPos.leverage) || 1));
+      const sideRaw = String(rawPos.side || "LONG").toUpperCase();
+      const isShort = sideRaw === "SHORT" || sideRaw === "SELL" || sideRaw === "S";
+      const sideLetter = isShort ? "S" : "L";
+      const badge = leverage > 1 ? `${sideLetter}${leverage}x` : sideLetter;
+      const notional =
+        Number(rawPos.margin || rawPos.spentQuote || 0) * leverage ||
+        (qty > 0 && entry > 0 ? qty * entry : 0);
+      const margin = Number(rawPos.margin || rawPos.spentQuote || (notional / leverage) || 0);
+      let pnlUsd = 0;
+      let pnlPct = 0;
+      if (entry > 0 && mark > 0) {
+        const priceMove = isShort ? (entry - mark) / entry : (mark - entry) / entry;
+        pnlUsd = Number((notional * priceMove).toFixed(4));
+        pnlPct = Number((priceMove * leverage * 100).toFixed(2));
+      } else if (Number.isFinite(Number(rawPos.unrealizedPnl))) {
+        pnlUsd = Number(rawPos.unrealizedPnl);
+        pnlPct = margin > 0 ? Number(((pnlUsd / margin) * 100).toFixed(2)) : 0;
+      }
+      unrealizedPnl += pnlUsd;
+      widgetPositions.push({
+        symbol: sym,
+        side: isShort ? "SHORT" : "LONG",
+        leverage,
+        badge,
+        qty: Number(qty.toFixed(6)),
+        entryPrice: Number(entry.toFixed(6)),
+        markPrice: Number(mark.toFixed(6)),
+        pnlUsd: Number(pnlUsd.toFixed(3)),
+        pnlPct,
+      });
+    }
+
+    const useUsd =
+      widgetPositions.some((p) => p.symbol.endsWith("USDT") || p.symbol.endsWith("USD")) ||
+      state.quoteAsset === "USDT" ||
+      Number(wallet.USDT || state.paperCash.USDT || 0) > 0;
+    const baseCash = useUsd
+      ? Number(wallet.USDT || state.paperCash.USDT || 0) + Number(wallet.futuresUSDT || 0)
+      : Number(wallet.TRY || state.paperCash.TRY || 0);
+    let lockedMargin = 0;
+    for (const rawPos of Object.values(state.positions || {})) {
+      lockedMargin += Number(rawPos?.margin || rawPos?.spentQuote || 0);
+    }
+    const equity = Number(Math.max(0, baseCash + (isPaperMode() ? lockedMargin : 0) + unrealizedPnl).toFixed(2));
+
+    const prevPeak = Number(state.peakEquity || 0);
+    const peakEquity = Number(Math.max(prevPeak, equity).toFixed(2));
+    if (peakEquity > prevPeak) {
+      state.peakEquity = peakEquity;
+    }
+    const drawdownPct = peakEquity > 0 ? Number(Math.max(0, ((peakEquity - equity) / peakEquity) * 100).toFixed(2)) : 0;
+
+    const closedList = Array.isArray(state.closedTrades) ? state.closedTrades : [];
+    const todayClosed = closedList.filter((t) => {
+      const ts = String(t?.closedAt || t?.time || t?.iso || "");
+      return ts.startsWith(todayKey);
+    });
+    const realizedPnl = todayClosed.length > 0
+      ? Number(todayClosed.reduce((acc, t) => acc + Number(t?.pnl || t?.netPnl || 0), 0).toFixed(3))
+      : Number(Number(state.stats?.netPnl || 0).toFixed(3));
+    const openPnl = Number(unrealizedPnl.toFixed(3));
+    const todayPnl = Number((realizedPnl + openPnl).toFixed(3));
+    const closedCount = todayClosed.length > 0
+      ? todayClosed.length
+      : Number(state.stats?.wins || 0) + Number(state.stats?.losses || 0);
+    const winningCount = todayClosed.length > 0
+      ? todayClosed.filter((t) => Number(t?.pnl || t?.netPnl || 0) > 0).length
+      : Number(state.stats?.wins || 0);
+
+    const dataClock = latestMarketTs > 0 ? formatClock(new Date(latestMarketTs)) : formatClock(now);
+    const priceSource = !isPaperMode() && !usingSampleMarket ? "canlı fiyat" : "örnek fiyat";
+
+    return {
+      ok: true,
+      title: "ARGUS Kâr",
+      currency: useUsd ? "USD" : "TRY",
+      currencySymbol: useUsd ? "$" : "₺",
+      equity,
+      peakEquity,
+      drawdownPct,
+      todayPnl,
+      realizedPnl,
+      unrealizedPnl: openPnl,
+      closedCount,
+      winningCount,
+      positions: widgetPositions,
+      dataTime: dataClock,
+      refreshedAt: formatClock(now),
+      priceSource,
+      paperMode: isPaperMode(),
+      sampleData: isPaperMode() || usingSampleMarket,
+    };
+  }
+
   function setStrategyMode(mode, configPatch = {}) {
     const cleanMode = String(mode || "").trim().toLowerCase();
     if (!VALID_STRATEGY_MODES.includes(cleanMode)) {
@@ -3411,7 +3545,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   }
 
   return {
-    start, stop, tick, getPromptSummary, getFormattedReport, getStatus,
+    start, stop, tick, getPromptSummary, getFormattedReport, getStatus, getWidgetSnapshot,
     manualBuy, manualSell, setAutoTrade, addSymbol, resetPaperAccount,
     refreshCoinPlan,
     setStrategyMode, backtestSymbol, rankOpportunities,
