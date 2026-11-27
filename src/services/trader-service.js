@@ -2,6 +2,8 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { CoinRiskPlanner } = require("./coin-risk-planner");
+const { ERQuantumPlasmaModel } = require("../goliath/er_quantum_plasma_model");
+const goliath11DModel = new ERQuantumPlasmaModel({ cube_L: 3.0, magnetic_B: 1.0, gravity_G: 1.0 });
 
 const API_BASES = ["https://api.binance.com", "https://api1.binance.com"];
 const FAPI_BASE = "https://fapi.binance.com";
@@ -2829,9 +2831,32 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       lockedProfitTry: 0,
       compoundedProfitTry: 0,
       totalRealizedCount: 0,
-      vaultLockRatio: 0.5,
+      vaultLockRatio: 0.618,
       lastRealizedAt: null,
       lastRealizedTrade: null,
+    },
+    goliath11D: {
+      enabled: true,
+      generation: 1,
+      adrenalineLevel: 0,
+      bpm: 72,
+      shockActive: false,
+      shieldMode: "FIBONACCI_HOMEOSTASIS",
+      vaultLockRatio: 0.618,
+      activeExposureCap: 0.618,
+      onlyReversalGreenEntries: false,
+      adaptiveGenes: {
+        generation: 1,
+        tpMult: 1.0,
+        slMult: 1.0,
+        primeRungIndex: 11,
+        primeRungValue: 31,
+        fibonacciSpiralNode: 21,
+        winRatePct: 64.0,
+        avgPnlPct: 0.45,
+        fitnessScore: 64.3,
+      },
+      updatedAt: null,
     },
   };
 
@@ -2846,11 +2871,18 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   if (!state.profitVault || typeof state.profitVault !== "object") {
     state.profitVault = { ...defaultState.profitVault };
   }
+  if (!state.goliath11D || typeof state.goliath11D !== "object") {
+    state.goliath11D = JSON.parse(JSON.stringify(defaultState.goliath11D));
+  }
+  if (!state.goliath11D.adaptiveGenes || typeof state.goliath11D.adaptiveGenes !== "object") {
+    state.goliath11D.adaptiveGenes = { ...defaultState.goliath11D.adaptiveGenes };
+  }
+  state.profitVault.vaultLockRatio = Number(state.goliath11D.vaultLockRatio || 0.618);
   if (!state.stats) state.stats = { wins: 0, losses: 0, netPnl: 0 };
   if (state.stats.netPnl > 0 && !(state.profitVault.totalRealizedTry > 0)) {
     state.profitVault.totalRealizedTry = Number(state.stats.netPnl);
-    state.profitVault.lockedProfitTry = Number((state.stats.netPnl * 0.5).toFixed(2));
-    state.profitVault.compoundedProfitTry = Number((state.stats.netPnl * 0.5).toFixed(2));
+    state.profitVault.lockedProfitTry = Number((state.stats.netPnl * 0.618).toFixed(2));
+    state.profitVault.compoundedProfitTry = Number((state.stats.netPnl * 0.382).toFixed(2));
     state.profitVault.totalRealizedCount = Number(state.stats.wins || 0);
   }
   if (!state.cooldowns) state.cooldowns = {};
@@ -3436,12 +3468,14 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
           lockedProfitTry: 0,
           compoundedProfitTry: 0,
           totalRealizedCount: 0,
-          vaultLockRatio: 0.5,
+          vaultLockRatio: 0.618,
           lastRealizedAt: null,
           lastRealizedTrade: null,
         };
       }
-      const ratio = Number(state.profitVault.vaultLockRatio) || 0.5;
+      const livePhiRatio = Number((state.goliath11D && state.goliath11D.vaultLockRatio) || state.profitVault.vaultLockRatio || 0.618);
+      state.profitVault.vaultLockRatio = livePhiRatio;
+      const ratio = livePhiRatio;
       const lockedAdd = Number((pnl * ratio).toFixed(2));
       const compAdd = Number((pnl - lockedAdd).toFixed(2));
       state.profitVault.totalRealizedTry = Number(((state.profitVault.totalRealizedTry || 0) + pnl).toFixed(2));
@@ -3487,6 +3521,23 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       paper: isPaperMode(),
     });
     if (state.closedTrades.length > 200) state.closedTrades = state.closedTrades.slice(0, 200);
+
+    // 11B Adaptif Evrim Katmanı: her kapanan işlem sonrası TP/SL ve Asal-DNA basamak katsayılarını bir üst nesle adapte et
+    try {
+      const evolved = goliath11DModel.evolveAdaptiveGeneration({
+        generation: (state.goliath11D && state.goliath11D.generation) || 1,
+        closedTrades: state.closedTrades,
+        currentGenes: state.goliath11D && state.goliath11D.adaptiveGenes,
+        adrenalineLevel: (state.goliath11D && state.goliath11D.adrenalineLevel) || 0,
+      });
+      state.goliath11D = Object.assign({}, state.goliath11D, {
+        generation: evolved.generation,
+        adaptiveGenes: evolved,
+        updatedAt: evolved.evolvedAt,
+      });
+    } catch (evoErr) {
+      console.warn("[11B Adaptif Evrim Uyari]:", evoErr.message);
+    }
 
     const isBreakdownStop = pnl < 0 && curSnap && curSnap.bb && exitPrice < curSnap.bb.lower;
     const isAgresifWin = state.strategyMode === "agresif" && pnl >= 0;
@@ -3567,6 +3618,28 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
         }
       }
 
+      // Faz 1A-GOLIATH: Canlı 11B Fibonacci-Adrenalin Kalkanını ve Adaptif Katsayıları Güncelle
+      try {
+        const trackedSnaps = symbols.map((s) => market[s]).filter((m) => m && Number.isFinite(Number(m.atrPct)));
+        const avgAtrPct = trackedSnaps.length > 0
+          ? trackedSnaps.reduce((a, m) => a + Number(m.atrPct || 0.8), 0) / trackedSnaps.length
+          : 0.8;
+        const liveDdPct = Number((state.watchdog && state.watchdog.liveDrawdownPct) || 0);
+        const shieldEval = goliath11DModel.evaluateLiveAdrenalineShield({
+          atrPct: avgAtrPct,
+          btcChangePct: btcG && !btcG.safe ? -1.25 : 0,
+          drawdownPct: liveDdPct,
+          prevAdrenaline: (state.goliath11D && state.goliath11D.adrenalineLevel) || 0,
+          generation: (state.goliath11D && state.goliath11D.generation) || 1,
+        });
+        state.goliath11D = Object.assign({}, state.goliath11D, shieldEval);
+        if (state.profitVault && typeof state.profitVault === "object") {
+          state.profitVault.vaultLockRatio = shieldEval.vaultLockRatio;
+        }
+      } catch (shieldErr) {
+        console.warn("[11B Canli Kalkan Uyari]:", shieldErr.message);
+      }
+
       // Faz 1B: Açık pozisyonları (Stop / TP / Smart Ratchet / Üst Bant & Fırsat Rotasyonu Kâr Hasadı) yönet
       for (const sym of Object.keys(state.positions)) {
         try {
@@ -3609,8 +3682,11 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
           const movePct = ((snap.price - pos.entryPrice) / pos.entryPrice) * 100;
           const peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
           const isAgresifPos = state.strategyMode === "agresif" || pos.strategy === "agresif";
-          const effTpPct = pos.dynamicTpPct || (isAgresifPos ? 1.65 : state.takeProfitPct);
-          const effSlPct = pos.dynamicSlPct || (isAgresifPos ? 0.72 : state.stopLossPct);
+          const genes = (state.goliath11D && state.goliath11D.adaptiveGenes) || { tpMult: 1.0, slMult: 1.0 };
+          const baseTpPct = pos.dynamicTpPct || (isAgresifPos ? 1.65 : state.takeProfitPct);
+          const baseSlPct = pos.dynamicSlPct || (isAgresifPos ? 0.72 : state.stopLossPct);
+          const effTpPct = Number((baseTpPct * Number(genes.tpMult || 1.0)).toFixed(3));
+          const effSlPct = Number((baseSlPct * Number(genes.slMult || 1.0)).toFixed(3));
           const isSidewaysPos = Boolean(pos.isSideways || snap.isSideways);
           const trailAct = isAgresifPos ? 0.38 : isSidewaysPos ? 0.48 : 0.85;
           const trailDist = isAgresifPos ? 0.12 : isSidewaysPos ? 0.16 : 0.30;
@@ -3714,9 +3790,17 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
             break;
           }
 
-          const activeFraction = isPaperMode()
+          // 11B Adrenalin Şok Kalkanı aktifse düşen bıçağı tutma (yalnızca yeşil dönüş mumu) ve bütçeyi %23.6 (1/φ³) ile sınırla
+          const g11 = state.goliath11D || {};
+          if (g11.onlyReversalGreenEntries && !snap.green) {
+            continue;
+          }
+          const baseFraction = isPaperMode()
             ? Math.max(Number(risk.marginFraction) || 0.5, state.strategyMode === "agresif" ? 0.86 : 0.72)
             : risk.marginFraction;
+          const activeFraction = g11.shockActive
+            ? Math.min(baseFraction, Number(g11.activeExposureCap || 0.236))
+            : baseFraction;
           const budget = freeCash * activeFraction;
           if (snap.signal === "AL_AGRESIF_DIP") {
             await executeRealBuy(sym, budget, "Agresif Turbo Dip & Compound (%B:" + snap.bb.percentB + " RSI:" + snap.rsi + ")", snap);
@@ -4287,6 +4371,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       },
       watchdog: state.watchdog,
       profitVault: state.profitVault,
+      goliath11D: state.goliath11D,
       watchdogLogs: (state.watchdogLogs || []).slice(0, 15),
       equityHistory: (state.equityHistory || []).slice(-30),
       topOpportunities: oppScan.opportunities,
