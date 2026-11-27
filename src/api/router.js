@@ -1,5 +1,6 @@
 const agentReachKb = require("../ai/agent-reach-kb");
 const neonOrchestrator = require("../ai/neon-orchestrator");
+const { DEFAULT_GROK_MODEL, DEFAULT_GEMINI_MODEL, MODEL_NAME_RE } = require("../ai/brain");
 const mobilePwa = require("./mobile-pwa");
 const desktopApp = require("./desktop-app");
 
@@ -408,15 +409,15 @@ function createRouter(deps) {
           personaStyle: aiCfg.personaStyle,
           aiProvider:
             aiCfg.provider === "grok" && aiCfg.grokApiKey && !providerHealth?.grok?.onCooldown
-              ? `xAI Grok (${aiCfg.grokModel || "grok-3-mini"})`
+              ? `xAI Grok (${aiCfg.grokModel || DEFAULT_GROK_MODEL})`
               : aiCfg.provider === "ollama"
               ? "Yerel Ollama"
               : aiCfg.provider === "local"
               ? "Yerel Hızlı Motor"
               : aiCfg.geminiApiKey && !providerHealth?.gemini?.onCooldown
-              ? "Google Gemini 2.0"
+              ? `Google Gemini (${aiCfg.geminiModel || DEFAULT_GEMINI_MODEL})`
               : aiCfg.grokApiKey && !providerHealth?.grok?.onCooldown
-              ? `xAI Grok (${aiCfg.grokModel || "grok-3-mini"})`
+              ? `xAI Grok (${aiCfg.grokModel || DEFAULT_GROK_MODEL})`
               : "Bulut AI (Hızlı)",
           aiProviderHealth: providerHealth,
           swarmStatus,
@@ -653,7 +654,8 @@ function createRouter(deps) {
           hasGrokKey: Boolean(cfg.grokApiKey),
           hasGeminiKey: Boolean(cfg.geminiApiKey),
           hasGroqKey: Boolean(cfg.groqApiKey),
-          grokModel: cfg.grokModel || "grok-3-mini",
+          grokModel: cfg.grokModel || DEFAULT_GROK_MODEL,
+          geminiModel: cfg.geminiModel || DEFAULT_GEMINI_MODEL,
           groqModel: cfg.groqModel || "qwen/qwen3.8-27b",
           ollamaModel: cfg.ollamaModel,
           enableOllamaFallback: Boolean(cfg.enableOllamaFallback),
@@ -672,9 +674,15 @@ function createRouter(deps) {
         }
         if (
           body.grokModel !== undefined &&
-          (typeof body.grokModel !== "string" || !/^[a-zA-Z0-9._:-]{2,64}$/.test(body.grokModel.trim()))
+          (typeof body.grokModel !== "string" || !MODEL_NAME_RE.test(body.grokModel.trim()))
         ) {
           throw new HttpError(400, "Geçersiz Grok model adı.");
+        }
+        if (
+          body.geminiModel !== undefined &&
+          (typeof body.geminiModel !== "string" || !MODEL_NAME_RE.test(body.geminiModel.trim()))
+        ) {
+          throw new HttpError(400, "Geçersiz Gemini model adı.");
         }
         const brain = getBrain();
         const updated = brain.updateAiConfig(body);
@@ -691,7 +699,8 @@ function createRouter(deps) {
           hasGrokKey: Boolean(updated.grokApiKey),
           hasGeminiKey: Boolean(updated.geminiApiKey),
           hasGroqKey: Boolean(updated.groqApiKey),
-          grokModel: updated.grokModel || "grok-3-mini",
+          grokModel: updated.grokModel || DEFAULT_GROK_MODEL,
+          geminiModel: updated.geminiModel || DEFAULT_GEMINI_MODEL,
           groqModel: updated.groqModel || "qwen/qwen3.8-27b",
           ollamaModel: updated.ollamaModel,
           enableOllamaFallback: Boolean(updated.enableOllamaFallback),

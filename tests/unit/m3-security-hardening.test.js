@@ -8,7 +8,12 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { createApp } = require("../../server");
-const { createAiBrain, XAI_CHAT_COMPLETIONS_URL, normalizeProviderActions } = require("../../src/ai/brain");
+const {
+  createAiBrain,
+  XAI_CHAT_COMPLETIONS_URL,
+  DEFAULT_GEMINI_MODEL,
+  normalizeProviderActions,
+} = require("../../src/ai/brain");
 const {
   wrapUntrustedInput,
   buildStaticFirstPrompt,
@@ -543,6 +548,241 @@ describe("M3: AI Prompt Injection, Chat Tool Gate, Agent-Ops & API Security Hard
       assert.deepEqual(chat.json.blockedTools.map((b) => b.tool), ["ops_run_command"]);
     } finally {
       await app.stop();
+    }
+  });
+
+  it("Gemini provider sends API key in x-goog-api-key header (never URL query), uses default/configured gemini-3.8-flash model, and handles Grok->Gemini failover cleanly", async () => {
+    const prevGeminiModelEnv = process.env.GEMINI_MODEL;
+    delete process.env.GEMINI_MODEL;
+
+    try {
+      assert.equal(DEFAULT_GEMINI_MODEL, "gemini-3.8-flash");
+
+      const calls = [];
+      let failGrok = false;
+      const mockFetch = async (url, opts) => {
+        calls.push({ url, opts, body: JSON.parse(opts.body) });
+        if (url.includes("api.x.ai") && failGrok) {
+          return {
+            ok: false,
+            status: 502,
+            headers: { get: () => null },
+            text: async () => "upstream error echoing xai-secret-should-not-leak",
+          };
+        }
+        if (url.includes("generativelanguage.googleapis.com")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          reply: "Gemini hazır dostum!",
+                          actions: [
+                            {
+                              tool: "trader_status",
+                              args: JSON.parse('{"detail":true,"__proto__":{"polluted":true}}'),
+                            },
+                          ],
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          };
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
+
+      // Seed ai-config.json with an invalid geminiModel to verify load-time re-sanitization
+      fs.writeFileSync(
+        path.join(tmpDir, "ai-config.json"),
+        JSON.stringify({ geminiModel: "bad/model?key=leak" }),
+        "utf8"
+      );
+
+      const brain = createAiBrain({
+        baseDir: tmpDir,
+        fetchImpl: mockFetch,
+        getLiveContextSummary: () => ({
+          now: "2026-11-27 12:00",
+          hostname: "PC-GEMINI",
+          ramUsedPct: 38,
+          freeGb: 6,
+          totalGb: 16,
+          activeAlarmsCount: 0,
+          alarmsPreview: "Yok",
+          downloadsCount: 0,
+          downloadsMb: 0,
+          pluginsCount: 0,
+          traderSummary: "Kasa 1000 TRY",
+        }),
+        executeCodeword: () => null,
+        handleNaturalCommand: async () => ({ ok: false }),
+      });
+
+      assert.equal(brain.getAiConfig().geminiModel, "gemini-3.8-flash");
+
+      // 1. Direct Gemini call with default gemini-3.8-flash model and header-only auth
+      brain.updateAiConfig({
+        provider: "gemini",
+        geminiApiKey: "AIza-header-only-secret",
+      });
+
+      const res1 = await brain.callAiBrain("Piyasa özeti?");
+      assert.equal(calls.length, 1);
+      assert.equal(
+        calls[0].url,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
+      );
+      assert.equal(calls[0].url.includes("?key="), false);
+      assert.equal(calls[0].url.includes("AIza-header-only-secret"), false);
+      assert.equal(calls[0].opts.headers["x-goog-api-key"], "AIza-header-only-secret");
+      assert.equal(res1.providerUsed, "Google Gemini (gemini-3.8-flash)");
+      assert.equal(res1.reply, "Gemini hazır dostum!");
+      assert.equal(Object.hasOwn(res1.actions[0].args, "__proto__"), false);
+
+      // 2. Configured custom geminiModel + Grok -> Gemini automatic failover when Grok fails
+      calls.length = 0;
+      failGrok = true;
+      brain.updateAiConfig({
+        provider: "grok",
+        grokApiKey: "xai-failing-key",
+        grokModel: "grok-3-mini",
+        geminiApiKey: "AIza-failover-secret",
+        geminiModel: "gemini-3.8-pro",
+      });
+
+      const res2 = await brain.callAiBrain("Durum nedir?");
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0].url, XAI_CHAT_COMPLETIONS_URL);
+      assert.equal(
+        calls[1].url,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-pro:generateContent"
+      );
+      assert.equal(calls[1].url.includes("?key="), false);
+      assert.equal(calls[1].url.includes("AIza-failover-secret"), false);
+      assert.equal(calls[1].opts.headers["x-goog-api-key"], "AIza-failover-secret");
+      assert.equal(res2.providerUsed, "Google Gemini (gemini-3.8-pro)");
+      assert.equal(res2.fallbackTriggered, true);
+      assert.equal(res2.reply, "Gemini hazır dostum!");
+
+      // Verify raw upstream error body/credentials are not leaked into provider health or attempts
+      const grokHealth = brain.getProviderHealth().grok;
+      assert.equal(grokHealth.lastError.status, 502);
+      assert.equal(grokHealth.lastError.message.includes("xai-secret-should-not-leak"), false);
+      assert.equal(String(res2.attempts[0].error || "").includes("xai-secret-should-not-leak"), false);
+    } finally {
+      if (prevGeminiModelEnv === undefined) delete process.env.GEMINI_MODEL;
+      else process.env.GEMINI_MODEL = prevGeminiModelEnv;
+    }
+  });
+
+  it("POST/GET /api/ai-config validates geminiModel (400 on invalid) and exposes geminiModel without leaking geminiApiKey", async () => {
+    const prevGeminiModelEnv = process.env.GEMINI_MODEL;
+    delete process.env.GEMINI_MODEL;
+
+    const indexFile = path.join(tmpDir, "index.html");
+    fs.writeFileSync(indexFile, "<html><body>ARGUS</body></html>", "utf8");
+
+    const geminiBrain = createAiBrain({
+      baseDir: tmpDir,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ reply: "OK", actions: [] }) }],
+              },
+            },
+          ],
+        }),
+      }),
+      getLiveContextSummary: () => ({
+        now: "2026-11-27 12:00",
+        hostname: "PC-GEMINI",
+        ramUsedPct: 40,
+        freeGb: 4,
+        totalGb: 8,
+        activeAlarmsCount: 0,
+        alarmsPreview: "Yok",
+        downloadsCount: 0,
+        downloadsMb: 0,
+        pluginsCount: 0,
+        traderSummary: "Kasa 1000 TRY",
+      }),
+      executeCodeword: () => null,
+      handleNaturalCommand: async () => ({ ok: false }),
+    });
+
+    const app = createApp({
+      baseDir: tmpDir,
+      dataDir: tmpDir,
+      indexFile,
+      port: 0,
+      brain: geminiBrain,
+      enableAutoStart: false,
+      enableBackgroundTimers: false,
+      enableDesktopShortcut: false,
+      enableInstanceLock: false,
+    });
+    await app.start();
+
+    try {
+      const port = app.getPort();
+
+      const badModel1 = await httpReq(port, "POST", "/api/ai-config", {
+        provider: "gemini",
+        geminiModel: "bad model; rm -rf /",
+      });
+      assert.equal(badModel1.status, 400);
+
+      const badModel2 = await httpReq(port, "POST", "/api/ai-config", {
+        provider: "gemini",
+        geminiModel: "../models/evil?key=1",
+      });
+      assert.equal(badModel2.status, 400);
+
+      const badModel3 = await httpReq(port, "POST", "/api/ai-config", {
+        provider: "gemini",
+        geminiModel: 12345,
+      });
+      assert.equal(badModel3.status, 400);
+
+      const saved = await httpReq(port, "POST", "/api/ai-config", {
+        provider: "gemini",
+        geminiApiKey: "AIza-never-expose-me",
+        geminiModel: "gemini-3.8-flash",
+      });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.json.provider, "gemini");
+      assert.equal(saved.json.hasGeminiKey, true);
+      assert.equal(saved.json.geminiModel, "gemini-3.8-flash");
+      assert.equal(saved.json.geminiApiKey, undefined);
+      assert.equal(saved.text.includes("AIza-never-expose-me"), false);
+
+      const getCfg = await httpReq(port, "GET", "/api/ai-config");
+      assert.equal(getCfg.status, 200);
+      assert.equal(getCfg.json.hasGeminiKey, true);
+      assert.equal(getCfg.json.geminiModel, "gemini-3.8-flash");
+      assert.equal(getCfg.json.geminiApiKey, undefined);
+      assert.equal(getCfg.text.includes("AIza-never-expose-me"), false);
+
+      const status = await httpReq(port, "GET", "/api/status");
+      assert.equal(status.status, 200);
+      assert.equal(status.json.aiProvider, "Google Gemini (gemini-3.8-flash)");
+    } finally {
+      await app.stop();
+      if (prevGeminiModelEnv === undefined) delete process.env.GEMINI_MODEL;
+      else process.env.GEMINI_MODEL = prevGeminiModelEnv;
     }
   });
 });

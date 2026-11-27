@@ -5,6 +5,7 @@ const { isCleanStyleSample } = require("./memory");
 
 const XAI_CHAT_COMPLETIONS_URL = "https://api.x.ai/v1/chat/completions";
 const DEFAULT_GROK_MODEL = "grok-3-mini";
+const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 const MODEL_NAME_RE = /^[a-zA-Z0-9._:-]{2,64}$/;
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_PROVIDER_ACTIONS = 10;
@@ -103,6 +104,7 @@ function createAiBrain({
   let aiConfig = {
     provider: "auto_cloud",
     geminiApiKey: process.env.GEMINI_API_KEY || "",
+    geminiModel: sanitizeModelName(process.env.GEMINI_MODEL, DEFAULT_GEMINI_MODEL),
     grokApiKey: process.env.XAI_API_KEY || process.env.GROK_API_KEY || "",
     grokModel: sanitizeModelName(process.env.XAI_MODEL || process.env.GROK_MODEL, DEFAULT_GROK_MODEL),
     groqApiKey: process.env.GROQ_API_KEY || "",
@@ -115,6 +117,7 @@ function createAiBrain({
     ...readJson(AI_CONFIG_FILE, {}),
   };
   aiConfig.grokModel = sanitizeModelName(aiConfig.grokModel, DEFAULT_GROK_MODEL);
+  aiConfig.geminiModel = sanitizeModelName(aiConfig.geminiModel, DEFAULT_GEMINI_MODEL);
 
   const defaultTwin = {
     assistantName: "ARGUS (Senin İkizin)",
@@ -176,12 +179,19 @@ function createAiBrain({
 
   function markProviderFailure(providerId, err) {
     const status = Number(err?.status || 0);
-    const msg = String(err?.message || "Unknown error").slice(0, 200);
-    const rateLimited = Boolean(err?.rateLimited) || isRateLimitOrQuotaError(status, msg);
+    const rawMsg = String(err?.message || "");
+    const rateLimited = Boolean(err?.rateLimited) || isRateLimitOrQuotaError(status, rawMsg);
+    const safeMsg = status
+      ? rateLimited
+        ? `HTTP ${status} (rate_limited)`
+        : `HTTP ${status}`
+      : rateLimited
+      ? `${err?.name || "Error"} (rate_limited)`
+      : String(err?.name || "Error");
     providerLastErrors.set(providerId, {
       status: status || null,
       rateLimited,
-      message: msg,
+      message: safeMsg,
       at: new Date(nowFn()).toISOString(),
     });
     if (rateLimited || (status >= 500 && status <= 599)) {
@@ -190,12 +200,12 @@ function createAiBrain({
       providerCooldowns.set(providerId, {
         status: status || (rateLimited ? 429 : 503),
         rateLimited,
-        reason: msg,
+        reason: safeMsg,
         expiresAt: nowFn() + durationMs,
         durationMs,
       });
     }
-    return { status, rateLimited, message: msg };
+    return { status, rateLimited, message: safeMsg };
   }
 
   function markProviderSuccess(providerId) {
@@ -384,10 +394,11 @@ Kullanılabilir Araçlar ("tool"):
       const res = await httpFetch(url, { ...options, signal: controller.signal });
       if (!res.ok) {
         const t = typeof res.text === "function" ? await res.text() : "";
-        const err = new Error(`HTTP ${res.status}: ${String(t || "").slice(0, 180)}`);
+        const rateLimited = isRateLimitOrQuotaError(res.status, t);
+        const err = new Error(rateLimited ? `HTTP ${res.status} (rate_limited)` : `HTTP ${res.status}`);
         err.status = res.status;
         err.retryAfterMs = parseRetryAfterMs(res.headers, nowFn);
-        err.rateLimited = isRateLimitOrQuotaError(res.status, t);
+        err.rateLimited = rateLimited;
         throw err;
       }
       return await res.json();
@@ -464,9 +475,11 @@ Kullanılabilir Araçlar ("tool"):
 
   async function callGeminiProvider(systemPrompt, userMessage) {
     const geminiKey = String(aiConfig.geminiApiKey || "").trim();
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
-      geminiKey
-    )}`;
+    if (!geminiKey) return null;
+    const geminiModel = sanitizeModelName(aiConfig.geminiModel, DEFAULT_GEMINI_MODEL);
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      geminiModel
+    )}:generateContent`;
     const geminiContents = [
       ...chatHistory.slice(-8).map((m) => ({
         role: m.role === "assistant" ? "model" : "user",
@@ -476,7 +489,10 @@ Kullanılabilir Araçlar ("tool"):
     ];
     const data = await fetchJsonWithTimeout(geminiUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": geminiKey,
+      },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: geminiContents,
@@ -487,8 +503,8 @@ Kullanılabilir Araçlar ("tool"):
     if (!rawText) throw new Error("Gemini returned empty response");
     const parsed = extractJsonObject(rawText);
     return {
-      providerUsed: "Google Gemini 2.0 Flash",
-      reply: parsed?.reply || rawText,
+      providerUsed: `Google Gemini (${geminiModel})`,
+      reply: parsed?.reply ? String(parsed.reply) : rawText,
       actions: normalizeProviderActions(parsed?.actions),
     };
   }
@@ -653,6 +669,9 @@ Kullanılabilir Araçlar ("tool"):
         aiConfig.geminiApiKey = patch.geminiApiKey.trim();
         resetProviderCooldowns("gemini");
       }
+      if (typeof patch.geminiModel === "string" && patch.geminiModel.trim()) {
+        aiConfig.geminiModel = sanitizeModelName(patch.geminiModel, aiConfig.geminiModel || DEFAULT_GEMINI_MODEL);
+      }
       if (typeof patch.groqApiKey === "string") {
         aiConfig.groqApiKey = patch.groqApiKey.trim();
         resetProviderCooldowns("groq");
@@ -695,4 +714,6 @@ module.exports = {
   parseRetryAfterMs,
   XAI_CHAT_COMPLETIONS_URL,
   DEFAULT_GROK_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  MODEL_NAME_RE,
 };
