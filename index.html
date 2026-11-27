@@ -298,6 +298,22 @@
       <div class="log-strip" id="autopilotLogBox"></div>
     </div>
 
+    <!-- Compact Swarm Telemetry & Quick-Run Bar -->
+    <div class="card" id="swarmTelemetryBar" style="margin-bottom:14px;padding:12px 14px;border-color:rgba(56,189,248,0.35);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:13px;font-weight:800;color:#e0f2fe;">🐝 SWARM TELEMETRİ</span>
+          <span class="badge" id="swarmTelemetryBadge">Swarm: Yükleniyor...</span>
+        </div>
+        <div class="row" style="gap:6px;">
+          <button type="button" id="swarmQuickRunBtn" class="green" style="padding:5px 10px;font-size:11px;">⚡ Hızlı Swarm Koşusu</button>
+          <button type="button" id="swarmReplayBtn" style="padding:5px 10px;font-size:11px;">🔁 Son Koşuyu Tekrarla</button>
+          <button type="button" id="swarmRefreshBtn" style="padding:5px 10px;font-size:11px;">🔄 Yenile</button>
+        </div>
+      </div>
+      <div id="swarmTelemetryDetail" style="font-size:11px;color:var(--muted);margin-top:6px;">Swarm geçmişi bekleniyor...</div>
+    </div>
+
     <div class="grid">
       <!-- 1. Akıllı Alarm & Zamanlayıcı -->
       <div class="card">
@@ -1770,6 +1786,126 @@
       });
 
       if (!document.hidden) connectSse();
+    })();
+
+    // Compact XSS-safe Swarm Telemetry & Quick-Run controller (textContent only, no inline handlers)
+    (function initSwarmTelemetryBar() {
+      const badgeEl = document.getElementById("swarmTelemetryBadge");
+      const detailEl = document.getElementById("swarmTelemetryDetail");
+      const refreshBtn = document.getElementById("swarmRefreshBtn");
+      const quickRunBtn = document.getElementById("swarmQuickRunBtn");
+      const replayBtn = document.getElementById("swarmReplayBtn");
+      if (!badgeEl || !detailEl) return;
+
+      function renderSwarmTelemetry(data) {
+        const providers = data && data.swarm && data.swarm.providers ? Object.keys(data.swarm.providers).length : 0;
+        const history = Array.isArray(data && data.history) ? data.history : [];
+        const maxEntries = Number((data && data.historyMaxEntries) || 20);
+        const latest = history[0] || null;
+
+        badgeEl.textContent = latest
+          ? "Swarm: " + providers + " sağlayıcı • " + history.length + "/" + maxEntries + " koşu • Son: " + (latest.ok ? "OK" : String(latest.stage || "HATA"))
+          : "Swarm: " + providers + " sağlayıcı • 0/" + maxEntries + " koşu";
+
+        if (!latest) {
+          detailEl.textContent = "Henüz Swarm koşusu kaydedilmedi. Hızlı Swarm Koşusu ile salt-okunur 2 dilimli denetim başlatabilirsiniz.";
+          return;
+        }
+        const score = latest.scores && latest.scores.scoreLabel ? latest.scores.scoreLabel : "0/0";
+        const ms = latest.timings && Number.isFinite(latest.timings.elapsedMs) ? latest.timings.elapsedMs : 0;
+        const alerts = latest.scores && Number.isFinite(latest.scores.injectionAlertCount) ? latest.scores.injectionAlertCount : 0;
+        const replayTag = latest.replayedFrom ? " • Replay(" + latest.replayedFrom + ")" : "";
+        detailEl.textContent = "Son Koşu [" + String(latest.runId || "-") + "]: " + String(latest.job || "swarm") + " • Skor: " + score + " • Süre: " + ms + "ms • Enjeksiyon Uyarısı: " + alerts + replayTag;
+      }
+
+      async function loadSwarmTelemetry() {
+        try {
+          const res = await fetch("/api/orchestrate?history=1&limit=5");
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            badgeEl.textContent = "Swarm: Erişim bekliyor";
+            detailEl.textContent = String(data.error || "Swarm telemetrisi alınamadı.");
+            return;
+          }
+          renderSwarmTelemetry(data);
+        } catch {
+          badgeEl.textContent = "Swarm: Çevrimdışı";
+          detailEl.textContent = "Swarm telemetrisine ulaşılamadı.";
+        }
+      }
+
+      async function runQuickSwarmCheck() {
+        if (quickRunBtn) quickRunBtn.disabled = true;
+        badgeEl.textContent = "Swarm: Çalışıyor...";
+        try {
+          const res = await fetch("/api/orchestrate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "swarm",
+              maxConcurrency: 2,
+              sliceTimeoutMs: 4000,
+              providerPolicy: "round_robin",
+              workOrder: {
+                job: "quick_ui_telemetry_audit",
+                inputs: ["market_snapshot.json", "risk_snapshot.json"],
+              },
+              slices: [
+                {
+                  id: "slice_market",
+                  provider: "hydrogen",
+                  files: ["market_snapshot.json"],
+                  tools: ["trader_status"],
+                  mockResult: "Piyasa denetimi temiz",
+                  traces: [{ value: "1", source: "market_snapshot.json", metric: "health" }],
+                },
+                {
+                  id: "slice_risk",
+                  provider: "grok",
+                  files: ["risk_snapshot.json"],
+                  tools: ["ops_check_url"],
+                  mockResult: "Risk kapıları aktif",
+                  traces: [{ value: "1", source: "risk_snapshot.json", metric: "guard" }],
+                },
+              ],
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (typeof showToast === "function") {
+            showToast(data.ok ? "Swarm hızlı koşu tamamlandı (" + (data.elapsedMs || 0) + "ms)" : String(data.error || "Swarm koşusu reddedildi"));
+          }
+          await loadSwarmTelemetry();
+        } catch {
+          badgeEl.textContent = "Swarm: Hata";
+        } finally {
+          if (quickRunBtn) quickRunBtn.disabled = false;
+        }
+      }
+
+      async function replayLatestSwarmRun() {
+        if (replayBtn) replayBtn.disabled = true;
+        try {
+          const res = await fetch("/api/orchestrate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: "swarm_replay", runId: "latest" }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (typeof showToast === "function") {
+            showToast(data.ok ? "Swarm replay tamamlandı (" + String(data.replayedFrom || "latest") + ")" : String(data.error || "Tekrar oynatılacak koşu yok"));
+          }
+          await loadSwarmTelemetry();
+        } catch {
+          badgeEl.textContent = "Swarm: Replay Hatası";
+        } finally {
+          if (replayBtn) replayBtn.disabled = false;
+        }
+      }
+
+      if (refreshBtn) refreshBtn.addEventListener("click", () => loadSwarmTelemetry());
+      if (quickRunBtn) quickRunBtn.addEventListener("click", () => runQuickSwarmCheck());
+      if (replayBtn) replayBtn.addEventListener("click", () => replayLatestSwarmRun());
+      loadSwarmTelemetry();
     })();
   </script>
 </body>

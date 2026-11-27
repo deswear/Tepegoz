@@ -819,6 +819,7 @@ const SWARM_DEFAULTS = Object.freeze({
   minSliceTimeoutMs: 20,
   maxSliceTimeoutMs: 120000,
   maxSlices: 32,
+  maxHistoryEntries: 20,
   defaultProvider: "hydrogen",
   defaultStrategy: "round_robin",
 });
@@ -1149,6 +1150,341 @@ async function executeSliceWithTimeout(executorFn, timeoutMs) {
   }
 }
 
+const SENSITIVE_HISTORY_SECRET_RE =
+  /(?:Bearer\s+[A-Za-z0-9._~+/-]{8,}|(?:xai|sk|csk|ghp|github_pat|AIza)[A-Za-z0-9._-]{8,}|(?:api[_-]?key|token|secret|password)\s*[:=]\s*[^\s,;]+)/gi;
+
+const swarmRunHistory = [];
+let swarmRunSeq = 0;
+
+function sanitizeHistoryText(text, maxLen = 160) {
+  const withoutUntrusted = String(text ?? "").replace(
+    /<untrusted_data\b[^>]*>[\s\S]*?<\/untrusted_data>/gi,
+    "[REDACTED_UNTRUSTED_PAYLOAD]"
+  );
+  const redacted = withoutUntrusted.replace(SENSITIVE_HISTORY_SECRET_RE, "[REDACTED]");
+  const escaped = escapePromptStructureTags(redacted)
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return escaped.slice(0, maxLen);
+}
+
+function sanitizeHistoryId(text, maxLen = 80) {
+  return String(text ?? "")
+    .replace(/[^a-zA-Z0-9._:/-]/g, "_")
+    .slice(0, maxLen);
+}
+
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * Sürü koşusu sonucunu ham güvenilmeyen içerikleri (inputs[].content, untrustedData,
+ * ham rapor metinleri, gizli anahtarlar) temizleyerek sınırlı bellek geçmişine (en fazla 20 kayıt) ekler.
+ */
+function recordSwarmRun(runResult = {}, context = {}) {
+  const maxEntries = SWARM_DEFAULTS.maxHistoryEntries;
+  const runId =
+    typeof runResult?.runId === "string" && runResult.runId.trim()
+      ? sanitizeHistoryId(runResult.runId.trim(), 80)
+      : `swarm_${Date.now()}_${++swarmRunSeq}`;
+
+  const telemetry = runResult?.telemetry && typeof runResult.telemetry === "object" ? runResult.telemetry : {};
+  const rawSlices = Array.isArray(context?.slices) ? context.slices : [];
+  const sliceSpecById = new Map(
+    rawSlices
+      .filter((s) => s && typeof s === "object")
+      .map((s, idx) => [String(s.id || `slice_${idx + 1}`).trim(), s])
+  );
+
+  const rawSliceResults = Array.isArray(runResult?.sliceResults)
+    ? runResult.sliceResults
+    : Array.isArray(telemetry.perSlice)
+      ? telemetry.perSlice
+      : [];
+
+  const sanitizedSlices = rawSliceResults.slice(0, SWARM_DEFAULTS.maxSlices).map((sr, idx) => {
+    const sliceId = sanitizeHistoryId(sr?.sliceId || `slice_${idx + 1}`, 80);
+    const spec = sliceSpecById.get(String(sr?.sliceId || "").trim()) || {};
+    const files = Array.isArray(spec.files)
+      ? spec.files.map((f) => sanitizeHistoryId(f, 120)).filter(Boolean).slice(0, 16)
+      : Array.isArray(sr?.checked)
+        ? sr.checked.map((f) => sanitizeHistoryId(f, 120)).filter(Boolean).slice(0, 16)
+        : [];
+    const tools = Array.isArray(spec.tools)
+      ? spec.tools
+          .map((t) => sanitizeHistoryId(typeof t === "string" ? t : t?.tool || "", 64))
+          .filter(Boolean)
+          .slice(0, 16)
+      : [];
+    const blockedTools = Array.isArray(sr?.blockedTools)
+      ? sr.blockedTools.map((t) => sanitizeHistoryId(t, 64)).filter(Boolean).slice(0, 16)
+      : [];
+    return {
+      sliceId,
+      workerId: sanitizeHistoryId(sr?.workerId || `worker_${idx + 1}`, 80),
+      provider: sanitizeHistoryId(sr?.provider || "unknown", 40),
+      providerKey: sanitizeHistoryId(sr?.providerKey || sr?.provider || "unknown", 40),
+      tier: sanitizeHistoryId(sr?.tier || "unknown", 40),
+      model: sanitizeHistoryId(sr?.model || "", 64),
+      step: sanitizeHistoryId(spec.step || "extract", 32),
+      status: sanitizeHistoryId(sr?.status || (sr?.ok ? "completed" : "error"), 40),
+      ok: Boolean(sr?.ok),
+      timedOut: Boolean(sr?.timedOut),
+      durationMs: Math.max(0, Math.round(Number(sr?.durationMs) || 0)),
+      files,
+      tools,
+      ...(blockedTools.length > 0 ? { blockedTools } : {}),
+    };
+  });
+
+  const totalSlices = Number.isFinite(Number(telemetry.totalSlices))
+    ? Math.max(0, Math.trunc(Number(telemetry.totalSlices)))
+    : sanitizedSlices.length;
+  const completedSlices = Number.isFinite(Number(telemetry.completedSlices))
+    ? Math.max(0, Math.trunc(Number(telemetry.completedSlices)))
+    : sanitizedSlices.filter((s) => s.ok).length;
+  const failedSlices = Number.isFinite(Number(telemetry.failedSlices))
+    ? Math.max(0, Math.trunc(Number(telemetry.failedSlices)))
+    : sanitizedSlices.filter((s) => !s.ok).length;
+  const timedOutSlices = Number.isFinite(Number(telemetry.timedOutSlices))
+    ? Math.max(0, Math.trunc(Number(telemetry.timedOutSlices)))
+    : sanitizedSlices.filter((s) => s.timedOut).length;
+  const blockedSlices = Number.isFinite(Number(telemetry.blockedSlices))
+    ? Math.max(0, Math.trunc(Number(telemetry.blockedSlices)))
+    : sanitizedSlices.filter((s) => s.status === "blocked_tools").length;
+  const completionRate = totalSlices > 0 ? Number((completedSlices / totalSlices).toFixed(4)) : 0;
+
+  const inputSourceList = Array.isArray(context?.workOrder?.inputs)
+    ? context.workOrder.inputs
+    : Array.isArray(context?.inputIds)
+      ? context.inputIds
+      : [];
+  const inputIds = inputSourceList
+    .map((inp) =>
+      typeof inp === "string"
+        ? sanitizeHistoryId(inp, 100)
+        : sanitizeHistoryId(inp?.id || inp?.source || "", 100)
+    )
+    .filter(Boolean)
+    .slice(0, 32);
+
+  const rawAlerts = Array.isArray(runResult?.injectionAlerts) ? runResult.injectionAlerts : [];
+  const sanitizedAlerts = rawAlerts.slice(0, 32).map((a) => ({
+    id: sanitizeHistoryId(a?.id || "alert", 80),
+    source: sanitizeHistoryId(a?.source || "external", 80),
+    patternCount: Array.isArray(a?.patterns) ? a.patterns.length : Number(a?.patternCount) || 1,
+  }));
+
+  const rawPolicy = telemetry.providerPolicy || context?.providerPolicy || null;
+  const policySummary = rawPolicy && typeof rawPolicy === "object"
+    ? {
+        strategy: rawPolicy.strategy === "priority" ? "priority" : "round_robin",
+        preferredOrder: Array.isArray(rawPolicy.preferredOrder)
+          ? rawPolicy.preferredOrder.map((p) => sanitizeHistoryId(p, 32)).filter(Boolean)
+          : [],
+        allowedProviders: Array.isArray(rawPolicy.allowedProviders)
+          ? rawPolicy.allowedProviders.map((p) => sanitizeHistoryId(p, 32)).filter(Boolean)
+          : null,
+        defaultProvider: sanitizeHistoryId(rawPolicy.defaultProvider || SWARM_DEFAULTS.defaultProvider, 32),
+      }
+    : normalizeSwarmPolicy(rawPolicy);
+
+  const providerBreakdown = {};
+  if (telemetry.providerBreakdown && typeof telemetry.providerBreakdown === "object") {
+    for (const [k, v] of Object.entries(telemetry.providerBreakdown)) {
+      const safeKey = sanitizeHistoryId(k, 40);
+      if (safeKey && Number.isFinite(Number(v))) {
+        providerBreakdown[safeKey] = Math.max(0, Math.trunc(Number(v)));
+      }
+    }
+  }
+
+  const elapsedMs = Math.max(0, Math.round(Number(runResult?.elapsedMs ?? telemetry.totalDurationMs) || 0));
+  const avgSliceDurationMs = Math.max(0, Math.round(Number(telemetry.avgSliceDurationMs) || 0));
+  const maxSliceDurationMs = Math.max(0, Math.round(Number(telemetry.maxSliceDurationMs) || 0));
+  const sliceTimeoutMs = Math.max(
+    0,
+    Math.round(Number(telemetry.sliceTimeoutMs ?? context?.sliceTimeoutMs ?? SWARM_DEFAULTS.sliceTimeoutMs) || 0)
+  );
+
+  const entry = {
+    runId,
+    recordedAt: new Date().toISOString(),
+    ok: Boolean(runResult?.ok),
+    mode: "swarm",
+    stage: runResult?.ok ? "completed" : sanitizeHistoryId(runResult?.stage || "error", 48),
+    replayedFrom: context?.replayedFrom ? sanitizeHistoryId(context.replayedFrom, 80) : null,
+    job: sanitizeHistoryText(runResult?.workOrder?.job || context?.workOrder?.job || "swarm_job", 120),
+    scores: {
+      totalSlices,
+      completedSlices,
+      failedSlices,
+      timedOutSlices,
+      blockedSlices,
+      completionRate,
+      tracedCount: Math.max(0, Math.trunc(Number(runResult?.traceability?.tracedCount) || 0)),
+      traceabilityOk: runResult?.traceability ? Boolean(runResult.traceability.ok) : Boolean(runResult?.ok),
+      injectionAlertCount: sanitizedAlerts.length,
+      scoreLabel: `${completedSlices}/${totalSlices}`,
+    },
+    timings: {
+      elapsedMs,
+      avgSliceDurationMs,
+      maxSliceDurationMs,
+      sliceTimeoutMs,
+    },
+    concurrency: {
+      maxConcurrency: Math.max(
+        0,
+        Math.trunc(Number(telemetry.maxConcurrency ?? context?.maxConcurrency ?? SWARM_DEFAULTS.maxConcurrency) || 0)
+      ),
+      peakConcurrency: Math.max(0, Math.trunc(Number(telemetry.peakConcurrency) || 0)),
+    },
+    providerPolicy: policySummary,
+    providerBreakdown,
+    inputIds,
+    slices: sanitizedSlices,
+    oneDoorOut: {
+      gateActive: Boolean(runResult?.oneDoorOut?.gateActive),
+      escalatedByInjection: Boolean(runResult?.oneDoorOut?.escalatedByInjection),
+      approvalRequired: Boolean(runResult?.oneDoorOut?.approvalRequired),
+      humanApproved: Boolean(runResult?.oneDoorOut?.humanApproved),
+      pendingCount: Array.isArray(runResult?.oneDoorOut?.pendingOutboundActions)
+        ? runResult.oneDoorOut.pendingOutboundActions.length
+        : 0,
+      releasedCount: Array.isArray(runResult?.oneDoorOut?.releasedActions)
+        ? runResult.oneDoorOut.releasedActions.length
+        : 0,
+    },
+    injectionAlerts: sanitizedAlerts,
+    error: runResult?.ok ? null : sanitizeHistoryText(runResult?.error || "", 200),
+    redacted: true,
+  };
+
+  swarmRunHistory.unshift(entry);
+  if (swarmRunHistory.length > maxEntries) {
+    swarmRunHistory.length = maxEntries;
+  }
+  return cloneJson(entry);
+}
+
+/**
+ * Kayıtlı sürü koşusu geçmişini (en yeniden eskiye, en fazla 20 kayıt) döndürür.
+ */
+function getSwarmRunHistory(options = {}) {
+  const rawLimit =
+    typeof options === "number"
+      ? options
+      : options && typeof options === "object"
+        ? options.limit
+        : SWARM_DEFAULTS.maxHistoryEntries;
+  const parsed = Number(rawLimit);
+  const limit = Number.isFinite(parsed)
+    ? Math.max(1, Math.min(SWARM_DEFAULTS.maxHistoryEntries, Math.trunc(parsed)))
+    : SWARM_DEFAULTS.maxHistoryEntries;
+  return cloneJson(swarmRunHistory.slice(0, limit));
+}
+
+/**
+ * Bellek içi sürü koşusu geçmişini temizler.
+ */
+function clearSwarmRunHistory() {
+  const cleared = swarmRunHistory.length;
+  swarmRunHistory.length = 0;
+  return { ok: true, cleared };
+}
+
+/**
+ * Kaydedilmiş temiz (redacted) sürü koşusu şablonunu tekrar oynatır ve orijinal metriklerle karşılaştırır.
+ * Ham güvenilmeyen girdiler asla geçmişte tutulmadığı için tekrar oynatma yalnızca güvenli meta verilerle çalışır.
+ */
+async function replaySwarmRun(runIdOrOptions = "latest", overrides = {}) {
+  const opts =
+    runIdOrOptions && typeof runIdOrOptions === "object" && !Array.isArray(runIdOrOptions)
+      ? { ...runIdOrOptions, ...(overrides && typeof overrides === "object" ? overrides : {}) }
+      : { runId: runIdOrOptions, ...(overrides && typeof overrides === "object" ? overrides : {}) };
+
+  const requestedId = typeof opts.runId === "string" ? opts.runId.trim() : "";
+  const original =
+    !requestedId || requestedId === "latest"
+      ? swarmRunHistory[0] || null
+      : swarmRunHistory.find((entry) => entry.runId === requestedId) || null;
+
+  if (!original) {
+    return {
+      ok: false,
+      mode: "swarm_replay",
+      notFound: true,
+      error: requestedId
+        ? `Belirtilen sürü koşusu geçmişte bulunamadı: "${sanitizeHistoryId(requestedId, 80)}"`
+        : "Tekrar oynatılacak kayıtlı sürü koşusu bulunamadı.",
+    };
+  }
+
+  if (!Array.isArray(original.slices) || original.slices.length === 0) {
+    return {
+      ok: false,
+      mode: "swarm_replay",
+      replayedFrom: original.runId,
+      error: "Kayıtlı koşuda tekrar oynatılabilir geçerli dilim meta verisi bulunmuyor.",
+      original: cloneJson(original),
+    };
+  }
+
+  const replaySlices = original.slices.map((s) => ({
+    id: s.sliceId,
+    step: s.step || "extract",
+    provider: s.providerKey && s.providerKey !== "unknown" ? s.providerKey : undefined,
+    model: s.model || undefined,
+    files: Array.isArray(s.files) ? [...s.files] : [],
+    tools: Array.isArray(s.tools) ? [...s.tools] : [],
+    mockResult: `Replay (${original.runId}) -> ${s.sliceId} tamamlandı.`,
+    traces: [],
+  }));
+
+  const replayWorkOrder = opts.workOrder || {
+    job: original.job,
+    inputs: original.inputIds.map((id) => ({ id, source: id, content: "" })),
+    requireTraceability: opts.requireTraceability === true,
+  };
+
+  const replayResult = await runSwarmOrchestration({
+    workOrder: replayWorkOrder,
+    slices: replaySlices,
+    workers: opts.workers || [],
+    maxConcurrency: opts.maxConcurrency ?? (original.concurrency?.maxConcurrency || SWARM_DEFAULTS.maxConcurrency),
+    sliceTimeoutMs: opts.sliceTimeoutMs ?? (original.timings?.sliceTimeoutMs || SWARM_DEFAULTS.sliceTimeoutMs),
+    providerPolicy: opts.providerPolicy ?? original.providerPolicy,
+    workerFn: opts.workerFn,
+    synthesizerFn: opts.synthesizerFn,
+    humanApproved: opts.humanApproved === true,
+    recordHistory: opts.recordHistory !== false,
+    replayedFrom: original.runId,
+  });
+
+  const replayStage = replayResult.ok ? "completed" : String(replayResult.stage || "error");
+  const replayCompleted = replayResult.telemetry?.completedSlices ?? 0;
+  const replayTotal = replayResult.telemetry?.totalSlices ?? replaySlices.length;
+
+  return {
+    ok: replayResult.ok,
+    mode: "swarm_replay",
+    replayedFrom: original.runId,
+    runId: replayResult.runId || null,
+    original: cloneJson(original),
+    replay: replayResult,
+    comparison: {
+      okMatched: Boolean(replayResult.ok) === Boolean(original.ok),
+      stageMatched: replayStage === original.stage,
+      sliceCountMatched: replayTotal === original.scores.totalSlices,
+      completedSlicesDelta: replayCompleted - original.scores.completedSlices,
+      durationDeltaMs: (replayResult.elapsedMs || 0) - (original.timings?.elapsedMs || 0),
+    },
+  };
+}
+
 function getSwarmCapabilities() {
   return {
     enabled: true,
@@ -1156,6 +1492,8 @@ function getSwarmCapabilities() {
     providers: SWARM_PROVIDER_PROFILES,
     routingStrategies: ["round_robin", "priority"],
     policyPresets: ["round_robin", "priority", "grok_first", "gemini_first", "hydrogen_only", "grok_only"],
+    historyMaxEntries: SWARM_DEFAULTS.maxHistoryEntries,
+    historyCount: swarmRunHistory.length,
     securityInvariants: [
       "disjoint_slice_ownership",
       "read_only_worker_tools",
@@ -1165,6 +1503,7 @@ function getSwarmCapabilities() {
       "number_traceability",
       "one_door_out_human_approval",
       "injection_escalation",
+      "redacted_run_history",
     ],
   };
 }
@@ -1178,7 +1517,7 @@ function getSwarmCapabilities() {
  * - İşçi dilimlerinde yalnızca salt-okunur araç izni (`enforceWorkerReadOnlyTools`)
  * - `<untrusted_data>` izolasyonu, sayısal kanıt izlenebilirliği (`verifyNumberTraceability`)
  * - `oneDoorOut` insan onayı kapısı + enjeksiyon tespitiyle zorunlu onay yükseltmesi
- * - Dilim bazlı yapılandırılmış telemetri (`telemetry`)
+ * - Dilim bazlı yapılandırılmış telemetri (`telemetry`) ve temizlenmiş koşu geçmişi
  */
 async function runSwarmOrchestration({
   workOrder: rawWorkOrder,
@@ -1190,31 +1529,48 @@ async function runSwarmOrchestration({
   workerFn,
   synthesizerFn,
   humanApproved = false,
+  recordHistory = true,
+  replayedFrom = null,
 } = {}) {
   const startedAt = Date.now();
   const workOrder = createWorkOrder(rawWorkOrder);
   const policy = normalizeSwarmPolicy(providerPolicy);
 
+  const finalizeRun = (result, meta = {}) => {
+    if (recordHistory !== false) {
+      const recorded = recordSwarmRun(result, {
+        workOrder,
+        slices,
+        providerPolicy: policy,
+        maxConcurrency: meta.maxConcurrency ?? maxConcurrency,
+        sliceTimeoutMs: meta.sliceTimeoutMs ?? sliceTimeoutMs,
+        replayedFrom,
+      });
+      return { ...result, runId: recorded.runId };
+    }
+    return result;
+  };
+
   if (!Array.isArray(slices) || slices.length === 0) {
-    return {
+    return finalizeRun({
       ok: false,
       mode: "swarm",
       stage: "slice_validation",
       error: "En az bir iş dilimi (slice) gereklidir.",
       conflicts: [],
       elapsedMs: Date.now() - startedAt,
-    };
+    });
   }
 
   if (slices.length > SWARM_DEFAULTS.maxSlices) {
-    return {
+    return finalizeRun({
       ok: false,
       mode: "swarm",
       stage: "slice_validation",
       error: `Dilim sayısı üst sınırı aşıldı (${slices.length}/${SWARM_DEFAULTS.maxSlices}).`,
       conflicts: [],
       elapsedMs: Date.now() - startedAt,
-    };
+    });
   }
 
   // Benzersiz dilim kimliği kontrolü
@@ -1223,14 +1579,14 @@ async function runSwarmOrchestration({
   for (let i = 0; i < slices.length; i++) {
     const s = slices[i];
     if (!s || typeof s !== "object" || Array.isArray(s)) {
-      return {
+      return finalizeRun({
         ok: false,
         mode: "swarm",
         stage: "slice_validation",
         error: `Dilim #${i + 1} geçersiz.`,
         conflicts: [],
         elapsedMs: Date.now() - startedAt,
-      };
+      });
     }
     const sid = String(s.id || `slice_${i + 1}`).trim();
     if (seenSliceIds.has(sid)) {
@@ -1240,26 +1596,26 @@ async function runSwarmOrchestration({
     }
   }
   if (duplicateIds.length > 0) {
-    return {
+    return finalizeRun({
       ok: false,
       mode: "swarm",
       stage: "slice_validation",
       error: `Yinelenen dilim kimliği tespit edildi: ${duplicateIds.map((d) => d.sliceId).join(", ")}`,
       conflicts: duplicateIds,
       elapsedMs: Date.now() - startedAt,
-    };
+    });
   }
 
   const disjoint = validateDisjointSlices(slices);
   if (!disjoint.ok) {
-    return {
+    return finalizeRun({
       ok: false,
       mode: "swarm",
       stage: "slice_validation",
       error: disjoint.error,
       conflicts: disjoint.conflicts,
       elapsedMs: Date.now() - startedAt,
-    };
+    });
   }
 
   const rawConcurrency = Number(maxConcurrency);
@@ -1596,16 +1952,19 @@ async function runSwarmOrchestration({
   // Tam-dilim bariyeri: tüm dilimler başarıyla dönmeden rapor üretilmez
   if (failedSlices.length > 0) {
     const elapsedMs = Date.now() - startedAt;
-    return {
-      ok: false,
-      mode: "swarm",
-      stage: "worker_slices",
-      error: `${failedSlices.length}/${sliceResults.length} sürü dilimi tamamlanamadı; tüm dilimler dönmeden rapor üretilmez.`,
-      sliceResults,
-      injectionAlerts,
-      telemetry: buildTelemetry(elapsedMs),
-      elapsedMs,
-    };
+    return finalizeRun(
+      {
+        ok: false,
+        mode: "swarm",
+        stage: "worker_slices",
+        error: `${failedSlices.length}/${sliceResults.length} sürü dilimi tamamlanamadı; tüm dilimler dönmeden rapor üretilmez.`,
+        sliceResults,
+        injectionAlerts,
+        telemetry: buildTelemetry(elapsedMs),
+        elapsedMs,
+      },
+      { maxConcurrency: effectiveConcurrency, sliceTimeoutMs: effectiveTimeoutMs }
+    );
   }
 
   const allTraces = sliceResults.flatMap((r) => r.traces);
@@ -1638,17 +1997,20 @@ async function runSwarmOrchestration({
 
   if (workOrder.requireTraceability && !traceability.ok) {
     const elapsedMs = Date.now() - startedAt;
-    return {
-      ok: false,
-      mode: "swarm",
-      stage: "traceability_gate",
-      error: "DONE WHEN kapısı reddetti: Rapordaki bazı sayılar girdi dosyalarına izlenemiyor (tahmin/uydurma sayı yasağı).",
-      traceability,
-      sliceResults,
-      injectionAlerts,
-      telemetry: buildTelemetry(elapsedMs),
-      elapsedMs,
-    };
+    return finalizeRun(
+      {
+        ok: false,
+        mode: "swarm",
+        stage: "traceability_gate",
+        error: "DONE WHEN kapısı reddetti: Rapordaki bazı sayılar girdi dosyalarına izlenemiyor (tahmin/uydurma sayı yasağı).",
+        traceability,
+        sliceResults,
+        injectionAlerts,
+        telemetry: buildTelemetry(elapsedMs),
+        elapsedMs,
+      },
+      { maxConcurrency: effectiveConcurrency, sliceTimeoutMs: effectiveTimeoutMs }
+    );
   }
 
   const outboundActions = Array.isArray(synthesized?.outboundActions) ? synthesized.outboundActions : [];
@@ -1658,35 +2020,38 @@ async function runSwarmOrchestration({
   const releasedActions = needsApproval && !humanApproved ? [] : outboundActions;
   const elapsedMs = Date.now() - startedAt;
 
-  return {
-    ok: true,
-    mode: "swarm",
-    orchestratorModel: MODEL_TIERS.neon.id,
-    orchestratorThinkingLevel: resolveThinkingLevel("write", MODEL_TIERS.neon.id),
-    workOrder: {
-      job: workOrder.job,
-      output: workOrder.output,
-      doneWhen: workOrder.doneWhen,
-      never: workOrder.never,
+  return finalizeRun(
+    {
+      ok: true,
+      mode: "swarm",
+      orchestratorModel: MODEL_TIERS.neon.id,
+      orchestratorThinkingLevel: resolveThinkingLevel("write", MODEL_TIERS.neon.id),
+      workOrder: {
+        job: workOrder.job,
+        output: workOrder.output,
+        doneWhen: workOrder.doneWhen,
+        never: workOrder.never,
+      },
+      report: synthesized?.report || "",
+      followUpList: Array.isArray(synthesized?.followUpList) ? synthesized.followUpList : allCouldNotDo,
+      checkedFiles: allChecked,
+      couldNotDo: allCouldNotDo,
+      traceability,
+      injectionAlerts,
+      sliceResults,
+      telemetry: buildTelemetry(elapsedMs),
+      oneDoorOut: {
+        gateActive,
+        escalatedByInjection,
+        approvalRequired: needsApproval && !humanApproved,
+        humanApproved: Boolean(humanApproved),
+        releasedActions,
+        pendingOutboundActions: needsApproval && !humanApproved ? outboundActions : [],
+      },
+      elapsedMs,
     },
-    report: synthesized?.report || "",
-    followUpList: Array.isArray(synthesized?.followUpList) ? synthesized.followUpList : allCouldNotDo,
-    checkedFiles: allChecked,
-    couldNotDo: allCouldNotDo,
-    traceability,
-    injectionAlerts,
-    sliceResults,
-    telemetry: buildTelemetry(elapsedMs),
-    oneDoorOut: {
-      gateActive,
-      escalatedByInjection,
-      approvalRequired: needsApproval && !humanApproved,
-      humanApproved: Boolean(humanApproved),
-      releasedActions,
-      pendingOutboundActions: needsApproval && !humanApproved ? outboundActions : [],
-    },
-    elapsedMs,
-  };
+    { maxConcurrency: effectiveConcurrency, sliceTimeoutMs: effectiveTimeoutMs }
+  );
 }
 
 module.exports = {
@@ -1713,6 +2078,10 @@ module.exports = {
   verifyNumberTraceability,
   resolveSwarmWorkerRoute,
   getSwarmCapabilities,
+  recordSwarmRun,
+  getSwarmRunHistory,
+  clearSwarmRunHistory,
+  replaySwarmRun,
   runNeonOrchestration,
   runSwarmOrchestration,
   evaluateUnattendedReadiness,

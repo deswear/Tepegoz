@@ -318,15 +318,23 @@ function createRouter(deps) {
       },
     },
     "/api/orchestrate": {
-      GET: async (_req, res) => {
+      GET: async (_req, res, reqUrl) => {
+        const rawLimit = reqUrl?.searchParams?.get("limit");
+        const parsedLimit = rawLimit !== null && rawLimit !== "" ? Number(rawLimit) : undefined;
+        const history = neonOrchestrator.getSwarmRunHistory(
+          Number.isFinite(parsedLimit) ? { limit: parsedLimit } : {}
+        );
         sendJson(res, 200, {
           ok: true,
-          modes: ["neon", "swarm", "readiness_check"],
+          modes: ["neon", "swarm", "swarm_history", "swarm_replay", "readiness_check"],
           tiers: neonOrchestrator.MODEL_TIERS,
           stepThinkingLevels: neonOrchestrator.STEP_THINKING_LEVELS,
           readOnlyWorkerTools: [...neonOrchestrator.READ_ONLY_WORKER_TOOLS],
           mutatingOrOutboundTools: [...neonOrchestrator.MUTATING_OR_OUTBOUND_TOOLS],
           swarm: neonOrchestrator.getSwarmCapabilities(),
+          historyCount: history.length,
+          historyMaxEntries: neonOrchestrator.SWARM_DEFAULTS.maxHistoryEntries,
+          history,
         });
       },
       POST: async (req, res) => {
@@ -337,6 +345,47 @@ function createRouter(deps) {
             ...neonOrchestrator.evaluateUnattendedReadiness(body),
           });
           return;
+        }
+        if (body.mode === "swarm_history") {
+          if (body.action === "clear" || body.clear === true) {
+            const cleared = neonOrchestrator.clearSwarmRunHistory();
+            sendJson(res, 200, {
+              ok: true,
+              mode: "swarm_history",
+              cleared: cleared.cleared,
+              count: 0,
+              maxEntries: neonOrchestrator.SWARM_DEFAULTS.maxHistoryEntries,
+              history: [],
+            });
+            return;
+          }
+          const history = neonOrchestrator.getSwarmRunHistory(
+            body.limit !== undefined ? { limit: body.limit } : {}
+          );
+          sendJson(res, 200, {
+            ok: true,
+            mode: "swarm_history",
+            count: history.length,
+            maxEntries: neonOrchestrator.SWARM_DEFAULTS.maxHistoryEntries,
+            history,
+          });
+          return;
+        }
+        if (body.mode === "swarm_replay") {
+          try {
+            const replayRes = await neonOrchestrator.replaySwarmRun({
+              runId: typeof body.runId === "string" ? body.runId : "latest",
+              maxConcurrency: body.maxConcurrency,
+              sliceTimeoutMs: body.sliceTimeoutMs,
+              providerPolicy: body.providerPolicy,
+              humanApproved: body.humanApproved === true,
+              recordHistory: body.recordHistory !== false,
+            });
+            sendJson(res, replayRes.ok ? 200 : replayRes.notFound ? 404 : 400, replayRes);
+            return;
+          } catch (err) {
+            throw new HttpError(400, err?.message || "Swarm tekrar oynatma hatası.");
+          }
         }
         try {
           const result =
