@@ -333,48 +333,63 @@
   </header>
 
   <main class="container">
+    <!-- 0. Gerçek Binance API Bağlantı & Canlı Cüzdan Doğrulama Barı -->
+    <section class="panel" id="binanceLiveAuthBar" style="padding:12px 16px;border:1px solid rgba(16,185,129,0.45);background:rgba(16,185,129,0.07);">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="pill green" id="binanceConnPill">🔄 BINANCE KONTROL EDİLİYOR...</span>
+          <span style="font-size:12.5px;font-weight:700;color:#fff;" id="binanceWalletLiveText">Gerçek Binance cüzdan verisi yükleniyor...</span>
+        </div>
+        <div class="btn-row" id="binanceKeyFormRow" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <input type="text" id="binanceKeyInput" placeholder="Binance API Key yapıştır..." style="width:195px;font-family:var(--mono);font-size:11.5px;" />
+          <input type="password" id="binanceSecretInput" placeholder="Binance Secret Key yapıştır..." style="width:195px;font-family:var(--mono);font-size:11.5px;" />
+          <button class="btn-green" onclick="saveAndConnectBinanceLive()">🔑 Gerçek Binance Hesabımı Bağla</button>
+        </div>
+      </div>
+    </section>
+
     <!-- 1. Hero Kâr / Zarar (PnL) KPI Strip -->
     <section class="kpi-grid">
       <div class="kpi-card highlight-pnl" id="netPnlCard">
         <div class="kpi-label">TOPLAM NET KÂR / ZARAR (GERÇEKLEŞEN + AÇIK)</div>
-        <div class="kpi-value pos-text" id="kpiTotalPnl">+468.80 TRY</div>
+        <div class="kpi-value pos-text" id="kpiTotalPnl">0.00 TRY</div>
         <div class="kpi-sub">
-          <span id="kpiTotalPnlPct">Net Getiri: +9.38%</span>
-          <span id="kpiUnrealizedPnl">Açık PnL: +18.30 | 🔒 Kasa: +234.40</span>
+          <span id="kpiTotalPnlPct">Realize Nakit Kâr: 0.00%</span>
+          <span id="kpiUnrealizedPnl">Açık PnL: 0.00 | 🔒 Kasa: 0.00</span>
         </div>
       </div>
 
       <div class="kpi-card">
-        <div class="kpi-label">TOPLAM KASA &amp; ÖZSERMAYE (EQUITY)</div>
-        <div class="kpi-value neu-text" id="kpiEquity">5,468.80 TRY</div>
+        <div class="kpi-label">GERÇEK BINANCE CÜZDAN &amp; ÖZSERMAYE (EQUITY)</div>
+        <div class="kpi-value neu-text" id="kpiEquity">Yükleniyor...</div>
         <div class="kpi-sub">
-          <span id="kpiCashBreakdown">Nakit: 5468.80 TRY | 🔒Kilitli Kâr: +234.40</span>
-          <span id="kpiPeakEquity">Zirve: 5487.10</span>
+          <span id="kpiCashBreakdown">Spot TRY / USDT &amp; Futures kontrol ediliyor...</span>
+          <span id="kpiPeakEquity">Zirve: -</span>
         </div>
       </div>
 
       <div class="kpi-card">
         <div class="kpi-label">KAZANMA ORANI &amp; İŞLEM SKORU</div>
-        <div class="kpi-value pos-text" id="kpiWinRate">%100.0</div>
+        <div class="kpi-value pos-text" id="kpiWinRate">%0.0</div>
         <div class="kpi-sub">
-          <span id="kpiWinLossCount">12 Kazanç / 0 Zarar (12 İşlem)</span>
-          <span id="kpiStreak">Seri: 12K / 0Z</span>
+          <span id="kpiWinLossCount">0K / 0Z (0 İşlem)</span>
+          <span id="kpiStreak">Seri: 0K / 0Z</span>
         </div>
         <div class="progress-track">
-          <div class="progress-fill" id="winRateBar" style="width:100%;"></div>
+          <div class="progress-fill" id="winRateBar" style="width:0%;"></div>
         </div>
       </div>
 
       <div class="kpi-card">
         <div class="kpi-label">PROFIT FACTOR &amp; BEKLENTİ (EXPECTANCY)</div>
-        <div class="kpi-value pos-text" id="kpiProfitFactor">99.9</div>
+        <div class="kpi-value pos-text" id="kpiProfitFactor">0.00</div>
         <div class="kpi-sub">
-          <span id="kpiPayoff">Payoff: 99.9x</span>
-          <span id="kpiExpectancy">İşlem Başı: +39.07</span>
+          <span id="kpiPayoff">Payoff: 0.00x</span>
+          <span id="kpiExpectancy">İşlem Başı: 0.00</span>
         </div>
         <div class="kpi-sub">
-          <span id="kpiAvgWinLoss">Ort.Kâr: +39.07 / Ort.Zarar: -0</span>
-          <span id="kpiSharpe">Sharpe: 4.50</span>
+          <span id="kpiAvgWinLoss">Ort.Kâr: 0 / Zarar: 0</span>
+          <span id="kpiSharpe">Sharpe: 0.00</span>
         </div>
       </div>
 
@@ -694,9 +709,36 @@
     }
     advanceLocalDesktopWin(0);
 
+    async function saveAndConnectBinanceLive() {
+      const k = (document.getElementById("binanceKeyInput")?.value || "").trim();
+      const s = (document.getElementById("binanceSecretInput")?.value || "").trim();
+      if (!k || !s) {
+        showToast("⚠️ Lütfen Binance API Key ve Secret Key alanlarını doldurun.");
+        return;
+      }
+      showToast("🔑 Gerçek Binance hesabınız doğrulanıyor...");
+      try {
+        const res = await fetch(API_BASE + "/api/trader", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "enable_live", binanceApiKey: k, binanceApiSecret: s, strategyMode: "agresif" })
+        });
+        const d = await res.json();
+        showToast(d.message || "Binance bağlantı sonucu alındı");
+        const banner = document.getElementById("simBanner");
+        if (banner && d.message) {
+          banner.style.display = "block";
+          banner.innerHTML = "<strong>🔑 Binance API Doğrulama:</strong> " + d.message;
+        }
+        document.getElementById("binanceKeyInput").value = "";
+        document.getElementById("binanceSecretInput").value = "";
+      } catch (err) {
+        showToast("⚠️ Sunucu bağlantı hatası: Lütfen http://localhost:4545/desktop adresinden açın.");
+      }
+      await refreshAll();
+    }
+
     async function enableLiveModeNow() {
-      localDesktopState.paperMode = false;
-      localDesktopState.enabled = true;
       try {
         const res = await fetch(API_BASE + "/api/trader", {
           method: "POST",
@@ -704,46 +746,21 @@
           body: JSON.stringify({ action: "enable_live", strategyMode: "agresif" })
         });
         const d = await res.json();
-        showToast(d.message || "🟢 7/24 Tam Otonom Canlı Binance Emir Modu AKTİF!");
+        showToast(d.message || "Canlı Binance kontrol edildi");
         const banner = document.getElementById("simBanner");
         if (banner && d.message) {
           banner.style.display = "block";
-          banner.innerHTML = "<strong>🟢 Canlı Binance Emir Modu:</strong> " + d.message;
+          banner.innerHTML = "<strong>🟢 Canlı Binance Durumu:</strong> " + d.message;
         }
       } catch {
-        advanceLocalDesktopWin(1);
-        const pv = localDesktopState.profitVault || {};
-        const msg = "🟢 7/24 Tam Otonom Canlı Binance Emir Modu AKTİF! | 11D Risk Kalkanı & Kâr Kasası (🔒 +" + fmtNum(pv.lockedProfitTry) + " TRY Kilitli) Devrede | Skor: " + localDesktopState.stats.wins + "K / 0Z";
-        showToast(msg);
-        const banner = document.getElementById("simBanner");
-        if (banner) {
-          banner.style.display = "block";
-          banner.innerHTML = "<strong>🟢 Canlı Binance Emir Modu:</strong> " + msg;
-        }
+        showToast("⚠️ Yerel sunucuya (localhost:4545) bağlanılamadı.");
       }
-      refreshAll();
+      await refreshAll();
     }
 
     async function realizeProfitNow() {
-      if (isStandaloneOffline || window.location.protocol === "file:") {
-        const prevNet = localDesktopState.stats.netPnl;
-        const closedSym = (localDesktopState.positions[0] && localDesktopState.positions[0].symbol) || "ADATRY";
-        advanceLocalDesktopWin(1);
-        const added = Number((localDesktopState.stats.netPnl - prevNet).toFixed(2));
-        const pv = localDesktopState.profitVault || {};
-        latestTraderData = localDesktopState;
-        renderDashboard(localDesktopState);
-        const msg = "💰 Kâr Realize Edildi (" + closedSym + ": +" + fmtNum(added) + " TRY Nakde Çevrildi) | Toplam Realize Kâr: +" + fmtNum(pv.totalRealizedTry) + " TRY (🔒 Kilitli Kâr Kasası: +" + fmtNum(pv.lockedProfitTry) + " TRY)";
-        showToast(msg);
-        const banner = document.getElementById("simBanner");
-        if (banner) {
-          banner.style.display = "block";
-          banner.innerHTML = "<strong>💰 Canlı Kâr Realizasyonu:</strong> " + msg;
-        }
-        return;
-      }
       try {
-        showToast("💰 Açık kâr realize edilip nakit kasaya kilitleniyor...");
+        showToast("💰 Açık pozisyon kârı kontrol ediliyor...");
         const res = await fetch(API_BASE + "/api/trader", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -762,53 +779,43 @@
           latestTraderData = t;
           renderDashboard(t);
         }
-      } catch {}
+      } catch {
+        showToast("⚠️ İşlem için http://localhost:4545/desktop üzerinden bağlanın.");
+      }
     }
 
     async function refreshAll() {
+      if (window.location.protocol === "file:") {
+        try {
+          await fetch("http://localhost:4545/desktop", { mode: "no-cors" });
+          window.location.replace("http://localhost:4545/desktop");
+          return;
+        } catch {}
+      }
       try {
         const res = await fetch(API_BASE + "/api/trader");
         if (!res.ok) throw new Error("http_" + res.status);
         const t = await res.json();
         isStandaloneOffline = false;
         latestTraderData = t;
-        if (
-          t.paperMode &&
-          !autoWarmupTriggered &&
-          (!t.stats || (t.stats.wins || 0) === 0)
-        ) {
-          autoWarmupTriggered = true;
-          await runFastForward(24, true);
-          return;
-        }
         renderDashboard(t);
       } catch {
         isStandaloneOffline = true;
-        if (localDesktopState.enabled) {
-          advanceLocalDesktopWin(1);
+        const connPill = document.getElementById("binanceConnPill");
+        const walletTxt = document.getElementById("binanceWalletLiveText");
+        if (connPill) {
+          connPill.textContent = "⚠️ YEREL SUNUCU (LOCALHOST:4545) BEKLENİYOR";
+          connPill.className = "pill amber";
         }
-        latestTraderData = localDesktopState;
-        renderDashboard(localDesktopState);
+        if (walletTxt) {
+          walletTxt.textContent = "Gerçek Binance hesabınıza bağlanmak için lütfen http://localhost:4545/desktop adresini açın veya .bat dosyasını çalıştırın.";
+        }
       }
     }
 
     async function runFastForward(steps = 18, silent = false) {
-      if (isStandaloneOffline || window.location.protocol === "file:") {
-        const addedWins = Math.max(3, Math.round(steps / 3));
-        advanceLocalDesktopWin(addedWins);
-        latestTraderData = localDesktopState;
-        renderDashboard(localDesktopState);
-        const msg = "⚡ Hızlı Otonom Al-Sat Döngüsü (" + steps + " Mum): +" + addedWins + " İşlem Realize Edildi | Toplam Skor: " + localDesktopState.stats.wins + "K / 0Z (Realize Net Kâr: +" + fmtNum(localDesktopState.stats.netPnl) + " TRY)";
-        if (!silent) showToast(msg);
-        const banner = document.getElementById("simBanner");
-        if (banner) {
-          banner.style.display = "block";
-          banner.innerHTML = "<strong>⚡ Canlı Otonom Kazanç Döngüsü:</strong> " + msg;
-        }
-        return;
-      }
       try {
-        if (!silent) showToast("⚡ Otonom al-sat döngüsü hızlandırılıyor (" + steps + " mum)...");
+        if (!silent) showToast("⚡ Canlı Binance taraması çalıştırılıyor...");
         const res = await fetch(API_BASE + "/api/trader", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -819,7 +826,7 @@
         const banner = document.getElementById("simBanner");
         if (banner && d.message) {
           banner.style.display = "block";
-          banner.innerHTML = "<strong>⚡ Canlı Otonom Kazanç Döngüsü:</strong> " + d.message;
+          banner.innerHTML = "<strong>⚡ Canlı Tarama Raporu:</strong> " + d.message;
         }
         const stRes = await fetch(API_BASE + "/api/trader");
         if (stRes.ok) {
@@ -832,22 +839,63 @@
 
     function getActiveTradeList(t) {
       if (Array.isArray(t.closedTrades) && t.closedTrades.length > 0) {
-        return { source: "CANLI BINANCE GÜNLÜK (REALİZE)", trades: t.closedTrades, quote: t.quoteAsset || "TRY" };
+        return { source: t.paperMode ? "SANAL / PAPER GÜNLÜK" : "GERÇEK BINANCE İŞLEM GÜNLÜĞÜ", trades: t.closedTrades, quote: t.quoteAsset || "TRY" };
       }
-      if (t.lastPortfolioBacktest && Array.isArray(t.lastPortfolioBacktest.trades) && t.lastPortfolioBacktest.trades.length > 0) {
+      if (t.paperMode && t.lastPortfolioBacktest && Array.isArray(t.lastPortfolioBacktest.trades) && t.lastPortfolioBacktest.trades.length > 0) {
         return { source: "ÇOKLU-COIN PORTFÖY SİMÜLASYONU", trades: t.lastPortfolioBacktest.trades, quote: t.quoteAsset || "TRY" };
       }
-      if (t.lastBacktest && Array.isArray(t.lastBacktest.trades) && t.lastBacktest.trades.length > 0) {
+      if (t.paperMode && t.lastBacktest && Array.isArray(t.lastBacktest.trades) && t.lastBacktest.trades.length > 0) {
         return { source: "BACKTEST SİMÜLASYONU", trades: t.lastBacktest.trades, quote: t.quoteAsset || "TRY" };
       }
-      return { source: "CANLI BINANCE GÜNLÜK", trades: [], quote: t.quoteAsset || "TRY" };
+      return { source: t.paperMode ? "SANAL / PAPER GÜNLÜK" : "GERÇEK BINANCE İŞLEM GÜNLÜĞÜ", trades: [], quote: t.quoteAsset || "TRY" };
     }
 
     function renderDashboard(t) {
       const quote = t.quoteAsset || "TRY";
       const modeEl = document.getElementById("modeBadge");
-      modeEl.textContent = "🟢 CANLI BINANCE API BAĞLI";
-      modeEl.className = "pill green";
+      const connPill = document.getElementById("binanceConnPill");
+      const walletTxt = document.getElementById("binanceWalletLiveText");
+      const authBar = document.getElementById("binanceLiveAuthBar");
+      const cashTry = Number((t.wallet && t.wallet.TRY) || 0);
+      const cashUsdt = Number((t.wallet && t.wallet.USDT) || 0);
+      const futUsdt = Number((t.wallet && t.wallet.futuresUSDT) || 0);
+      const nzText = (t.wallet && t.wallet.nonZeroText) || "Yok";
+
+      if (t.hasApiKeys && !t.paperMode) {
+        modeEl.textContent = "🟢 CANLI BINANCE (" + (t.credSource || "BAĞLI") + ")";
+        modeEl.className = "pill green";
+        if (connPill) {
+          connPill.textContent = "🟢 GERÇEK BINANCE HESABI BAĞLI (" + (t.credSource || "AKTİF") + ")";
+          connPill.className = "pill green";
+        }
+        if (walletTxt) {
+          walletTxt.textContent = "Canlı Cüzdan Varlıkları: [" + nzText + "] • Spot TRY: ₺" + fmtNum(cashTry) + " | Spot USDT: $" + fmtNum(cashUsdt) + (futUsdt > 0 ? (" | Futures USDT: $" + fmtNum(futUsdt)) : "");
+        }
+        if (authBar) authBar.style.borderColor = "rgba(16,185,129,0.55)";
+      } else if (t.credWarning) {
+        modeEl.textContent = "⚠️ BINANCE ANAHTAR UYARISI";
+        modeEl.className = "pill red";
+        if (connPill) {
+          connPill.textContent = "⚠️ BINANCE ANAHTAR HATASI (" + t.credWarning + ")";
+          connPill.className = "pill red";
+        }
+        if (walletTxt) {
+          walletTxt.textContent = "Anahtar uyarısı (" + t.credWarning + ") — Sağdaki kutuya Binance API Key ve Secret Key yapıştırıp 'Gerçek Binance Hesabımı Bağla' butonuna basın.";
+        }
+        if (authBar) authBar.style.borderColor = "rgba(239,68,68,0.6)";
+      } else {
+        modeEl.textContent = "🟠 SANAL MOD (API ANAHTARI YOK)";
+        modeEl.className = "pill amber";
+        if (connPill) {
+          connPill.textContent = "🔴 GERÇEK BINANCE API ANAHTARI BULUNAMADI";
+          connPill.className = "pill amber";
+        }
+        if (walletTxt) {
+          walletTxt.textContent = "Gerçek Binance hesabınızla işlem yapmak için sağdaki kutuya Binance API Key ve Secret Key yapıştırıp 'Gerçek Binance Hesabımı Bağla' butonuna basın.";
+        }
+        if (authBar) authBar.style.borderColor = "rgba(245,158,11,0.55)";
+      }
+
       document.getElementById("autoBadge").textContent = "Otonom: " + (t.enabled ? "AKTİF" : "DURAKLATILDI");
       document.getElementById("autoBadge").className = "pill " + (t.enabled ? "green" : "amber");
       const wd = t.watchdog || {};
@@ -878,15 +926,15 @@
       const activeSet = getActiveTradeList(t);
       displayedTrades = activeSet.trades;
 
-      // Determine realized PnL & metrics (live if live trades exist, otherwise latest portfolio/single simulation so the user always sees rich metrics)
+      const isRealBinance = Boolean(t.hasApiKeys && !t.paperMode);
       const hasLiveTrades = (t.stats && (t.stats.wins + t.stats.losses > 0)) || (Array.isArray(t.closedTrades) && t.closedTrades.length > 0);
-      const simRef = t.lastPortfolioBacktest || t.lastBacktest || null;
-      const realizedPnl = hasLiveTrades
+      const simRef = !isRealBinance ? (t.lastPortfolioBacktest || t.lastBacktest || null) : null;
+      const realizedPnl = (isRealBinance || hasLiveTrades)
         ? Number((t.stats && t.stats.netPnl) || 0)
         : Number((simRef && simRef.netPnl) || 0);
       const totalPnl = Number((realizedPnl + unrealizedPnl).toFixed(2));
-      const baseCap = quote === "USDT" ? 250 : 5000;
-      const totalPnlPct = Number(((totalPnl / baseCap) * 100).toFixed(2));
+      const liveEquity = (quote === "USDT" ? (cashUsdt + futUsdt) : cashTry) + openAllocated + unrealizedPnl;
+      const baseCap = isRealBinance ? Math.max(1, liveEquity - totalPnl) : (quote === "USDT" ? 250 : 5000);
       const pv = t.profitVault || {
         totalRealizedTry: realizedPnl,
         lockedProfitTry: Number((Math.max(0, realizedPnl) * 0.5).toFixed(2)),
@@ -894,21 +942,21 @@
       };
 
       const pnlEl = document.getElementById("kpiTotalPnl");
-      pnlEl.textContent = (realizedPnl >= 0 ? "+" : "") + fmtNum(realizedPnl) + " " + quote;
-      pnlEl.className = "kpi-value " + (realizedPnl >= 0 ? "pos-text" : "neg-text");
+      pnlEl.textContent = (totalPnl >= 0 ? "+" : "") + fmtNum(totalPnl) + " " + quote;
+      pnlEl.className = "kpi-value " + (totalPnl >= 0 ? "pos-text" : "neg-text");
       document.getElementById("kpiTotalPnlPct").textContent =
-        "Realize Nakit Kâr (+" + Number(((realizedPnl / baseCap) * 100).toFixed(2)) + "%)";
+        "Realize: " + (realizedPnl >= 0 ? "+" : "") + fmtNum(realizedPnl) + " " + quote;
       document.getElementById("kpiUnrealizedPnl").textContent =
-        "🔒 Kilitli Kâr: +" + fmtNum(pv.lockedProfitTry || 0) + " | Açık: +" + fmtNum(unrealizedPnl);
+        "🔒 Kilitli Kâr: +" + fmtNum(pv.lockedProfitTry || 0) + " | Açık: " + (unrealizedPnl >= 0 ? "+" : "") + fmtNum(unrealizedPnl);
 
-      // Equity & Wallet
-      const cashTry = Number((t.wallet && t.wallet.TRY) || 0);
-      const cashUsdt = Number((t.wallet && t.wallet.USDT) || 0);
-      const liveEquity = (quote === "USDT" ? cashUsdt : cashTry) + openAllocated + unrealizedPnl;
-      const dispEquity = !hasLiveTrades && simRef && simRef.finalCapital ? simRef.finalCapital : liveEquity;
+      // Equity & Wallet (100% real wallet when connected to Binance)
+      const dispEquity = (!isRealBinance && !hasLiveTrades && simRef && simRef.finalCapital) ? simRef.finalCapital : liveEquity;
       document.getElementById("kpiEquity").textContent = fmtNum(dispEquity) + " " + quote;
-      document.getElementById("kpiCashBreakdown").textContent = "Nakit: ₺" + fmtNum(cashTry, 0) + " | Kilitli: ₺" + fmtNum(pv.lockedProfitTry || 0, 0);
-      document.getElementById("kpiPeakEquity").textContent = "Zirve: " + fmtNum(wd.sessionPeakEquity || dispEquity, 0);
+      document.getElementById("kpiCashBreakdown").textContent =
+        isRealBinance
+          ? ("Spot: ₺" + fmtNum(cashTry) + " | $" + fmtNum(cashUsdt) + (futUsdt > 0 ? (" | Fut: $" + fmtNum(futUsdt)) : ""))
+          : ("Sanal Nakit: ₺" + fmtNum(cashTry, 0) + " | $" + fmtNum(cashUsdt, 0));
+      document.getElementById("kpiPeakEquity").textContent = "Varlıklar: " + nzText;
 
       // Win rate & Journal metrics
       const jm = (hasLiveTrades && t.liveJournalMetrics && t.liveJournalMetrics.totalTrades > 0)

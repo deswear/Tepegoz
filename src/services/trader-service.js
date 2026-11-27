@@ -5093,6 +5093,22 @@ function createTraderService({
 
   async function enableLiveModeService(options = {}) {
     const opts = options && typeof options === "object" ? options : {};
+    if (typeof opts.binanceApiKey === "string" && typeof opts.binanceApiSecret === "string") {
+      const k = opts.binanceApiKey.trim();
+      const s = opts.binanceApiSecret.trim();
+      if (k && s) {
+        const sealFn = typeof dpapiVault.sealSecret === "function" ? dpapiVault.sealSecret : (v) => v;
+        let existing = {};
+        try {
+          if (fs.existsSync(AI_CFG_FILE)) {
+            existing = JSON.parse(fs.readFileSync(AI_CFG_FILE, "utf8").replace(/^\uFEFF/, ""));
+          }
+        } catch {}
+        existing.binanceApiKey = sealFn(k);
+        existing.binanceApiSecret = sealFn(s);
+        fs.writeFileSync(AI_CFG_FILE, JSON.stringify(existing, null, 2), "utf8");
+      }
+    }
     const diag = getCredDiagnostics();
     const paper = isPaperMode();
     if (paper) {
