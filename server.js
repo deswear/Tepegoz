@@ -1,5 +1,31 @@
+const fs = require("fs");
 const http = require("http");
 const path = require("path");
+
+// Doğrudan `node server.js` çalıştırıldığında bile .env.bat / .env içindeki API anahtarlarını ve ARGUS_PORT değerini yükle
+(function loadLocalEnvFiles() {
+  for (const name of [".env.bat", ".env"]) {
+    const p = path.join(__dirname, name);
+    if (!fs.existsSync(p)) continue;
+    try {
+      const lines = fs.readFileSync(p, "utf8").split(/\r?\n/);
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line || line.startsWith("#") || line.startsWith("::") || /^rem\s/i.test(line)) continue;
+        const cleaned = line.replace(/^set\s+/i, "").replace(/^export\s+/i, "").replace(/^"+|"+$/g, "");
+        const eq = cleaned.indexOf("=");
+        if (eq <= 0) continue;
+        const key = cleaned.slice(0, eq).trim().replace(/^"+|"+$/g, "");
+        const val = cleaned.slice(eq + 1).trim().replace(/^"+|"+$/g, "");
+        if (key && !process.env[key]) {
+          process.env[key] = val;
+        }
+      }
+    } catch {
+      // ignore env file read errors
+    }
+  }
+})();
 
 const defaultEventBus = require("./src/core/event-bus");
 const defaultStorage = require("./src/core/storage");
@@ -522,23 +548,29 @@ function createApp(options = {}) {
           gravity_G: Number(argObj.gravity_G || 1.0),
         });
         const adr = m.runAdrenalineTest({ seeds: Number(argObj.seeds || 20) });
+        const cryptoBt = m.runCryptoAdrenalineBacktest({ startCash: 10000, bars: 120 });
+        const liveG11 = traderService && typeof traderService.getStatus === "function" ? traderService.getStatus().goliath11D : null;
         const msg =
-          `⚡ 11B ADRENALİN TESTİ (${adr.seeds} seed): Adrenalin Refleksi ${adr.reflex.extracted.mean.toFixed(1)} vs Pasif ${adr.passive.extracted.mean.toFixed(1)} (${adr.ratioExtracted.toFixed(2)}x kazanç) | ` +
-          `Hücre Sağkalımı %${(adr.passive.survival.mean * 100).toFixed(1)} -> %${(adr.reflex.survival.mean * 100).toFixed(1)} | ` +
-          `EKG Nabız: 72 -> ${adr.peakBpm} -> ${adr.finalBpm} BPM (${adr.supported ? "BAŞARILI" : "KISMEN"})`;
+          `⚡ 11B ADRENALİN + FİBONACCİ KALKANI (${adr.seeds} seed): Refleks ${adr.reflex.extracted.mean.toFixed(1)} vs Pasif ${adr.passive.extracted.mean.toFixed(1)} (${adr.ratioExtracted.toFixed(2)}x) | ` +
+          `Sağkalım %${(adr.passive.survival.mean * 100).toFixed(1)} -> %${(adr.reflex.survival.mean * 100).toFixed(1)} | ` +
+          `10.000 TL Kripto Flash-Crash Testi: Kalkanlı Bot ${cryptoBt.adrenalineBot.finalEquity} TL (DD %${cryptoBt.adrenalineBot.maxDrawdownPct}) vs Standart ${cryptoBt.standardBot.finalEquity} TL (DD %${cryptoBt.standardBot.maxDrawdownPct}) | ` +
+          `Canlı Kalkan: ${liveG11 ? `${liveG11.shieldMode} (Kasa Kilidi %${(liveG11.vaultLockRatio * 100).toFixed(1)}, Nesil #${liveG11.generation}, Asal p=${liveG11.adaptiveGenes?.primeRungValue || 31})` : "AKTİF"}`;
         addAutopilotLog("11B Adrenalin Testi", msg);
-        return { ok: true, message: msg, data: adr };
+        return { ok: true, message: msg, data: { adrenaline: adr, cryptoBacktest: cryptoBt, liveShield: liveG11 } };
       }
       case "goliath_11d_status": {
-        const { ERQuantumPlasmaModel } = require("./src/goliath/er_quantum_plasma_model");
+        const { ERQuantumPlasmaModel, decodePrimeDnaHelix, isFibonacciLucasPrimeBig } = require("./src/goliath/er_quantum_plasma_model");
         const m = new ERQuantumPlasmaModel({ cube_L: 3.0, magnetic_B: 1.0, gravity_G: 1.0 });
         const res = m.runEnsemble(10);
+        const dna = decodePrimeDnaHelix(res.maxExactPrime);
+        const fibOk = isFibonacciLucasPrimeBig(BigInt(res.maxExactPrime));
+        const liveG11 = traderService && typeof traderService.getStatus === "function" ? traderService.getStatus().goliath11D : null;
         const msg =
-          `🧬 11B ER-QPM: Yeşil Kuantum Kalp L=${res.cube.L}nm (${res.cube.wavelengthNm}nm, ΔE=${res.cube.energyEv}eV) | ` +
-          `Boğaz Çekimi %${(res.throatCaptureRate * 100).toFixed(1)} | Yörünge Tahmini %${(res.predRate * 100).toFixed(0)} | ` +
-          `Asal Adım t*=${res.maxStepPrime} | 68-Hane Asal DNA: ${res.maxExactPrime}`;
+          `🧬 11B ER-QPM CANLI DURUM: Yeşil Kuantum Kalp L=${res.cube.L}nm (${res.cube.wavelengthNm}nm, ΔE=${res.cube.energyEv}eV) | ` +
+          `28 Asal-DNA Sarmalı (p=2..107, ${dna.twinPrimePairs} ikiz asal, Fibonacci-Lucas: ${fibOk ? "DOĞRULANDI ✓" : "✗"}) | ` +
+          `Canlı Trader Kalkanı: ${liveG11 ? `${liveG11.shieldMode} | Kasa Kilidi: %${(liveG11.vaultLockRatio * 100).toFixed(1)} (1/φ) | Nabız: ${liveG11.bpm} BPM | Adaptif Nesil #${liveG11.generation} (TPx${liveG11.adaptiveGenes?.tpMult}, SLx${liveG11.adaptiveGenes?.slMult}, p=${liveG11.adaptiveGenes?.primeRungValue})` : "AKTİF"}`;
         addAutopilotLog("11B Kuantum DNA Raporu", msg);
-        return { ok: true, message: msg, data: res };
+        return { ok: true, message: msg, data: { model: res, dna, fibonacciLucasVerified: fibOk, liveShield: liveG11 } };
       }
       default:
         return { ok: false, message: "Desteklenmeyen aksiyon." };
@@ -550,10 +582,21 @@ function createApp(options = {}) {
     const lower = text.toLocaleLowerCase("tr-TR");
     if (!lower) return { ok: false, message: "Boş komut." };
 
-    if (lower.includes("adrenalin") || lower.includes("savaş") || lower.includes("savas")) {
+    if (lower.includes("adrenalin") || lower.includes("savaş") || lower.includes("savas") || lower.includes("flash") || lower.includes("şok") || lower.includes("sok")) {
       return executeAction("goliath_adrenaline_test", {});
     }
-    if (lower.includes("goliath") || lower.includes("11b") || lower.includes("dna") || lower.includes("solucan") || lower.includes("kuantum")) {
+    if (
+      lower.includes("goliath") ||
+      lower.includes("11b") ||
+      lower.includes("dna") ||
+      lower.includes("solucan") ||
+      lower.includes("kuantum") ||
+      lower.includes("fibonacci") ||
+      lower.includes("kalkan") ||
+      lower.includes("asal") ||
+      lower.includes("nesil") ||
+      lower.includes("evrim")
+    ) {
       return executeAction("goliath_11d_status", {});
     }
 
