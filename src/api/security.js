@@ -113,6 +113,15 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
     return entry;
   }
 
+  function getRetryAfterSeconds(req) {
+    const key = clientKey(req);
+    const rec = failedAttempts.get(key);
+    const remainingMs = rec
+      ? Math.max(0, RATE_LIMIT_WINDOW_MS - (Date.now() - rec.windowStart))
+      : RATE_LIMIT_WINDOW_MS;
+    return Math.max(1, Math.ceil(remainingMs / 1000));
+  }
+
   function isRateLimited(req) {
     const key = clientKey(req);
     const now = Date.now();
@@ -229,12 +238,15 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
     }
 
     if (isRateLimited(req)) {
+      const retryAfterSec = getRetryAfterSeconds(req);
       recordIntrusionAlert(req, pathname, "rate_limited");
       return {
         ok: false,
         status: 429,
         error: "Çok fazla hatalı doğrulama denemesi. Lütfen 1 dakika bekleyin.",
         requiresPin: true,
+        retryAfterSec,
+        headers: { "Retry-After": String(retryAfterSec) },
       };
     }
 
@@ -277,24 +289,28 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
   }
 
   async function handleSecurityAction(req, body = {}) {
+    const safeBody = body && typeof body === "object" && !Array.isArray(body) ? body : {};
     const action =
-      typeof body.action === "string" && body.action.trim()
-        ? body.action.trim()
-        : typeof body.enabled === "boolean"
-        ? body.enabled
+      typeof safeBody.action === "string" && safeBody.action.trim()
+        ? safeBody.action.trim()
+        : typeof safeBody.enabled === "boolean"
+        ? safeBody.enabled
           ? "enable"
           : "disable"
         : "";
 
     if (action === "verify") {
       if (isRateLimited(req)) {
+        const retryAfterSec = getRetryAfterSeconds(req);
         recordIntrusionAlert(req, "/api/security", "rate_limited_verify");
         return {
           status: 429,
+          headers: { "Retry-After": String(retryAfterSec) },
           body: {
             ok: false,
             error: "Çok fazla hatalı PIN denemesi. Lütfen 1 dakika bekleyin.",
             requiresPin: true,
+            retryAfterSec,
           },
         };
       }
@@ -304,7 +320,7 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
           body: { ok: false, error: "Kayıtlı PIN yapılandırılmamış." },
         };
       }
-      const candidatePin = typeof body.pin === "string" ? body.pin.trim() : "";
+      const candidatePin = typeof safeBody.pin === "string" ? safeBody.pin.trim() : "";
       if (!verifyPin(candidatePin)) {
         recordAuthFailure(req, "/api/security", "invalid_pin");
         return {
@@ -334,12 +350,36 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
 
     const canBypassAuth =
       !state.lanLockEnabled || (isLocalRequest(req) && !state.requireLocalhostAuth);
+
+    if (!canBypassAuth && isRateLimited(req)) {
+      const retryAfterSec = getRetryAfterSeconds(req);
+      recordIntrusionAlert(req, "/api/security", `rate_limited_${action}`);
+      return {
+        status: 429,
+        headers: { "Retry-After": String(retryAfterSec) },
+        body: {
+          ok: false,
+          error: "Çok fazla hatalı doğrulama denemesi. Lütfen 1 dakika bekleyin.",
+          requiresPin: true,
+          retryAfterSec,
+        },
+      };
+    }
+
+    const suppliedCurrentPin =
+      typeof safeBody.currentPin === "string" ? safeBody.currentPin.trim() : "";
     const hasValidAuth =
       canBypassAuth ||
       isCredentialValid(req) ||
-      (typeof body.currentPin === "string" && verifyPin(body.currentPin.trim()));
+      (Boolean(suppliedCurrentPin) && verifyPin(suppliedCurrentPin));
 
     if (!hasValidAuth) {
+      const hasSuppliedCred = Boolean(extractCredential(req) || suppliedCurrentPin);
+      recordAuthFailure(
+        req,
+        "/api/security",
+        hasSuppliedCred ? `invalid_${action}_credential` : `missing_${action}_credential`
+      );
       return {
         status: 401,
         body: {
@@ -350,8 +390,12 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
       };
     }
 
+    if (!canBypassAuth) {
+      clearAuthFailures(req);
+    }
+
     if (action === "enable") {
-      const nextPin = typeof body.pin === "string" ? body.pin.trim() : "";
+      const nextPin = typeof safeBody.pin === "string" ? safeBody.pin.trim() : "";
       if (!nextPin && !state.pinHash) {
         return {
           status: 400,
@@ -365,12 +409,16 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
             body: { ok: false, error: "PIN 4 ile 64 karakter arasında olmalıdır." },
           };
         }
+        const hadExistingPin = Boolean(state.pinHash);
         state.pinSalt = crypto.randomBytes(16).toString("hex");
         state.pinHash = hashPin(nextPin, state.pinSalt);
+        if (hadExistingPin) {
+          state.tokenSecret = crypto.randomBytes(32).toString("hex");
+        }
       }
       state.lanLockEnabled = true;
-      if (typeof body.requireLocalhostAuth === "boolean") {
-        state.requireLocalhostAuth = body.requireLocalhostAuth;
+      if (typeof safeBody.requireLocalhostAuth === "boolean") {
+        state.requireLocalhostAuth = safeBody.requireLocalhostAuth;
       }
       await persist();
       return {
@@ -387,8 +435,9 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
 
     // disable
     state.lanLockEnabled = false;
-    if (typeof body.requireLocalhostAuth === "boolean") {
-      state.requireLocalhostAuth = body.requireLocalhostAuth;
+    state.tokenSecret = crypto.randomBytes(32).toString("hex");
+    if (typeof safeBody.requireLocalhostAuth === "boolean") {
+      state.requireLocalhostAuth = safeBody.requireLocalhostAuth;
     }
     await persist();
     return {
@@ -412,6 +461,7 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
     verifyToken,
     issueToken,
     isRateLimited,
+    getRetryAfterSeconds,
     getIntrusionAlerts: () => [...intrusionAlerts],
   };
 }

@@ -322,6 +322,7 @@ function createRouter(deps) {
 
   const mobileCsp = buildHtmlCsp(mobilePwa.MOBILE_APP_HTML);
   const widgetCsp = buildHtmlCsp(widgetView.WIDGET_HTML);
+  const desktopCsp = buildHtmlCsp(desktopApp.DESKTOP_APP_HTML);
   let cachedIndexBuf = null;
   let cachedIndexCsp = null;
 
@@ -357,7 +358,7 @@ function createRouter(deps) {
     },
     "/desktop": {
       GET: async (_req, res) => {
-        sendHtml(res, desktopApp.DESKTOP_APP_HTML);
+        sendHtml(res, desktopApp.DESKTOP_APP_HTML, desktopCsp);
       },
     },
     "/goliath-11d": {
@@ -1124,7 +1125,7 @@ function createRouter(deps) {
       POST: async (req, res) => {
         const body = await readJsonBody(req);
         const result = await securityGuard.handleSecurityAction(req, body);
-        sendJson(res, result.status, result.body);
+        sendJson(res, result.status, result.body, result.headers || {});
       },
     },
   };
@@ -1164,11 +1165,17 @@ function createRouter(deps) {
       if (securityGuard) {
         const auth = securityGuard.authorizeRequest(req, pathname);
         if (!auth.ok) {
-          sendJson(res, auth.status || 401, {
-            ok: false,
-            error: auth.error || "Yetkisiz istek.",
-            ...(auth.requiresPin ? { requiresPin: true } : {}),
-          });
+          sendJson(
+            res,
+            auth.status || 401,
+            {
+              ok: false,
+              error: auth.error || "Yetkisiz istek.",
+              ...(auth.requiresPin ? { requiresPin: true } : {}),
+              ...(auth.retryAfterSec ? { retryAfterSec: auth.retryAfterSec } : {}),
+            },
+            auth.headers || {}
+          );
           return;
         }
       }
