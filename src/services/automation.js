@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { execFile } = require("child_process");
+const { isOsSideEffectsDisabled } = require("../core/runtime-env");
 
 const DOWNLOADS_DIR = path.join(os.homedir(), "Downloads");
 const APPDATA_DIR = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
@@ -26,6 +27,7 @@ function getDownloadCategory(ext) {
 
 function openUrlInBrowser(url) {
   if (!/^https?:\/\/[^\s"'`<>]+$/i.test(url)) return false;
+  if (isOsSideEffectsDisabled()) return true;
   execFile("powershell.exe", ["-NoProfile", "-Command", `Start-Process '${url.replace(/'/g, "''")}'`], () => {});
   return true;
 }
@@ -40,15 +42,26 @@ function runWindowsApp(appKey) {
   };
   const target = map[appKey];
   if (!target) return false;
+  if (isOsSideEffectsDisabled()) return true;
   execFile("powershell.exe", ["-NoProfile", "-Command", `Start-Process '${target}'`], () => {});
   return true;
 }
 
 function lockWorkstation() {
+  if (isOsSideEffectsDisabled()) return;
   execFile("rundll32.exe", ["user32.dll,LockWorkStation"], () => {});
 }
 
 function cleanTempFiles(logFn) {
+  if (isOsSideEffectsDisabled()) {
+    return {
+      ok: true,
+      skipped: true,
+      message: "OS yan etkileri devre dışı (ARGUS_DISABLE_SIDE_EFFECTS=1); geçici dosya temizliği atlandı.",
+      deleted: 0,
+      freedMb: 0,
+    };
+  }
   const tempDir = os.tmpdir();
   let deleted = 0;
   let freedBytes = 0;
@@ -121,6 +134,14 @@ function scanDownloads() {
 }
 
 function organizeDownloads(logFn) {
+  if (isOsSideEffectsDisabled()) {
+    return {
+      ok: true,
+      skipped: true,
+      movedCount: 0,
+      message: "OS yan etkileri devre dışı (ARGUS_DISABLE_SIDE_EFFECTS=1); İndirilenler düzenleme atlandı.",
+    };
+  }
   let movedCount = 0;
   try {
     if (!fs.existsSync(DOWNLOADS_DIR)) {
@@ -164,6 +185,7 @@ function organizeDownloads(logFn) {
 }
 
 function readClipboardText() {
+  if (isOsSideEffectsDisabled()) return Promise.resolve("");
   return new Promise((resolve) => {
     execFile("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { timeout: 4000 }, (err, stdout) => {
       if (err) return resolve("");
@@ -196,6 +218,9 @@ function setAutoStart(enable, batPath, logFn, opts) {
       message: "Windows oto-başlatma yalnızca win32 ortamında desteklenir.",
     };
   }
+  if (isOsSideEffectsDisabled()) {
+    return { ok: true, enabled: false, skipped: true, reason: "side_effects_disabled" };
+  }
   try {
     if (enable) {
       fs.mkdirSync(STARTUP_DIR, { recursive: true });
@@ -216,6 +241,9 @@ function setAutoStart(enable, batPath, logFn, opts) {
 function ensureDesktopShortcut(port, opts) {
   if (!isWindowsPlatform(opts)) {
     return { ok: false, skipped: true, reason: "windows_only" };
+  }
+  if (isOsSideEffectsDisabled()) {
+    return { ok: true, skipped: true, reason: "side_effects_disabled" };
   }
   try {
     const home = os.homedir();

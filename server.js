@@ -115,6 +115,11 @@ function createApp(options = {}) {
       : isWindows && process.env.ARGUS_NO_AUTOSTART !== "1";
   const enableBackgroundTimers =
     options.enableBackgroundTimers !== undefined ? Boolean(options.enableBackgroundTimers) : true;
+  // ARGUS_AUTOPILOT=0 disables autonomous 30-min guard (RAM-triggered temp cleanup) and proactive nudges.
+  const autopilotEnabled =
+    options.enableAutopilot !== undefined
+      ? Boolean(options.enableAutopilot)
+      : process.env.ARGUS_AUTOPILOT !== "0";
   const enableDesktopShortcut =
     options.enableDesktopShortcut !== undefined
       ? Boolean(options.enableDesktopShortcut)
@@ -922,9 +927,11 @@ function createApp(options = {}) {
 
   function startTimers() {
     if (!enableBackgroundTimers || timers.length > 0) return;
-    evaluateProactiveNudge(true);
-    const guardTimer = setInterval(runAutonomousGuard, 30 * 60 * 1000);
-    const proactiveTimer = setInterval(() => evaluateProactiveNudge(false), 30 * 60 * 1000);
+    if (autopilotEnabled) evaluateProactiveNudge(true);
+    const guardTimer = autopilotEnabled ? setInterval(runAutonomousGuard, 30 * 60 * 1000) : null;
+    const proactiveTimer = autopilotEnabled
+      ? setInterval(() => evaluateProactiveNudge(false), 30 * 60 * 1000)
+      : null;
     const telemetryTimer = setInterval(() => {
       if (eventBus.getStats().activeSseClients > 0) {
         eventBus.broadcast("telemetry_tick", systemMonitor.getSystemTelemetry(activePort));
@@ -932,11 +939,12 @@ function createApp(options = {}) {
     }, 15000);
     const alarmTimer = setInterval(runAlarmTick, 5000);
     if (traderService) traderService.start();
-    if (swarmAutopilot && process.env.NODE_ENV !== "test") {
+    if (swarmAutopilot && autopilotEnabled && process.env.NODE_ENV !== "test") {
       swarmAutopilot.start();
     }
 
     for (const t of [guardTimer, proactiveTimer, telemetryTimer, alarmTimer]) {
+      if (!t) continue;
       t.unref?.();
       timers.push(t);
     }

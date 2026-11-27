@@ -602,7 +602,7 @@ function createRouter(deps) {
           ok: true,
           ...tel,
           autoStartEnabled: automation.isAutoStartEnabled(),
-          autopilotActive: true,
+          autopilotActive: process.env.ARGUS_AUTOPILOT !== "0",
           autopilotLog: getAutopilotLog(),
           personaStyle: aiCfg.personaStyle,
           aiProvider:

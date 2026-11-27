@@ -1,6 +1,7 @@
 const os = require("os");
 const { execFile } = require("child_process");
 const eventBus = require("../core/event-bus");
+const { isOsSideEffectsDisabled } = require("../core/runtime-env");
 
 let cachedProcesses = [];
 let lastProcessScanMs = 0;
@@ -42,6 +43,9 @@ function parseCsvLine(line) {
 }
 
 function getTopRamProcesses(force = false) {
+  if (isOsSideEffectsDisabled()) {
+    return Promise.resolve([]);
+  }
   const now = Date.now();
   if (!force && cachedProcesses.length > 0 && now - lastProcessScanMs < PROCESS_CACHE_TTL_MS) {
     return Promise.resolve(cachedProcesses);
@@ -92,6 +96,17 @@ function getTopRamProcesses(force = false) {
 }
 
 function runRamBoost(logFn) {
+  if (isOsSideEffectsDisabled()) {
+    const freeMb = Math.round(os.freemem() / (1024 * 1024));
+    return Promise.resolve({
+      ok: true,
+      skipped: true,
+      beforeFreeMb: freeMb,
+      afterFreeMb: freeMb,
+      freedMb: 0,
+      message: "OS yan etkileri devre dışı (ARGUS_DISABLE_SIDE_EFFECTS=1); RAM Boost atlandı.",
+    });
+  }
   return new Promise((resolve) => {
     const beforeFreeMb = Math.round(os.freemem() / (1024 * 1024));
     const ps = `
@@ -118,6 +133,9 @@ function runRamBoost(logFn) {
 }
 
 function runCmdAsync(exe, args, timeout = 5000) {
+  if (isOsSideEffectsDisabled()) {
+    return Promise.resolve({ ok: false, stdout: "" });
+  }
   return new Promise((resolve) => {
     execFile(exe, args, { timeout }, (err, stdout) => {
       resolve({ ok: !err, stdout: String(stdout || "").trim() });
@@ -126,6 +144,19 @@ function runCmdAsync(exe, args, timeout = 5000) {
 }
 
 async function runThermalCoolDown(logFn) {
+  if (isOsSideEffectsDisabled()) {
+    const freeMb = Math.round(os.freemem() / (1024 * 1024));
+    return {
+      ok: true,
+      skipped: true,
+      beforeFreeMb: freeMb,
+      afterFreeMb: freeMb,
+      freedMb: 0,
+      wslShutdown: false,
+      balancedPowerPlan: false,
+      message: "OS yan etkileri devre dışı (ARGUS_DISABLE_SIDE_EFFECTS=1); Termal Soğutma atlandı.",
+    };
+  }
   const beforeFreeMb = Math.round(os.freemem() / (1024 * 1024));
 
   // 1. Shut down idle WSL2 Linux VM (frees vmmemWSL CPU + RAM immediately)

@@ -7,13 +7,20 @@ services:
     plan: free
     buildCommand: echo "zero-dependency app, no build"
     startCommand: node server.js
+    healthCheckPath: /api/status
     envVars:
       - key: ARGUS_DATA_DIR
         value: /tmp/argus-data
       - key: ARGUS_HOST
         value: "0.0.0.0"
+      - key: ARGUS_LAN
+        value: "1"
+      - key: ARGUS_DISABLE_SIDE_EFFECTS
+        value: "1"
       - key: ARGUS_DISABLE_SHORTCUT
         value: "1"
+      - key: ARGUS_AUTOPILOT
+        value: "0"
       - key: ARGUS_NO_AUTOSTART
         value: "1"
       # BINANCE_API_KEY and BINANCE_API_SECRET can be set in the Render dashboard.

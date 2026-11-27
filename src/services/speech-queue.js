@@ -1,4 +1,5 @@
 const { execFile } = require("child_process");
+const { isOsSideEffectsDisabled } = require("../core/runtime-env");
 
 const queue = [];
 let isSpeaking = false;
@@ -9,6 +10,12 @@ let totalSpoken = 0;
 // Headless alarms only emit a quick lightweight tone without heavy CLR/WPF compilation.
 function processNext() {
   if (isSpeaking || queue.length === 0) return;
+  if (isOsSideEffectsDisabled()) {
+    queue.shift();
+    totalSpoken++;
+    processNext();
+    return;
+  }
   isSpeaking = true;
   queue.shift();
 
