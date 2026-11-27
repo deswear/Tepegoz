@@ -434,6 +434,7 @@
       <h2>
         <span>📈 ARGUS OTONOM TRADER — YATAY PİYASA (RANGE / GRID / BB) KAR MAKSİMİZASYON MOTORU</span>
         <div class="row">
+          <a href="/desktop" style="text-decoration:none;"><button class="green" style="padding:4px 10px;font-size:11px;">🖥️ Masaüstü Kâr/Zarar (PnL) Uygulaması</button></a>
           <span class="badge" id="traderModeBadge">ÖRNEK / PAPER</span>
           <span class="pill" id="traderAutoBadge">Otonom: AKTİF</span>
           <button onclick="loadTraderDashboard()" style="padding:4px 10px;font-size:11px;">Yenile</button>
@@ -468,6 +469,9 @@
         <button class="green" onclick="runTraderPortfolioBacktest()">🎯 Canlı Fırsat Tarayıcı &amp; Çoklu-Coin Portföy Simülatörü</button>
         <button class="primary" onclick="runTraderTournament()">🏆 Strateji Turnuvası &amp; Otonom Parametre Optimizatörü</button>
         <button class="green" onclick="runTraderWalkForward()">🔬 Walk-Forward Doğrulama &amp; VWAP/Pivot</button>
+        <button class="amber" onclick="runTraderMonteCarlo()">🎲 Monte Carlo &amp; Kelly Risk Stres Testi</button>
+        <button class="green" onclick="runTraderFastForward()">⚡ Hızlı Kazanç Üret (+18 Mum Otonom Al-Sat)</button>
+        <button class="primary" onclick="runTraderWatchdog()">🛰️ 7/24 Sürekli Takip &amp; Watchdog</button>
         <button onclick="toggleTraderAuto()" id="traderToggleBtn">Otonom Aç/Kapat</button>
         <button class="danger" onclick="resetTraderPaper()">Örnek Kasayı Sıfırla</button>
       </div>
@@ -480,10 +484,13 @@
         <button onclick="addTraderWatchSymbol()">+ Radara Ekle</button>
       </div>
 
+      <div id="traderWatchdogBox" style="display:none;background:rgba(16,185,129,0.09);border:1px solid rgba(16,185,129,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
       <div id="traderBacktestBox" style="display:none;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.4);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
       <div id="traderPortfolioBox" style="display:none;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
       <div id="traderTournamentBox" style="display:none;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
       <div id="traderWalkForwardBox" style="display:none;background:rgba(139,92,246,0.12);border:1px solid rgba(139,92,246,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
+      <div id="traderMonteCarloBox" style="display:none;background:rgba(236,72,153,0.12);border:1px solid rgba(236,72,153,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
+      <div id="traderJournalBox" style="display:none;background:rgba(14,165,233,0.09);border:1px solid rgba(14,165,233,0.38);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
 
       <div style="overflow-x:auto;">
         <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
@@ -491,10 +498,11 @@
             <tr style="border-bottom:1px solid var(--border);color:var(--muted);">
               <th style="padding:6px;">Parite</th>
               <th style="padding:6px;">Fiyat</th>
-              <th style="padding:6px;">Fırsat Skoru</th>
+              <th style="padding:6px;">Fırsat &amp; Konflüans</th>
               <th style="padding:6px;">Rejim / Strateji</th>
               <th style="padding:6px;">ADX</th>
               <th style="padding:6px;">RSI / StochK</th>
+              <th style="padding:6px;">Order Flow &amp; MACD</th>
               <th style="padding:6px;">BB %B &amp; Bantlar</th>
               <th style="padding:6px;">ATR%</th>
               <th style="padding:6px;">Grid Al / Sat</th>
@@ -1291,11 +1299,34 @@
     loadArchitecture();
 
     let currentTraderEnabled = true;
+    let indexAutoWarmupDone = false;
+    async function runTraderFastForward(steps = 18, silent = false) {
+      try {
+        const res = await fetch("/api/trader", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "fast_forward", steps })
+        });
+        const data = await res.json();
+        if (!silent && data.message) showToast(data.message);
+        await loadTraderDashboard();
+      } catch {}
+    }
+
     async function loadTraderDashboard() {
       try {
         const res = await fetch("/api/trader");
         if (!res.ok) return;
         const t = await res.json();
+        if (
+          t.paperMode &&
+          !indexAutoWarmupDone &&
+          (!t.stats || ((t.stats.wins || 0) === 0 && (t.stats.losses || 0) === 0))
+        ) {
+          indexAutoWarmupDone = true;
+          await runTraderFastForward(24, true);
+          return;
+        }
         currentTraderEnabled = Boolean(t.enabled);
         document.getElementById("traderModeBadge").textContent = t.paperMode ? "ÖRNEK / PAPER MOD" : "CANLI BINANCE";
         document.getElementById("traderAutoBadge").textContent = "Otonom: " + (t.enabled ? "AKTİF" : "DURAKLATILDI");
@@ -1320,15 +1351,26 @@
             const vwapText = (m.vwap !== undefined && m.pivots)
               ? `VWAP:${m.vwap} (${m.vwapDistPct >= 0 ? "+" : ""}${m.vwapDistPct}%) | P:${m.pivots.pivot} [S1:${m.pivots.s1} / R1:${m.pivots.r1}]`
               : "-";
+            const flow = m.orderFlow || {};
+            const macd = m.macd || {};
+            const mtf = m.mtf || {};
+            const div = m.divergence || {};
+            const divBadge = div.bullishDivergence ? " 🟢PozUyum" : div.bearishDivergence ? " 🔴NegUyum" : "";
+            const mtfBadge = mtf.htfTrend ? ` | 15m:${mtf.htfTrend}` : "";
+            const flowText = m.orderFlow
+              ? `Alıcı:%${flow.buyPressurePct}${flow.absorptionDetected ? " 🛡️Emilim" : ""} | MACD:${macd.risingHist ? "▲" : "▼"}${macd.histogram ?? 0}${mtfBadge}${divBadge}`
+              : "-";
             const oppScore = m.opportunityScore ?? "-";
+            const confCount = m.confluenceCount ?? 0;
             const oppColor = oppScore >= 75 ? "#6ee7b7" : oppScore >= 55 ? "#fcd34d" : "#94a3b8";
             return `<tr style="border-bottom:1px solid rgba(30,44,68,0.6);">
               <td style="padding:6px;font-weight:700;color:#fff;">${m.symbol}</td>
               <td style="padding:6px;">${m.price ?? "-"}</td>
-              <td style="padding:6px;font-weight:700;color:${oppColor};">🎯 ${oppScore}/100</td>
+              <td style="padding:6px;font-weight:700;color:${oppColor};">🎯 ${oppScore}/100 <span style="font-size:10px;color:#94a3b8;">(${confCount} teyit)</span></td>
               <td style="padding:6px;"><span class="badge">${m.regime || "YATAY_RANGE"} • ${m.activeStrategy || "auto"}</span></td>
               <td style="padding:6px;">${m.adx ?? "-"}</td>
               <td style="padding:6px;">${m.rsi ?? "-"} / ${m.stochK ?? "-"}</td>
+              <td style="padding:6px;font-size:11px;">${flowText}</td>
               <td style="padding:6px;font-size:11px;">${bbText}</td>
               <td style="padding:6px;">%${m.atrPct ?? "-"}</td>
               <td style="padding:6px;font-size:11px;">${gridText}</td>
@@ -1342,7 +1384,98 @@
         if (t.lastPortfolioBacktest) renderPortfolioBox(t.lastPortfolioBacktest);
         if (t.lastTournament) renderTournamentBox(t.lastTournament);
         if (t.lastWalkForward) renderWalkForwardBox(t.lastWalkForward);
+        if (t.lastMonteCarlo) renderMonteCarloBox(t.lastMonteCarlo);
+        if (t.watchdog && (t.watchdog.cyclesRun > 0 || (t.watchdogLogs && t.watchdogLogs.length > 0))) {
+          renderWatchdogBox(t.watchdog, t.watchdogLogs, t.equityHistory);
+        }
+        renderLiveJournalBox(t.liveJournalMetrics, t.closedTrades, t.positions);
       } catch {}
+    }
+
+    function renderWatchdogBox(wd, logs, eqHist) {
+      const box = document.getElementById("traderWatchdogBox");
+      if (!box || !wd) return;
+      box.style.display = "block";
+      const logList = Array.isArray(logs) ? logs : [];
+      const eqList = Array.isArray(eqHist) ? eqHist : [];
+      const lastEq = eqList.length ? eqList[eqList.length - 1] : null;
+      const healthColor = wd.healthStatus === "HEALTHY" ? "#6ee7b7" : "#fcd34d";
+      const recentLogsHtml = logList.slice(0, 3).map(l =>
+        `<code>[#${l.cycle} ${l.time}]</code> ${l.dominantRegime} • Alıcı:%${l.avgBuyPressurePct} • Lider:<strong>${l.topSymbol || "-"}</strong> (${l.topScore}/100, ${l.topConfluence} teyit) • <em>${l.adaptationAction}</em>`
+      ).join("<br/>");
+      box.innerHTML =
+        `<strong>🛰️ 7/24 Sürekli Takip &amp; Otonom Watchdog Telemetrisi (Döngü: #${wd.cyclesRun || 0} • Canlı SSE Stream):</strong><br/>` +
+        `• <strong>Sistem Sağlığı:</strong> <strong style="color:${healthColor};">${wd.healthStatus || "HEALTHY"}</strong> | <strong>Zirve Özsermaye:</strong> <code>${wd.sessionPeakEquity || "-"}</code> | <strong>Canlı Çekilme (DD):</strong> <code>%${wd.liveDrawdownPct || 0}</code> | <strong>Günlük %3 Zarar Kalkanı:</strong> <strong style="color:#6ee7b7;">%${wd.dailyLossRemainingPct ?? 100} Sağlam</strong>` +
+        (lastEq ? ` | <strong>Anlık Özsermaye:</strong> <code>${lastEq.equity}</code>` : "") + `<br/>` +
+        (wd.activeAlert ? `• <strong>⚠️ Aktif Risk Uyarısı:</strong> <span style="color:#fca5a5;">${wd.activeAlert}</span><br/>` : "") +
+        (recentLogsHtml ? `<div style="margin-top:4px;padding-top:4px;border-top:1px solid rgba(16,185,129,0.25);">${recentLogsHtml}</div>` : "");
+    }
+
+    async function runTraderWatchdog() {
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "watchdog", autoAdapt: true })
+      });
+      const data = await res.json();
+      renderWatchdogBox(data.watchdog, data.watchdogLogs, data.equityHistory);
+      showToast(data.message || "7/24 Watchdog denetimi tamamlandı");
+      loadTraderDashboard();
+    }
+
+    function renderLiveJournalBox(jm, closedTrades, openPositions) {
+      const box = document.getElementById("traderJournalBox");
+      if (!box) return;
+      const trades = Array.isArray(closedTrades) ? closedTrades : [];
+      const openPos = Array.isArray(openPositions) ? openPositions : [];
+      if (trades.length === 0 && openPos.length === 0) {
+        box.style.display = "none";
+        return;
+      }
+      box.style.display = "block";
+      const m = jm || {};
+      const openHtml = openPos.length > 0
+        ? `• <strong>Açık Pozisyon &amp; Akıllı Başabaş/Kâr Kalkanı:</strong> ` +
+          openPos.map(p => `${p.symbol} @ ${p.entryPrice} (Stop: <code>${p.stopPrice}</code>${p.breakevenLocked ? " 🛡️Başabaş Kilitli" : ""} | TP: <code>${p.tpPrice ? Number(p.tpPrice).toFixed(4) : "-"}</code>)`).join(" • ") + `<br/>`
+        : "";
+      const recentHtml = trades.slice(0, 4).map(tr =>
+        `<code>${tr.symbol}</code> ${tr.pnl >= 0 ? "+" : ""}${tr.pnl} ${tr.quoteAsset || ""} (${tr.pnlPct >= 0 ? "+" : ""}%${tr.pnlPct} • ${tr.exitReason})`
+      ).join(" | ");
+      box.innerHTML =
+        `<strong>📓 Canlı İşlem Günlüğü (Trade Journal) &amp; Akıllı Pozisyon Koruması:</strong><br/>` +
+        openHtml +
+        `• <strong>Canlı İstatistik (${m.totalTrades || 0} Kapalı İşlem):</strong> Kazanma: <strong>%${m.winRatePct || 0}</strong> (${m.wins || 0}K / ${m.losses || 0}Z) | Profit Factor: <strong>${m.profitFactor || 0}</strong> | Payoff Ratio: <strong>${m.payoffRatio || 0}</strong> | İşlem Başı Beklenti: <strong>${(m.expectancyPerTrade || 0) >= 0 ? "+" : ""}${m.expectancyPerTrade || 0}</strong> | Sharpe: <strong>${m.sharpeProxy || 0}</strong><br/>` +
+        (recentHtml ? `• <strong>Son Kapanan İşlemler:</strong> ${recentHtml}` : "");
+    }
+
+    function renderMonteCarloBox(mc) {
+      const box = document.getElementById("traderMonteCarloBox");
+      if (!box || !mc) return;
+      box.style.display = "block";
+      const dist = mc.distribution || {};
+      const dd = mc.drawdownRisk || {};
+      const kelly = mc.kelly || {};
+      const base = mc.baseSimulation || {};
+      box.innerHTML =
+        `<strong>🎲 Monte Carlo &amp; Kelly Risk Stres Simülasyonu (${mc.symbol} • ${mc.iterations} Patika x ${mc.tradesPerPath} İşlem • Kayma:${mc.slippageBps}bps • Mod:${mc.strategyMode}):</strong><br/>` +
+        `• <strong>Stres Derecesi:</strong> <strong style="color:${mc.stressPassed ? "#6ee7b7" : "#fca5a5"};">${mc.stressGrade}</strong> | <strong>Kârlı Patika Oranı:</strong> <strong>%${dd.profitablePathsPct}</strong> | <strong>Baz Simülasyon:</strong> Net ${base.netPnl >= 0 ? "+" : ""}${base.netPnl} (%${base.netPnlPct}, PF:${base.profitFactor}, Payoff:${base.payoffRatio})<br/>` +
+        `• <strong>Getiri Dağılımı (Yüzdelik Dilimler):</strong> En Kötü %5 (P05): <code>%${dist.p05ReturnPct}</code> (${dist.p05Capital}) | Medyan (P50): <strong style="color:#6ee7b7;">${dist.p50ReturnPct >= 0 ? "+" : ""}%${dist.p50ReturnPct}</strong> (${dist.p50Capital}) | En İyi %5 (P95): <strong style="color:#38bdf8;">+%${dist.p95ReturnPct}</strong> (${dist.p95Capital})<br/>` +
+        `• <strong>Çekilme (Drawdown) &amp; Kuyruk Riski:</strong> Medyan MaxDD: <code>%${dd.medianMaxDdPct}</code> | P95 MaxDD (Güven Sınırı): <code>%${dd.p95MaxDdPct}</code> | Günlük %${mc.dailyLossLimitPct} Zarar Kilidi Tetiklenme: <code>%${dd.killSwitchTriggerRatePct}</code><br/>` +
+        `• <strong>Matematiksel Kelly Kasa Boyutlandırma:</strong> Full-Kelly: <code>%${Math.round((kelly.fullKellyFraction || 0) * 100)}</code> | Kurumsal Half-Kelly: <strong style="color:#fcd34d;">%${Math.round((kelly.halfKellyFraction || 0) * 100)}</strong> | Quarter-Kelly: <code>%${Math.round((kelly.quarterKellyFraction || 0) * 100)}</code> | Önerilen Güvenli Marjin: <strong>%${Math.round((kelly.recommendedMarginFraction || 0.35) * 100)}</strong>`;
+    }
+
+    async function runTraderMonteCarlo() {
+      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
+      const strategyMode = document.getElementById("traderStrategySelect").value || "agresif";
+      const res = await fetch("/api/trader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "monte_carlo", symbol, strategyMode, bars: 160, iterations: 150 })
+      });
+      const data = await res.json();
+      renderMonteCarloBox(data);
+      showToast(data.message || "Monte Carlo & Kelly stres testi tamamlandı");
+      loadTraderDashboard();
     }
 
     function renderBacktestBox(bt) {
@@ -1579,6 +1712,7 @@
           } catch {}
         });
         es.addEventListener("autopilot_log", () => { if (!document.hidden) fetchStatus(); });
+        es.addEventListener("trader_telemetry", () => { if (!document.hidden && !isEcoSleeping) loadTraderDashboard(); });
         es.addEventListener("alarms_updated", () => loadAlarms());
         es.addEventListener("plugins_updated", () => loadPlugins());
         es.addEventListener("notes_updated", () => loadNotes());

@@ -396,6 +396,8 @@ function createApp(options = {}) {
       case "trader_tournament": return traderService ? await traderService.runTournament(payload) : { ok: false, message: "Kapali." };
       case "trader_optimize": return traderService ? await traderService.optimizeParameters(payload) : { ok: false, message: "Kapali." };
       case "trader_walk_forward": return traderService ? await traderService.runWalkForward(payload) : { ok: false, message: "Kapali." };
+      case "trader_monte_carlo": return traderService ? await traderService.runMonteCarlo(payload) : { ok: false, message: "Kapali." };
+      case "trader_watchdog": return traderService ? await traderService.runWatchdog(payload) : { ok: false, message: "Kapali." };
       case "ops_run_command": return agentOps ? await agentOps.runSafeCommand(payload.command || payload.cmd) : { ok: false, message: "Agent ops hazir degil." };
       case "ops_check_url": return agentOps ? await agentOps.checkEndpointHealth(payload.url) : { ok: false, message: "Agent ops hazir degil." };
       case "agent_reach_read": {

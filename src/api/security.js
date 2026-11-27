@@ -2,7 +2,7 @@ const crypto = require("crypto");
 
 const LOCAL_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const MUTATING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
-const PUBLIC_GET_PATHS = new Set(["/", "/mobile", "/manifest.json", "/sw.js", "/icon.svg", "/api/security"]);
+const PUBLIC_GET_PATHS = new Set(["/", "/mobile", "/desktop", "/manifest.json", "/sw.js", "/icon.svg", "/api/security"]);
 
 function hashPin(pin, salt) {
   return crypto.scryptSync(String(pin), String(salt), 32).toString("hex");

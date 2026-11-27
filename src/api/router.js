@@ -1,6 +1,7 @@
 const agentReachKb = require("../ai/agent-reach-kb");
 const neonOrchestrator = require("../ai/neon-orchestrator");
 const mobilePwa = require("./mobile-pwa");
+const desktopApp = require("./desktop-app");
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const VALID_AI_PROVIDERS = new Set(["auto_cloud", "gemini", "ollama"]);
@@ -42,6 +43,8 @@ const VALID_RUN_ACTIONS = new Set([
   "trader_tournament",
   "trader_optimize",
   "trader_walk_forward",
+  "trader_monte_carlo",
+  "trader_watchdog",
   "ops_run_command",
   "ops_check_url",
 ]);
@@ -80,6 +83,8 @@ const CHAT_ALLOWED_TOOLS = new Set([
   "trader_backtest",
   "trader_opportunities",
   "trader_walk_forward",
+  "trader_monte_carlo",
+  "trader_watchdog",
   ...CHAT_CONFIRMATION_REQUIRED_TOOLS,
 ]);
 
@@ -229,6 +234,11 @@ function createRouter(deps) {
     "/mobile": {
       GET: async (_req, res) => {
         sendHtml(res, mobilePwa.MOBILE_APP_HTML);
+      },
+    },
+    "/desktop": {
+      GET: async (_req, res) => {
+        sendHtml(res, desktopApp.DESKTOP_APP_HTML);
       },
     },
     "/manifest.json": {
@@ -427,8 +437,11 @@ function createRouter(deps) {
         else if (action === "tournament") result = await traderService.runTournament(body);
         else if (action === "optimize") result = await traderService.optimizeParameters(body);
         else if (action === "walk_forward") result = await traderService.runWalkForward(body);
+        else if (action === "monte_carlo") result = await traderService.runMonteCarlo(body);
+        else if (action === "watchdog") result = await traderService.runWatchdog(body);
+        else if (action === "fast_forward" || action === "tick") result = await traderService.runFastForward(body);
         else if (action === "report") result = { ok: true, message: traderService.getFormattedReport(), sampleData: traderService.isPaperMode() };
-        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|tournament|optimize|walk_forward|report).");
+        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|tournament|optimize|walk_forward|monte_carlo|watchdog|fast_forward|report).");
         sendJson(res, 200, result);
       },
     },
