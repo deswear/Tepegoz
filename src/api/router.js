@@ -624,6 +624,9 @@ function createRouter(deps) {
             ? {
                 paperMode: traderStatus.paperMode,
                 sampleData: traderStatus.sampleData,
+                credSource: traderStatus.credSource,
+                hasApiKeys: traderStatus.hasApiKeys,
+                credWarning: traderStatus.credWarning,
                 enabled: traderStatus.enabled,
                 strategyMode: traderStatus.strategyMode,
                 regimeSummary: traderStatus.regimeSummary,
@@ -865,11 +868,16 @@ function createRouter(deps) {
         const cfg = brain.getAiConfig();
         const providerHealth =
           typeof brain.getProviderHealth === "function" ? brain.getProviderHealth() : {};
+        const traderDiag =
+          traderService && typeof traderService.getCredDiagnostics === "function"
+            ? traderService.getCredDiagnostics()
+            : null;
         sendJson(res, 200, {
           provider: cfg.provider,
           hasGrokKey: Boolean(cfg.grokApiKey),
           hasGeminiKey: Boolean(cfg.geminiApiKey),
           hasGroqKey: Boolean(cfg.groqApiKey),
+          hasBinanceKeys: Boolean(traderDiag ? traderDiag.hasApiKeys : cfg.binanceApiKey && cfg.binanceApiSecret),
           grokModel: cfg.grokModel || DEFAULT_GROK_MODEL,
           geminiModel: cfg.geminiModel || DEFAULT_GEMINI_MODEL,
           groqModel: cfg.groqModel || "qwen/qwen3.8-27b",
@@ -904,6 +912,10 @@ function createRouter(deps) {
         const updated = brain.updateAiConfig(body);
         const providerHealth =
           typeof brain.getProviderHealth === "function" ? brain.getProviderHealth() : {};
+        const traderDiag =
+          traderService && typeof traderService.getCredDiagnostics === "function"
+            ? traderService.getCredDiagnostics()
+            : null;
         addAutopilotLog(
           "AI & Karakter Güncellendi",
           `Motor: ${updated.provider} • Tarz: ${updated.personaStyle}`
@@ -915,6 +927,7 @@ function createRouter(deps) {
           hasGrokKey: Boolean(updated.grokApiKey),
           hasGeminiKey: Boolean(updated.geminiApiKey),
           hasGroqKey: Boolean(updated.groqApiKey),
+          hasBinanceKeys: Boolean(traderDiag ? traderDiag.hasApiKeys : updated.binanceApiKey && updated.binanceApiSecret),
           grokModel: updated.grokModel || DEFAULT_GROK_MODEL,
           geminiModel: updated.geminiModel || DEFAULT_GEMINI_MODEL,
           groqModel: updated.groqModel || "qwen/qwen3.8-27b",

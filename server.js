@@ -806,7 +806,15 @@ function createApp(options = {}) {
       initialConfig: options.security || {},
     });
 
-    traderService = createTraderService({ dataDir, storage, eventBus, speechQueue, addAutopilotLog });
+    traderService = createTraderService({
+      dataDir,
+      baseDir,
+      ...(options.aiConfigFile ? { aiConfigFile: options.aiConfigFile } : {}),
+      storage,
+      eventBus,
+      speechQueue,
+      addAutopilotLog,
+    });
     agentOps = createAgentOps({ addAutopilotLog, eventBus });
     staticCache = createStaticCache(indexFile);
 
@@ -1002,6 +1010,7 @@ function createApp(options = {}) {
     getRouter: () => requestHandler,
     getEventBus: () => eventBus,
     getStorage: () => storage,
+    getTraderService: () => traderService,
     getSwarmAutopilot: () => swarmAutopilot,
     getRecentlyTriggeredSize: () => recentlyTriggered.size,
   };
