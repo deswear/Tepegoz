@@ -518,6 +518,79 @@ function createApp(options = {}) {
       return { ok: true, message: `⏰ ${alm.time} alarmı hazır!` };
     }
 
+    const symbolMatch = text.toUpperCase().match(/\b([A-Z0-9]{2,10}(?:TRY|USDT))\b/);
+    const symbol = symbolMatch ? symbolMatch[1] : undefined;
+
+    if (
+      lower.includes("walk-forward") ||
+      lower.includes("walk forward") ||
+      lower.includes("walk_forward") ||
+      lower.includes("wf doğrulama") ||
+      lower.includes("wf analiz")
+    ) {
+      return executeAction("trader_walk_forward", symbol ? { symbol } : {});
+    }
+    if (lower.includes("turnuva") || lower.includes("tournament") || lower.includes("strateji yarış")) {
+      return executeAction("trader_tournament", symbol ? { symbol } : {});
+    }
+    if (lower.includes("optimize") || lower.includes("optimizasyon") || lower.includes("parametre")) {
+      return executeAction("trader_optimize", symbol ? { symbol } : {});
+    }
+    if (
+      (lower.includes("portföy") || lower.includes("portfoy") || lower.includes("portfolio") || lower.includes("rotasyon")) &&
+      (lower.includes("backtest") || lower.includes("simülasyon") || lower.includes("simulasyon"))
+    ) {
+      return executeAction("trader_portfolio_backtest", {});
+    }
+    if (lower.includes("backtest") || lower.includes("geriye dönük")) {
+      return executeAction("trader_backtest", symbol ? { symbol } : {});
+    }
+    if (
+      lower.includes("fırsat") ||
+      lower.includes("firsat") ||
+      lower.includes("opportunit") ||
+      lower.includes("coin tara") ||
+      lower.includes("parite tara")
+    ) {
+      return executeAction("trader_opportunities", {});
+    }
+    if (
+      lower.includes("trader") ||
+      lower.includes("binance") ||
+      lower.includes("kasa") ||
+      lower.includes("cüzdan") ||
+      lower.includes("cuzdan") ||
+      lower.includes("portföy") ||
+      lower.includes("portfoy") ||
+      lower.includes("bakiye") ||
+      lower.includes("pozisyon")
+    ) {
+      return executeAction("trader_status");
+    }
+    if (
+      lower.includes("haftalık rapor") ||
+      lower.includes("haftalik rapor") ||
+      lower.includes("weekly report") ||
+      lower.includes("neon rapor")
+    ) {
+      return executeAction("run_weekly_report", {});
+    }
+    if (
+      lower.includes("öz kontrol") ||
+      lower.includes("öz-kontrol") ||
+      lower.includes("oz kontrol") ||
+      lower.includes("self check") ||
+      lower.includes("self_check")
+    ) {
+      return executeAction("self_check");
+    }
+    if (lower.includes("ram boşalt") || lower.includes("ram bosalt") || lower.includes("ram boost") || lower.includes("bellek boşalt")) {
+      return executeAction("ram_boost");
+    }
+    if (lower.includes("soğut") || lower.includes("sogut") || lower.includes("cool down") || lower.includes("termal")) {
+      return executeAction("cool_down");
+    }
+
     if (lower.includes("sabah") || lower.includes("günaydın")) return executeAction("morning");
     if (lower.includes("odak") || lower.includes("pomodoro") || lower.includes("çalış")) return executeAction("focus");
     if (lower.includes("müzik")) return executeAction("youtube_music");
@@ -686,6 +759,9 @@ function createApp(options = {}) {
         getLiveContextSummary,
         executeCodeword,
         handleNaturalCommand,
+        ...(options.aiFetchFn ? { fetchFn: options.aiFetchFn } : {}),
+        ...(options.aiNowFn ? { nowFn: options.aiNowFn } : {}),
+        ...(options.rateLimitCooldownMs ? { rateLimitCooldownMs: options.rateLimitCooldownMs } : {}),
       });
 
     requestHandler = createRouter({

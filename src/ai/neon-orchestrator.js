@@ -105,6 +105,10 @@ const READ_ONLY_WORKER_TOOLS = Object.freeze(
     "phone_status",
     "trader_status",
     "trader_backtest",
+    "trader_opportunities",
+    "trader_portfolio_backtest",
+    "trader_tournament",
+    "trader_optimize",
     "trader_walk_forward",
     "ops_check_url",
   ])
