@@ -1250,11 +1250,7 @@
     refreshAll();
     setInterval(() => { if (!document.hidden) refreshAll(); }, 5000);
 
-    if (window.location.protocol === "file:") {
-      const probe = new Image();
-      probe.onload = () => { window.location.replace("http://localhost:4545/desktop"); };
-      probe.src = "http://localhost:4545/icon.svg?t=" + Date.now();
-    } else if (window.EventSource) {
+    if (window.location.protocol !== "file:" && window.EventSource) {
       const es = new EventSource("/api/stream");
       es.addEventListener("trader_telemetry", () => { if (!document.hidden) refreshAll(); });
       es.addEventListener("proactive_nudge", (e) => {
