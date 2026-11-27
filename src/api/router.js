@@ -703,6 +703,14 @@ function createRouter(deps) {
         sendJson(res, 200, traderService.getWidgetSnapshot());
       },
     },
+    "/api/trader/status": {
+      GET: async (_req, res) => {
+        if (!traderService || typeof traderService.getStatus !== "function") {
+          throw new HttpError(503, "Trader servisi hazır değil.");
+        }
+        sendJson(res, 200, traderService.getStatus());
+      },
+    },
     "/api/ops/health": {
       POST: async (req, res) => {
         if (!agentOps) throw new HttpError(503, "Agent ops hazır değil.");
