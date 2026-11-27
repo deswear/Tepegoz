@@ -679,12 +679,14 @@ function createApp(options = {}) {
     agentOps = createAgentOps({ addAutopilotLog, eventBus });
     staticCache = createStaticCache(indexFile);
 
-    brainRef = createAiBrain({
-      baseDir: dataDir,
-      getLiveContextSummary,
-      executeCodeword,
-      handleNaturalCommand,
-    });
+    brainRef =
+      options.brain ||
+      createAiBrain({
+        baseDir: dataDir,
+        getLiveContextSummary,
+        executeCodeword,
+        handleNaturalCommand,
+      });
 
     requestHandler = createRouter({
       staticCache,

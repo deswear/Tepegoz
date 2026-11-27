@@ -2,6 +2,7 @@ const crypto = require("crypto");
 
 const LOCAL_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const MUTATING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
+const PUBLIC_GET_PATHS = new Set(["/", "/mobile", "/manifest.json", "/sw.js", "/icon.svg", "/api/security"]);
 
 function hashPin(pin, salt) {
   return crypto.scryptSync(String(pin), String(salt), 32).toString("hex");
@@ -130,11 +131,10 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
 
   function authorizeRequest(req, pathname) {
     const method = String(req?.method || "GET").toUpperCase();
-    if (!MUTATING_METHODS.has(method)) {
-      return { ok: true };
-    }
+    const isMutating = MUTATING_METHODS.has(method);
+    const isApiRoute = String(pathname || "").startsWith("/api/");
 
-    if (!isAllowedOrigin(req)) {
+    if ((isMutating || isApiRoute) && !isAllowedOrigin(req)) {
       return {
         ok: false,
         status: 403,
@@ -142,7 +142,15 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
       };
     }
 
+    if (!isMutating && PUBLIC_GET_PATHS.has(pathname)) {
+      return { ok: true };
+    }
+
     if (pathname === "/api/security") {
+      return { ok: true };
+    }
+
+    if (!isMutating && !isApiRoute) {
       return { ok: true };
     }
 
@@ -317,4 +325,5 @@ module.exports = {
   createSecurityGuard,
   isLocalRequest,
   isAllowedOrigin,
+  PUBLIC_GET_PATHS,
 };

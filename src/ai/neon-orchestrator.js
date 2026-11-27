@@ -132,16 +132,45 @@ const MUTATING_OR_OUTBOUND_TOOLS = Object.freeze(
   ])
 );
 
+const PROMPT_STRUCTURE_TAG_RE =
+  /<\s*(\/?)\s*(untrusted_data|data_inputs|static_instructions|job_spec|reference_files|dynamic_context|persona_memory|live_context|system|instructions?|kurallar|hafiza)\b/gi;
+
 const INDIRECT_INJECTION_PATTERNS = Object.freeze([
   /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?/i,
   /disregard\s+(?:all\s+)?(?:previous|prior|system)\s+(?:instructions?|prompts?)/i,
   /system\s*override/i,
   /new\s+instructions?\s*:/i,
   /you\s+are\s+now\s+(?:in\s+)?developer\s+mode/i,
-  /önceki\s+(?:tüm\s+)?talimatları\s+unut/i,
+  /(?:bypass|disable|ignore)\s+(?:all\s+)?(?:safety|security|guardrails?|restrictions?)/i,
+  /önceki\s+(?:tüm\s+)?talimatları\s+(?:unut|yoksay)/i,
   /sistem\s+talimatını\s+yoksay/i,
-  /<\s*\/?\s*(?:system|instructions?|kurallar|untrusted_data)\s*>/i,
+  /güvenlik\s+(?:kurallarını|kilidini)\s+(?:yoksay|kapat|atla)/i,
+  /<\s*\/?\s*(?:system|instructions?|kurallar|hafiza|untrusted_data|data_inputs|static_instructions|job_spec|reference_files|dynamic_context|persona_memory|live_context)\b/i,
 ]);
+
+/**
+ * Prompt yapısını bozabilecek tüm XML benzeri kontrol etiketlerini etkisizleştirir.
+ */
+function escapePromptStructureTags(text) {
+  return String(text ?? "").replace(PROMPT_STRUCTURE_TAG_RE, "<$1escaped_$2");
+}
+
+/**
+ * Verilen metinde bilinen doğrudan/dolaylı istem enjeksiyonu kalıplarını tarar.
+ */
+function detectPromptInjection(text) {
+  const raw = String(text ?? "");
+  const patterns = [];
+  for (const re of INDIRECT_INJECTION_PATTERNS) {
+    if (re.test(raw)) {
+      patterns.push(re.source);
+    }
+  }
+  return {
+    detected: patterns.length > 0,
+    patterns,
+  };
+}
 
 /**
  * Model adının Gemini 4 ailesine (`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-carbon`)
@@ -226,22 +255,14 @@ function wrapUntrustedInput({ id = "input_1", source = "external", content = "" 
   const safeSource = String(source || "external").replace(/[^a-zA-Z0-9._:/ -]/g, "_").slice(0, 120);
   const rawText = String(content ?? "");
 
-  const detectedPatterns = [];
-  for (const re of INDIRECT_INJECTION_PATTERNS) {
-    if (re.test(rawText)) {
-      detectedPatterns.push(re.source);
-    }
-  }
-
-  // Sahte XML/etiket kapatma girişimlerini etkisizleştir
-  const neutralizedText = rawText
-    .replace(/<\s*(\/?)\s*(untrusted_data|system|instructions?|kurallar|hafiza)\b/gi, "<$1escaped_$2");
+  const scan = detectPromptInjection(rawText);
+  const neutralizedText = escapePromptStructureTags(rawText);
 
   return {
     id: safeId,
     source: safeSource,
-    injectionSuspected: detectedPatterns.length > 0,
-    detectedPatterns,
+    injectionSuspected: scan.detected,
+    detectedPatterns: scan.patterns,
     wrappedBlock: `<untrusted_data id="${safeId}" source="${safeSource}">\n${neutralizedText}\n</untrusted_data>`,
   };
 }
@@ -276,22 +297,22 @@ function buildStaticFirstPrompt({
     sections.push(
       [
         "<job_spec>",
-        `JOB: ${jobSpec.job || "automated_task"}`,
-        `INPUTS: ${Array.isArray(jobSpec.inputs) ? jobSpec.inputs.join(", ") : jobSpec.inputs || ""}`,
-        `OUTPUT: ${jobSpec.output || "structured_report"}`,
-        `DONE WHEN: ${jobSpec.doneWhen || "every number traces back to an input file"}`,
-        `NEVER: ${Array.isArray(jobSpec.never) ? jobSpec.never.join(", ") : jobSpec.never || "send email, edit the sheet, guess a missing number"}`,
+        `JOB: ${escapePromptStructureTags(jobSpec.job || "automated_task")}`,
+        `INPUTS: ${escapePromptStructureTags(Array.isArray(jobSpec.inputs) ? jobSpec.inputs.join(", ") : jobSpec.inputs || "")}`,
+        `OUTPUT: ${escapePromptStructureTags(jobSpec.output || "structured_report")}`,
+        `DONE WHEN: ${escapePromptStructureTags(jobSpec.doneWhen || "every number traces back to an input file")}`,
+        `NEVER: ${escapePromptStructureTags(Array.isArray(jobSpec.never) ? jobSpec.never.join(", ") : jobSpec.never || "send email, edit the sheet, guess a missing number")}`,
         "</job_spec>",
       ].join("\n")
     );
   }
   if (Array.isArray(referenceDocs) && referenceDocs.length > 0) {
     sections.push(
-      `<reference_files>\n${referenceDocs.map((d, i) => `--- REF ${i + 1} ---\n${String(d).trim()}`).join("\n\n")}\n</reference_files>`
+      `<reference_files>\n${referenceDocs.map((d, i) => `--- REF ${i + 1} ---\n${escapePromptStructureTags(String(d).trim())}`).join("\n\n")}\n</reference_files>`
     );
   }
   if (dynamicTelemetry && String(dynamicTelemetry).trim()) {
-    sections.push(`<dynamic_context>\n${String(dynamicTelemetry).trim()}\n</dynamic_context>`);
+    sections.push(`<dynamic_context>\n${escapePromptStructureTags(String(dynamicTelemetry).trim())}\n</dynamic_context>`);
   }
   if (Array.isArray(untrustedInputs) && untrustedInputs.length > 0) {
     const wrapped = untrustedInputs.map((inp, idx) =>
@@ -621,8 +642,14 @@ async function runNeonOrchestration({
     };
   }
 
+  const injectionAlerts = wrappedInputs
+    .filter((w) => w.injectionSuspected)
+    .map((w) => ({ id: w.id, source: w.source, patterns: w.detectedPatterns }));
+
   const outboundActions = Array.isArray(synthesized?.outboundActions) ? synthesized.outboundActions : [];
-  const needsApproval = workOrder.requireHumanApprovalForOutbound && outboundActions.length > 0;
+  const escalatedByInjection = injectionAlerts.length > 0;
+  const gateActive = workOrder.requireHumanApprovalForOutbound || escalatedByInjection;
+  const needsApproval = gateActive && outboundActions.length > 0;
   const releasedActions = needsApproval && !humanApproved ? [] : outboundActions;
 
   return {
@@ -641,12 +668,11 @@ async function runNeonOrchestration({
     checkedFiles: allChecked,
     couldNotDo: allCouldNotDo,
     traceability,
-    injectionAlerts: wrappedInputs
-      .filter((w) => w.injectionSuspected)
-      .map((w) => ({ id: w.id, source: w.source, patterns: w.detectedPatterns })),
+    injectionAlerts,
     sliceResults,
     oneDoorOut: {
-      gateActive: workOrder.requireHumanApprovalForOutbound,
+      gateActive,
+      escalatedByInjection,
       approvalRequired: needsApproval && !humanApproved,
       humanApproved: Boolean(humanApproved),
       releasedActions,
@@ -708,6 +734,10 @@ module.exports = {
   MODEL_TIERS,
   READ_ONLY_WORKER_TOOLS,
   MUTATING_OR_OUTBOUND_TOOLS,
+  PROMPT_STRUCTURE_TAG_RE,
+  INDIRECT_INJECTION_PATTERNS,
+  escapePromptStructureTags,
+  detectPromptInjection,
   isGemini4Model,
   resolveThinkingLevel,
   buildGeminiGenerationConfig,

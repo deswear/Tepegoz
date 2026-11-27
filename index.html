@@ -802,7 +802,36 @@
       fetchStatus();
     }
 
-    function appendChatMsg(role, text, tools = [], providerUsed = "") {
+    async function executePendingChatAction(act, statusEl, approveBtn, cancelBtn) {
+      approveBtn.disabled = true;
+      cancelBtn.disabled = true;
+      approveBtn.textContent = "Çalıştırılıyor...";
+      try {
+        const res = await fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...(act.args || {}), action: act.tool })
+        });
+        const data = await res.json();
+        statusEl.textContent = data.ok !== false
+          ? `✅ Onaylandı: ${data.message || "Tamamlandı"}`
+          : `❌ Hata: ${data.message || data.error || "İşlem başarısız"}`;
+        approveBtn.remove();
+        cancelBtn.remove();
+        loadAlarms();
+        loadPlugins();
+        loadTwinProfile();
+        fetchStatus();
+        scanDownloads();
+      } catch {
+        statusEl.textContent = "❌ Onay isteği gönderilemedi.";
+        approveBtn.disabled = false;
+        cancelBtn.disabled = false;
+        approveBtn.textContent = "✅ Onayla";
+      }
+    }
+
+    function appendChatMsg(role, text, tools = [], providerUsed = "", extras = {}) {
       const box = document.getElementById("chatBox");
       const div = document.createElement("div");
       div.className = "msg " + role;
@@ -816,6 +845,66 @@
           wrap.appendChild(tag);
         }
         div.appendChild(wrap);
+      }
+      const blocked = Array.isArray(extras.blockedTools) ? extras.blockedTools : [];
+      if (blocked.length > 0) {
+        const bWrap = document.createElement("div");
+        bWrap.style.cssText = "margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;";
+        for (const b of blocked) {
+          const tag = document.createElement("span");
+          tag.className = "tool-tag";
+          tag.style.cssText = "border-color:rgba(239,68,68,.5);color:#fca5a5;";
+          tag.textContent = `🛡️ Engellendi: ${b.tool} (${b.reason || "yetkisiz"})`;
+          bWrap.appendChild(tag);
+        }
+        div.appendChild(bWrap);
+      }
+      const pending = Array.isArray(extras.pendingActions) ? extras.pendingActions : [];
+      if (pending.length > 0) {
+        const pBox = document.createElement("div");
+        pBox.style.cssText = "margin-top:8px;padding:8px;border:1px solid rgba(250,204,21,.45);border-radius:8px;background:rgba(250,204,21,.08);";
+        const title = document.createElement("div");
+        title.style.cssText = "font-size:11px;font-weight:700;color:#fde047;margin-bottom:6px;";
+        title.textContent = extras.injectionWarning
+          ? "⚠️ Güvenlik Uyarısı: Şüpheli istem algılandı — aşağıdaki işlemler insan onayı olmadan çalıştırılmaz:"
+          : "🔒 İnsan Onayı Gereken İşlemler (One Door Out):";
+        pBox.appendChild(title);
+
+        for (const act of pending) {
+          const row = document.createElement("div");
+          row.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px;font-size:12px;";
+          const label = document.createElement("span");
+          const argPreview = act.args && Object.keys(act.args).length ? ` ${JSON.stringify(act.args)}` : "";
+          label.textContent = `${act.tool}${argPreview}`;
+          label.style.cssText = "color:#e2e8f0;font-family:monospace;";
+
+          const statusEl = document.createElement("span");
+          statusEl.style.cssText = "font-size:11px;color:#cbd5e1;";
+
+          const approveBtn = document.createElement("button");
+          approveBtn.type = "button";
+          approveBtn.textContent = "✅ Onayla";
+          approveBtn.style.cssText = "padding:3px 8px;border-radius:6px;border:1px solid #22c55e;background:rgba(34,197,94,.2);color:#bbf7d0;cursor:pointer;font-size:11px;";
+
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.textContent = "✖ İptal";
+          cancelBtn.style.cssText = "padding:3px 8px;border-radius:6px;border:1px solid #ef4444;background:rgba(239,68,68,.15);color:#fecaca;cursor:pointer;font-size:11px;";
+
+          approveBtn.addEventListener("click", () => executePendingChatAction(act, statusEl, approveBtn, cancelBtn));
+          cancelBtn.addEventListener("click", () => {
+            statusEl.textContent = "İptal edildi.";
+            approveBtn.remove();
+            cancelBtn.remove();
+          });
+
+          row.appendChild(label);
+          row.appendChild(approveBtn);
+          row.appendChild(cancelBtn);
+          row.appendChild(statusEl);
+          pBox.appendChild(row);
+        }
+        div.appendChild(pBox);
       }
       if (providerUsed) {
         const meta = document.createElement("div");
@@ -845,7 +934,11 @@
           body: JSON.stringify({ message: text, speak: voiceReplyEnabled })
         });
         const data = await res.json();
-        appendChatMsg("ai", data.reply || "Yanıt yok.", data.executedTools || [], data.providerUsed || "");
+        appendChatMsg("ai", data.reply || "Yanıt yok.", data.executedTools || [], data.providerUsed || "", {
+          pendingActions: data.pendingActions || [],
+          blockedTools: data.blockedTools || [],
+          injectionWarning: Boolean(data.injectionWarning),
+        });
         speakBrowserNative(data.reply);
         if (data.providerUsed) document.getElementById("aiProviderBadge").textContent = "Motor: " + data.providerUsed;
         loadAlarms();

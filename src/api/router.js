@@ -45,6 +45,43 @@ const VALID_RUN_ACTIONS = new Set([
   "ops_run_command",
   "ops_check_url",
 ]);
+const MAX_CHAT_ACTIONS = 5;
+const CHAT_CONFIRMATION_REQUIRED_TOOLS = new Set([
+  "trader_buy",
+  "trader_sell",
+  "trader_toggle",
+  "trader_add_coin",
+  "trader_set_strategy",
+  "temp_clean",
+  "organize_downloads",
+  "lock_screen",
+  "cool_down",
+  "create_custom_skill",
+  "trigger_codeword",
+]);
+const CHAT_ALLOWED_TOOLS = new Set([
+  "morning",
+  "focus",
+  "youtube_music",
+  "open_url",
+  "open_app",
+  "set_countdown_alarm",
+  "set_daily_alarm",
+  "self_check",
+  "remember_fact",
+  "ram_boost",
+  "capture_clipboard",
+  "save_note",
+  "status_voice_report",
+  "agent_reach_read",
+  "agent_reach_search",
+  "run_weekly_report",
+  "trader_status",
+  "trader_backtest",
+  "trader_opportunities",
+  "trader_walk_forward",
+  ...CHAT_CONFIRMATION_REQUIRED_TOOLS,
+]);
 
 class HttpError extends Error {
   constructor(statusCode, message, extra = {}) {
@@ -597,15 +634,59 @@ function createRouter(deps) {
         }
 
         const brainRef = getBrain();
-        brainRef.learnFromUserMessage(message);
+        const injectionScan = neonOrchestrator.detectPromptInjection(message);
+        if (injectionScan.detected) {
+          addAutopilotLog(
+            "⚠️ Prompt Enjeksiyon Uyarısı",
+            `Şüpheli istem kalıbı algılandı (${injectionScan.patterns.length} kural); yan etkili araçlar kilitlendi.`
+          );
+        } else {
+          brainRef.learnFromUserMessage(message);
+        }
+
         const brain = await brainRef.callAiBrain(message);
 
         const executedTools = [];
+        const pendingActions = [];
+        const blockedTools = [];
+        const confirmed = body.confirmActions === true || body.humanApproved === true;
+
         if (!brain.alreadyExecuted && Array.isArray(brain.actions)) {
-          for (const act of brain.actions) {
-            if (!act || !act.tool || act.tool === "none") continue;
-            const result = await executeAction(act.tool, act.args || {});
-            executedTools.push({ tool: act.tool, result });
+          const boundedActions = brain.actions.slice(0, MAX_CHAT_ACTIONS);
+          if (brain.actions.length > MAX_CHAT_ACTIONS) {
+            blockedTools.push({
+              tool: "*",
+              reason: `action_limit_exceeded_max_${MAX_CHAT_ACTIONS}`,
+            });
+          }
+
+          for (const act of boundedActions) {
+            const toolName = typeof act?.tool === "string" ? act.tool.trim() : "";
+            if (!toolName || toolName === "none") continue;
+            const safeArgs =
+              act.args && typeof act.args === "object" && !Array.isArray(act.args) ? act.args : {};
+
+            if (!CHAT_ALLOWED_TOOLS.has(toolName)) {
+              blockedTools.push({ tool: toolName, reason: "tool_not_allowed_in_chat" });
+              addAutopilotLog("🛡️ Chat Araç Engeli", `Yetkisiz LLM araç çağrısı reddedildi: ${toolName}`);
+              continue;
+            }
+
+            if (CHAT_CONFIRMATION_REQUIRED_TOOLS.has(toolName)) {
+              if (!confirmed || injectionScan.detected) {
+                pendingActions.push({
+                  tool: toolName,
+                  args: safeArgs,
+                  reason: injectionScan.detected
+                    ? "injection_detected_approval_required"
+                    : "human_approval_required",
+                });
+                continue;
+              }
+            }
+
+            const result = await executeAction(toolName, safeArgs);
+            executedTools.push({ tool: toolName, result });
           }
         }
 
@@ -617,6 +698,9 @@ function createRouter(deps) {
           providerUsed: brain.providerUsed,
           reply: brain.reply,
           executedTools,
+          ...(pendingActions.length > 0 ? { approvalRequired: true, pendingActions } : {}),
+          ...(blockedTools.length > 0 ? { blockedTools } : {}),
+          ...(injectionScan.detected ? { injectionWarning: true } : {}),
         });
       },
     },
@@ -824,4 +908,7 @@ module.exports = {
   HttpError,
   MAX_JSON_BODY_BYTES,
   VALID_RUN_ACTIONS,
+  MAX_CHAT_ACTIONS,
+  CHAT_ALLOWED_TOOLS,
+  CHAT_CONFIRMATION_REQUIRED_TOOLS,
 };

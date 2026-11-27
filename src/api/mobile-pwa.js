@@ -665,6 +665,70 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
         box.scrollTop = box.scrollHeight;
       }
 
+      function appendPendingActions(box, pendingActions, injectionWarning) {
+        if (!Array.isArray(pendingActions) || pendingActions.length === 0) return;
+        const card = document.createElement("div");
+        card.className = "bubble ai";
+        card.style.borderColor = "rgba(250,204,21,.45)";
+        const title = document.createElement("div");
+        title.style.fontWeight = "700";
+        title.style.marginBottom = "6px";
+        title.textContent = injectionWarning
+          ? "⚠️ Şüpheli istem algılandı — işlemler onay bekliyor:"
+          : "🔒 İnsan Onayı Gereken İşlemler:";
+        card.appendChild(title);
+
+        for (const act of pendingActions) {
+          const row = document.createElement("div");
+          row.style.marginTop = "6px";
+          const lbl = document.createElement("div");
+          const argPreview = act.args && Object.keys(act.args).length ? " " + JSON.stringify(act.args) : "";
+          lbl.textContent = act.tool + argPreview;
+          lbl.style.fontFamily = "monospace";
+          lbl.style.fontSize = "12px";
+
+          const statusEl = document.createElement("div");
+          statusEl.className = "bubble-meta";
+
+          const btnOk = document.createElement("button");
+          btnOk.type = "button";
+          btnOk.textContent = "✅ Onayla";
+          btnOk.style.marginRight = "6px";
+          btnOk.style.marginTop = "4px";
+          const btnNo = document.createElement("button");
+          btnNo.type = "button";
+          btnNo.textContent = "✖ İptal";
+          btnNo.style.marginTop = "4px";
+
+          btnOk.addEventListener("click", async () => {
+            btnOk.disabled = true;
+            btnNo.disabled = true;
+            const res = await apiFetch("/api/run", {
+              method: "POST",
+              body: JSON.stringify({ ...(act.args || {}), action: act.tool }),
+            });
+            statusEl.textContent = res.ok
+              ? "✅ Onaylandı: " + (res.data?.message || "Tamamlandı")
+              : "❌ Hata: " + (res.data?.message || res.data?.error || "Başarısız");
+            btnOk.remove();
+            btnNo.remove();
+          });
+          btnNo.addEventListener("click", () => {
+            statusEl.textContent = "İptal edildi.";
+            btnOk.remove();
+            btnNo.remove();
+          });
+
+          row.appendChild(lbl);
+          row.appendChild(btnOk);
+          row.appendChild(btnNo);
+          row.appendChild(statusEl);
+          card.appendChild(row);
+        }
+        box.appendChild(card);
+        box.scrollTop = box.scrollHeight;
+      }
+
       async function sendChatMessage(rawText) {
         const msg = String(rawText || "").trim();
         if (!msg) return;
@@ -679,6 +743,9 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           return;
         }
         appendBubble("ai", data.reply || "Tamamlandı.", data.providerUsed || "ARGUS");
+        if (Array.isArray(data.pendingActions) && data.pendingActions.length > 0) {
+          appendPendingActions(document.getElementById("chatBox"), data.pendingActions, Boolean(data.injectionWarning));
+        }
         speakTurkish(data.reply);
       }
 
