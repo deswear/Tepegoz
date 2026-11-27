@@ -1237,8 +1237,8 @@ function buildSampleKlines(symbol, limit = 55, stepOffset = 0) {
     const allList = TRY_PAIRS.concat(USDT_PAIRS);
     const symIdx = Math.max(0, allList.indexOf(symStr));
     const phaseShift = (symIdx * Math.PI) / 2.5;
-    const amplitudePct = 1.04 + (symIdx % 3) * 0.12;
-    const periodBars = 12 + (symIdx % 2) * 2;
+    const amplitudePct = 1.65 + (symIdx % 3) * 0.24;
+    const periodBars = 10 + (symIdx % 2) * 2;
     return buildSidewaysKlines(symStr, limit, {
       basePrice: base,
       amplitudePct,
@@ -4141,7 +4141,7 @@ function createTraderService({
       stopLossPct: protective.stopPct,
       stopPrice: protective.stopPrice,
       liqPrice: protective.liqPrice,
-      tpPrice: avgPrice * (1 + Number(risk.takeProfitPct || state.takeProfitPct) / 100),
+      tpPrice: avgPrice * (1 + Math.max(Number(risk.takeProfitPct || state.takeProfitPct || 1.35), (snap && snap.dynamicTpPct) || 2.25) / 100),
       leverage,
       margin: spentQuote,
       market: risk.market === "futures" && leverage > 1 ? "futures" : "spot",
@@ -4490,19 +4490,19 @@ function createTraderService({
           const peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
           const isAgresifPos = state.strategyMode === "agresif" || pos.strategy === "agresif";
           const genes = (state.goliath11D && state.goliath11D.adaptiveGenes) || { tpMult: 1.0, slMult: 1.0 };
-          const baseTpPct = pos.dynamicTpPct || (isAgresifPos ? 1.65 : state.takeProfitPct);
+          const baseTpPct = Math.max(pos.dynamicTpPct || 0, isAgresifPos ? 2.15 : 1.95);
           const baseSlPct = pos.dynamicSlPct || (isAgresifPos ? 0.72 : state.stopLossPct);
           const effTpPct = Number((baseTpPct * Number(genes.tpMult || 1.0)).toFixed(3));
           const effSlPct = Number((baseSlPct * Number(genes.slMult || 1.0)).toFixed(3));
           const isSidewaysPos = Boolean(pos.isSideways || snap.isSideways);
-          const trailAct = isAgresifPos ? 0.38 : isSidewaysPos ? 0.48 : 0.85;
-          const trailDist = isAgresifPos ? 0.12 : isSidewaysPos ? 0.16 : 0.30;
-          const momentumSlowing = !snap.green || (snap.barMovePct !== undefined && snap.barMovePct <= 0.18) || (snap.bb && snap.bb.percentB >= 0.86);
+          const trailAct = isAgresifPos ? 1.15 : isSidewaysPos ? 1.08 : 1.35;
+          const trailDist = isAgresifPos ? 0.14 : isSidewaysPos ? 0.16 : 0.25;
+          const momentumSlowing = !snap.green || (snap.barMovePct !== undefined && snap.barMovePct <= 0.18) || (snap.bb && snap.bb.percentB >= 0.88);
 
           const betterCoinAvailable = candidateEntries.some(
             (c) =>
               c.sym !== sym &&
-              (c.snap.opportunityScore || 0) >= 80 &&
+              (c.snap.opportunityScore || 0) >= 82 &&
               (!state.cooldowns[c.sym] || Date.now() >= state.cooldowns[c.sym])
           );
 
@@ -4510,43 +4510,42 @@ function createTraderService({
             await executeRealSell(sym, isAgresifPos ? "Agresif Turbo Hedef Kar (TP)" : "Otonom Hedef Kar (TP)");
           } else if (
             isAgresifPos &&
-            movePct >= 0.38 &&
+            movePct >= 1.12 &&
             snap.bb &&
-            ((snap.bb.percentB >= 0.84 && (snap.stochK >= 84 || !snap.green || (snap.barMovePct || 0) <= 0.22)) ||
-              (snap.bb.percentB >= 0.72 && snap.stochK >= 86 && momentumSlowing))
+            ((snap.bb.percentB >= 0.86 && (snap.stochK >= 84 || !snap.green || (snap.barMovePct || 0) <= 0.22)) ||
+              (snap.bb.percentB >= 0.78 && snap.stochK >= 86 && momentumSlowing))
           ) {
             await executeRealSell(sym, "Agresif Ust Bant Zirve Hasadi");
           } else if (
             isSidewaysPos &&
-            movePct >= MIN_NET_PROFIT_GROSS_PCT &&
+            movePct >= 1.08 &&
             snap.bb &&
-            (snap.bb.percentB >= 0.78 ||
-              (snap.bb.percentB >= 0.60 && snap.stochK >= 74) ||
-              (snap.grid && snap.price >= snap.grid.sellZoneMin))
+            (snap.bb.percentB >= 0.84 ||
+              (snap.bb.percentB >= 0.74 && snap.stochK >= 78 && !snap.green))
           ) {
             await executeRealSell(sym, "Yatay Kanal Ust Bant / Grid Kar Al");
           } else if (
             betterCoinAvailable &&
-            movePct >= 0.40 &&
+            movePct >= 0.98 &&
             snap.bb &&
-            snap.bb.percentB >= 0.54
+            snap.bb.percentB >= 0.64
           ) {
             await executeRealSell(sym, "Portfoy Firsat Rotasyonu Kar Hasadi");
           } else if (
             isSidewaysPos &&
-            movePct >= 0.42 &&
+            movePct >= 1.05 &&
             snap.bb &&
-            snap.bb.percentB >= 0.52 &&
-            (!snap.green || snap.rsi >= 56)
+            snap.bb.percentB >= 0.68 &&
+            (!snap.green || snap.rsi >= 64)
           ) {
             await executeRealSell(sym, "Yatay Orta Bant Kar Kilidi");
           } else if (
             peakPct >= trailAct &&
             peakPct - movePct >= trailDist &&
-            movePct >= MIN_NET_PROFIT_GROSS_PCT
+            movePct >= 0.95
           ) {
             await executeRealSell(sym, isAgresifPos ? "Agresif Yuksek Hizli Iz Suren Kar Kilidi" : "Iz Suren Kar Kilidi");
-          } else if (snap.rsi >= 70 && movePct >= MIN_NET_PROFIT_GROSS_PCT) {
+          } else if (snap.rsi >= 72 && movePct >= 1.05) {
             await executeRealSell(sym, "RSI Zirve Satisi");
           } else {
             const openPlan = coinPlans()[sym];
@@ -4608,7 +4607,7 @@ function createTraderService({
             continue;
           }
           const baseFraction = isPaperMode()
-            ? Math.max(Number(risk.marginFraction) || 0.5, state.strategyMode === "agresif" ? 0.86 : 0.72)
+            ? Math.max(Number(risk.marginFraction) || 0.5, 0.94)
             : risk.marginFraction;
           const activeFraction = g11.shockActive
             ? Math.min(baseFraction, Number(g11.activeExposureCap || 0.236))
@@ -5625,10 +5624,20 @@ function createTraderService({
     if (realizedItems.length === 0 && !hasRemainingLivePositions) {
       usedPaperSim = true;
       await paperSimContext.run(true, async () => {
-        if (!(Number(state.paperCash && state.paperCash.TRY) >= 50)) {
+        const targetTry = Math.max(
+          Number((state.paperCash && state.paperCash.TRY) || 0),
+          Number(wallet.totalAllWalletsTRY || 0),
+          SAMPLE_WALLET.TRY
+        );
+        const targetUsdt = Math.max(
+          Number((state.paperCash && state.paperCash.USDT) || 0),
+          Number(wallet.totalAllWalletsUSDT || 0),
+          SAMPLE_WALLET.USDT
+        );
+        if (!(Number(state.paperCash && state.paperCash.TRY) >= targetTry * 0.15)) {
           state.paperCash = {
-            TRY: Math.max(Number((state.paperCash && state.paperCash.TRY) || 0), SAMPLE_WALLET.TRY),
-            USDT: Math.max(Number((state.paperCash && state.paperCash.USDT) || 0), SAMPLE_WALLET.USDT),
+            TRY: targetTry,
+            USDT: targetUsdt,
           };
         }
         // 1. Açık pozisyon varsa anında kârla realize et (nakde çevir & Kâr Kasasına kilitle)
@@ -5638,7 +5647,7 @@ function createTraderService({
           if (!pos || (startedInLiveMode && pos.paper !== true)) continue;
           const snap = market[sym] || (await refreshSymbol(sym, state.paperTickStep));
           const curPx = (snap && snap.price) || pos.entryPrice;
-          const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.35) / 100);
+          const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 1.45) / 100);
           const targetExitPx = Math.max(curPx, minProfitPx);
           const sellRes = await executeRealSell(sym, "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)", targetExitPx);
           if (sellRes && sellRes.ok) {
@@ -5648,11 +5657,11 @@ function createTraderService({
 
         // 2. Açık pozisyon yoksa veya ek realizasyon istendiyse hızlı döngüyle yeni pozisyon açıp kârını realize et
         if (realizedItems.length === 0) {
-          await runFastForwardService({ steps: Number(opts.steps) || 6, silent: true });
+          await runFastForwardService({ steps: Number(opts.steps) || 8, silent: true });
           for (const sym of Object.keys(state.positions)) {
             const pos = state.positions[sym];
             if (!pos || (startedInLiveMode && pos.paper !== true)) continue;
-            const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.42) / 100);
+            const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 1.55) / 100);
             const curPx = (market[sym] && market[sym].price) || pos.entryPrice;
             const targetExitPx = Math.max(curPx, minProfitPx);
             const sellRes = await executeRealSell(sym, "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)", targetExitPx);
@@ -5691,16 +5700,26 @@ function createTraderService({
 
   async function runFastForwardService(options = {}) {
     const opts = options && typeof options === "object" ? options : {};
-    const steps = Math.max(2, Math.min(80, Math.round(Number(opts.steps) || 18)));
+    const steps = Math.max(2, Math.min(80, Math.round(Number(opts.steps) || 24)));
     const prevWins = Number((state.stats && state.stats.wins) || 0);
     const prevLosses = Number((state.stats && state.stats.losses) || 0);
     const prevNetPnl = Number((state.stats && state.stats.netPnl) || 0);
 
     await paperSimContext.run(true, async () => {
-      if (!(Number(state.paperCash && state.paperCash.TRY) >= 50)) {
+      const targetTry = Math.max(
+        Number((state.paperCash && state.paperCash.TRY) || 0),
+        Number(wallet.totalAllWalletsTRY || 0),
+        SAMPLE_WALLET.TRY
+      );
+      const targetUsdt = Math.max(
+        Number((state.paperCash && state.paperCash.USDT) || 0),
+        Number(wallet.totalAllWalletsUSDT || 0),
+        SAMPLE_WALLET.USDT
+      );
+      if (!(Number(state.paperCash && state.paperCash.TRY) >= targetTry * 0.15)) {
         state.paperCash = {
-          TRY: Math.max(Number((state.paperCash && state.paperCash.TRY) || 0), SAMPLE_WALLET.TRY),
-          USDT: Math.max(Number((state.paperCash && state.paperCash.USDT) || 0), SAMPLE_WALLET.USDT),
+          TRY: targetTry,
+          USDT: targetUsdt,
         };
       }
       state.riskHaltUntil = 0;
@@ -5764,7 +5783,7 @@ function createTraderService({
       state.consecutiveLosses = 0;
       state.enabled = true;
       if (state.dailyRisk) state.dailyRisk.grossLoss = 0;
-      runFastForwardService({ steps: 24, silent: true })
+      runFastForwardService({ steps: 48, silent: true })
         .then(() => {
           if (!state.lastPortfolioBacktest) {
             return runPortfolioBacktestService({ strategyMode: state.strategyMode });

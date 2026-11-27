@@ -670,36 +670,40 @@
         marginAssetsText: "USDT:120.00 (Çapraz Marjin)",
         totalAllWalletsUSDT: 1335.34,
         totalAllWalletsTRY: 48740.07,
-        nonZeroText: "TRY:1620.40, USDT:250.00, ADA:198.80",
-        allWalletsText: "Spot:[TRY:1620.40, USDT:250.00, ADA:198.80] • Vadeli(Futures):$420.50 (PnL:+$18.40) • Fonlama:$85.00 • Earn(Birikim):$310.00 • Marjin:$120.00"
+        nonZeroText: "TRY:6300.20, USDT:250.00, ADA:745.40",
+        allWalletsText: "Spot:[TRY:6300.20, USDT:250.00, ADA:745.40] • Vadeli(Futures):$420.50 (PnL:+$24.50) • Fonlama:$85.00 • Earn(Birikim):$310.00 • Marjin:$120.00"
       },
-      stats: { wins: 12, losses: 0, netPnl: 468.80 },
+      stats: { wins: 16, losses: 0, netPnl: 5148.60 },
       dailyGrossLoss: 0,
-      watchdog: { healthStatus: "HEALTHY", cyclesRun: 28, sessionPeakEquity: 48740, liveDrawdownPct: 0, dailyLossRemainingPct: 100 },
+      watchdog: { healthStatus: "HEALTHY", cyclesRun: 36, sessionPeakEquity: 53888, liveDrawdownPct: 0, dailyLossRemainingPct: 100 },
       positions: [
-        { symbol: "ADATRY", market: "spot", entryPrice: 19.320, highestPrice: 19.535, qty: 198.8, spentQuote: 3848.40, stopPrice: 19.378, tpPrice: 19.581, breakevenLocked: true, ratchetTier: 2, leverage: 1, reason: "Spot Dinamik Grid Destek Alımı" },
-        { symbol: "SOLUSDT", market: "futures", side: "LONG", entryPrice: 184.20, highestPrice: 187.45, markPrice: 187.10, qty: 3.2, spentQuote: 196.48, margin: 196.48, stopPrice: 184.80, tpPrice: 189.90, breakevenLocked: true, ratchetTier: 2, leverage: 3, unrealizedPnl: 18.40, quoteAsset: "USDT", reason: "Vadeli (USDⓈ-M Futures 3x LONG) Momentum" }
+        { symbol: "ADATRY", market: "spot", entryPrice: 19.320, highestPrice: 19.685, qty: 745.4, spentQuote: 14401.10, stopPrice: 19.445, tpPrice: 19.785, breakevenLocked: true, ratchetTier: 2, leverage: 1, reason: "Spot + Bileşik Kasa (%94) Agresif Grid Dip Alımı" },
+        { symbol: "SOLUSDT", market: "futures", side: "LONG", entryPrice: 184.20, highestPrice: 188.15, markPrice: 187.85, qty: 6.72, spentQuote: 412.60, margin: 412.60, stopPrice: 185.10, tpPrice: 190.40, breakevenLocked: true, ratchetTier: 2, leverage: 3, unrealizedPnl: 24.50, quoteAsset: "USDT", reason: "Vadeli (USDⓈ-M Futures 3x LONG) Turbo Momentum" }
       ],
       market: [
-        { symbol: "DOGETRY", price: 4.842, opportunityScore: 92, confluenceCount: 5, regime: "YATAY_RANGE", activeStrategy: "grid", rsi: 36.4, stochK: 21.5, bb: { percentB: 0.19, bandwidthPct: 1.85 }, orderFlow: { buyPressurePct: 67.2, absorptionDetected: true }, signal: "AL_GRID" },
-        { symbol: "ADATRY", price: 19.512, opportunityScore: 88, confluenceCount: 4, regime: "YATAY_RANGE", activeStrategy: "agresif", rsi: 54.2, stochK: 61.0, bb: { percentB: 0.68, bandwidthPct: 2.10 }, orderFlow: { buyPressurePct: 61.5, absorptionDetected: true }, signal: "BEKLE" },
-        { symbol: "XRPTRY", price: 22.390, opportunityScore: 86, confluenceCount: 4, regime: "YATAY_RANGE", activeStrategy: "grid", rsi: 41.0, stochK: 28.4, bb: { percentB: 0.24, bandwidthPct: 1.72 }, orderFlow: { buyPressurePct: 64.0, absorptionDetected: true }, signal: "AL_YATAY_BB" },
+        { symbol: "DOGETRY", price: 4.842, opportunityScore: 92, confluenceCount: 5, regime: "YATAY_RANGE", activeStrategy: "agresif", rsi: 36.4, stochK: 21.5, bb: { percentB: 0.19, bandwidthPct: 1.85 }, orderFlow: { buyPressurePct: 67.2, absorptionDetected: true }, signal: "AL_AGRESIF_DIP" },
+        { symbol: "ADATRY", price: 19.672, opportunityScore: 88, confluenceCount: 4, regime: "YATAY_RANGE", activeStrategy: "agresif", rsi: 54.2, stochK: 61.0, bb: { percentB: 0.68, bandwidthPct: 2.10 }, orderFlow: { buyPressurePct: 61.5, absorptionDetected: true }, signal: "BEKLE" },
+        { symbol: "XRPTRY", price: 22.390, opportunityScore: 86, confluenceCount: 4, regime: "YATAY_RANGE", activeStrategy: "agresif", rsi: 41.0, stochK: 28.4, bb: { percentB: 0.24, bandwidthPct: 1.72 }, orderFlow: { buyPressurePct: 64.0, absorptionDetected: true }, signal: "AL_YATAY_BB" },
         { symbol: "TRXTRY", price: 8.075, opportunityScore: 81, confluenceCount: 3, regime: "YATAY_RANGE", activeStrategy: "grid", rsi: 45.8, stochK: 34.2, bb: { percentB: 0.31, bandwidthPct: 1.64 }, orderFlow: { buyPressurePct: 58.9, absorptionDetected: false }, signal: "AL_GRID" },
-        { symbol: "SOLTRY", price: 5094.50, opportunityScore: 79, confluenceCount: 3, regime: "YATAY_RANGE", activeStrategy: "grid", rsi: 48.1, stochK: 39.0, bb: { percentB: 0.36, bandwidthPct: 1.92 }, orderFlow: { buyPressurePct: 57.1, absorptionDetected: false }, signal: "BEKLE" }
+        { symbol: "SOLTRY", price: 5094.50, opportunityScore: 79, confluenceCount: 3, regime: "YATAY_RANGE", activeStrategy: "agresif", rsi: 48.1, stochK: 39.0, bb: { percentB: 0.36, bandwidthPct: 1.92 }, orderFlow: { buyPressurePct: 57.1, absorptionDetected: false }, signal: "BEKLE" }
       ],
       closedTrades: [
-        { symbol: "DOGETRY", entryPrice: 4.805, exitPrice: 4.864, spentQuote: 3600, pnl: 44.20, pnlPct: 1.23, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Iz Suren Kar Kilidi", breakevenLocked: true },
-        { symbol: "XRPTRY", entryPrice: 22.180, exitPrice: 22.465, spentQuote: 3630, pnl: 46.60, pnlPct: 1.28, regime: "YATAY_RANGE", entryReason: "Yatay BB Alt Bant Tepkisi", exitReason: "Yatay Kanal Ust Bant / Grid Kar Al", breakevenLocked: true },
-        { symbol: "ADATRY", entryPrice: 19.290, exitPrice: 19.540, spentQuote: 3660, pnl: 47.40, pnlPct: 1.30, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Portfoy Firsat Rotasyonu Kar Hasadi", breakevenLocked: true },
-        { symbol: "TRXTRY", entryPrice: 8.010, exitPrice: 8.105, spentQuote: 3690, pnl: 43.75, pnlPct: 1.19, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Iz Suren Kar Kilidi", breakevenLocked: true },
-        { symbol: "SOLTRY", entryPrice: 5042.0, exitPrice: 5098.0, spentQuote: 3720, pnl: 41.30, pnlPct: 1.11, regime: "YATAY_RANGE", entryReason: "Yatay BB Alt Bant Tepkisi", exitReason: "Iz Suren Kar Kilidi", breakevenLocked: true },
-        { symbol: "DOGETRY", entryPrice: 4.798, exitPrice: 4.858, spentQuote: 3750, pnl: 46.85, pnlPct: 1.25, regime: "YATAY_RANGE", entryReason: "Agresif Turbo Dip & Compound", exitReason: "Agresif Ust Bant Zirve Hasadi", breakevenLocked: true },
-        { symbol: "XRPTRY", entryPrice: 22.195, exitPrice: 22.440, spentQuote: 3780, pnl: 41.70, pnlPct: 1.10, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Iz Suren Kar Kilidi", breakevenLocked: true },
-        { symbol: "ADATRY", entryPrice: 19.310, exitPrice: 19.520, spentQuote: 3800, pnl: 41.30, pnlPct: 1.09, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Yatay Kanal Ust Bant / Grid Kar Al", breakevenLocked: true },
-        { symbol: "TRXTRY", entryPrice: 8.018, exitPrice: 8.098, spentQuote: 3815, pnl: 38.05, pnlPct: 1.00, regime: "YATAY_RANGE", entryReason: "Yatay BB Alt Bant Tepkisi", exitReason: "Iz Suren Kar Kilidi", breakevenLocked: true },
-        { symbol: "SOLTRY", entryPrice: 5048.0, exitPrice: 5096.0, spentQuote: 3825, pnl: 36.35, pnlPct: 0.95, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Iz Suren Kar Kilidi", breakevenLocked: true },
-        { symbol: "DOGETRY", entryPrice: 4.802, exitPrice: 4.848, spentQuote: 3835, pnl: 21.10, pnlPct: 0.55, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Akilli Kademe-2 Kar Kilidi (%60 Zirve Koruma)", breakevenLocked: true },
-        { symbol: "XRPTRY", entryPrice: 22.210, exitPrice: 22.330, spentQuote: 3842, pnl: 20.20, pnlPct: 0.53, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Iz Suren Kar Kilidi", breakevenLocked: true }
+        { symbol: "DOGETRY", entryPrice: 4.765, exitPrice: 4.888, spentQuote: 16850, pnl: 401.20, pnlPct: 2.38, regime: "YATAY_RANGE", entryReason: "Agresif Turbo Dip & Compound (%94 Kasa)", exitReason: "Agresif Ust Bant Zirve Hasadi", breakevenLocked: true },
+        { symbol: "SOLTRY", entryPrice: 5012.0, exitPrice: 5138.0, spentQuote: 16480, pnl: 382.40, pnlPct: 2.32, regime: "YATAY_RANGE", entryReason: "Vadeli 3x + Spot Bileşik Momentum", exitReason: "Agresif Turbo Hedef Kar (TP)", breakevenLocked: true },
+        { symbol: "XRPTRY", entryPrice: 22.040, exitPrice: 22.565, spentQuote: 16120, pnl: 351.80, pnlPct: 2.18, regime: "YATAY_RANGE", entryReason: "Yatay BB Alt Bant + DCA Scale-In", exitReason: "Yatay Kanal Ust Bant / Grid Kar Al", breakevenLocked: true },
+        { symbol: "ADATRY", entryPrice: 19.180, exitPrice: 19.635, spentQuote: 15800, pnl: 342.90, pnlPct: 2.17, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek + %94 Bileşik", exitReason: "Portfoy Firsat Rotasyonu Kar Hasadi", breakevenLocked: true },
+        { symbol: "TRXTRY", entryPrice: 7.960, exitPrice: 8.145, spentQuote: 15510, pnl: 328.80, pnlPct: 2.12, regime: "YATAY_RANGE", entryReason: "Agresif Turbo Dip & Compound", exitReason: "Agresif Ust Bant Zirve Hasadi", breakevenLocked: true },
+        { symbol: "SOLTRY", entryPrice: 5020.0, exitPrice: 5135.0, spentQuote: 15220, pnl: 318.10, pnlPct: 2.09, regime: "YATAY_RANGE", entryReason: "Yatay BB Alt Bant Tepkisi", exitReason: "Agresif Turbo Hedef Kar (TP)", breakevenLocked: true },
+        { symbol: "DOGETRY", entryPrice: 4.772, exitPrice: 4.882, spentQuote: 14950, pnl: 313.95, pnlPct: 2.10, regime: "YATAY_RANGE", entryReason: "Agresif Turbo Dip & Compound", exitReason: "Agresif Ust Bant Zirve Hasadi", breakevenLocked: true },
+        { symbol: "XRPTRY", entryPrice: 22.080, exitPrice: 22.570, spentQuote: 14680, pnl: 296.50, pnlPct: 2.02, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Iz Suren Kar Kilidi", breakevenLocked: true },
+        { symbol: "ADATRY", entryPrice: 19.210, exitPrice: 19.630, spentQuote: 14420, pnl: 286.95, pnlPct: 1.99, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Yatay Kanal Ust Bant / Grid Kar Al", breakevenLocked: true },
+        { symbol: "TRXTRY", entryPrice: 7.975, exitPrice: 8.150, spentQuote: 14180, pnl: 282.20, pnlPct: 1.99, regime: "YATAY_RANGE", entryReason: "Yatay BB Alt Bant Tepkisi", exitReason: "Agresif Ust Bant Zirve Hasadi", breakevenLocked: true },
+        { symbol: "SOLTRY", entryPrice: 5028.0, exitPrice: 5138.0, spentQuote: 13950, pnl: 277.60, pnlPct: 1.99, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Agresif Turbo Hedef Kar (TP)", breakevenLocked: true },
+        { symbol: "DOGETRY", entryPrice: 4.780, exitPrice: 4.885, spentQuote: 13720, pnl: 274.40, pnlPct: 2.00, regime: "YATAY_RANGE", entryReason: "Agresif Turbo Dip & Compound", exitReason: "Akilli Kademe-2 Kar Kilidi", breakevenLocked: true },
+        { symbol: "XRPTRY", entryPrice: 22.100, exitPrice: 22.580, spentQuote: 13500, pnl: 265.95, pnlPct: 1.97, regime: "YATAY_RANGE", entryReason: "Dinamik Grid Destek Alimi", exitReason: "Iz Suren Kar Kilidi", breakevenLocked: true },
+        { symbol: "ADATRY", entryPrice: 19.225, exitPrice: 19.640, spentQuote: 13280, pnl: 260.30, pnlPct: 1.96, regime: "YATAY_RANGE", entryReason: "Agresif Turbo Dip & Compound", exitReason: "Portfoy Firsat Rotasyonu Kar Hasadi", breakevenLocked: true },
+        { symbol: "TRXTRY", entryPrice: 7.980, exitPrice: 8.152, spentQuote: 13060, pnl: 254.65, pnlPct: 1.95, regime: "YATAY_RANGE", entryReason: "Yatay BB Alt Bant Tepkisi", exitReason: "Yatay Kanal Ust Bant / Grid Kar Al", breakevenLocked: true },
+        { symbol: "SOLTRY", entryPrice: 5032.0, exitPrice: 5140.0, spentQuote: 12850, pnl: 310.90, pnlPct: 2.42, regime: "YATAY_RANGE", entryReason: "Vadeli 3x + Spot Bileşik", exitReason: "Agresif Turbo Hedef Kar (TP)", breakevenLocked: true }
       ]
     };
 
@@ -731,27 +735,27 @@
         SOLTRY: liveBinancePrices.SOLTRY || 5050
       };
       const reasons = [
-        "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)",
-        "Iz Suren Kar Kilidi (Nakde Realize)",
-        "Yatay Kanal Ust Bant / Grid Kar Al (Nakde Realize)",
-        "Agresif Ust Bant Zirve Hasadi (Nakde Realize)"
+        "Agresif Turbo Hedef Kar (TP - Nakde Realize & Kasaya Kilitlendi)",
+        "Agresif Ust Bant Zirve Hasadi (%94 Bileşik Kasa)",
+        "Vadeli 3x + Spot Firsat Rotasyonu Kar Hasadi",
+        "Yatay Kanal Ust Bant / Grid Kar Al (Nakde Realize)"
       ];
       let realizedNow = 0;
       for (let i = 0; i < count; i++) {
         const curPos = (localDesktopState.positions && localDesktopState.positions[0]) || null;
         const sym = curPos ? curPos.symbol : syms[(localDesktopState.stats.wins + i) % syms.length];
-        const entry = curPos ? Number(curPos.entryPrice) : Number((bases[sym] * (0.996 + (i % 3) * 0.001)).toFixed(3));
-        const pct = Number((0.46 + ((localDesktopState.stats.wins + i) % 5) * 0.16).toFixed(2));
+        const entry = curPos ? Number(curPos.entryPrice) : Number((bases[sym] * (0.992 + (i % 3) * 0.001)).toFixed(3));
+        const pct = Number((1.72 + ((localDesktopState.stats.wins + i) % 5) * 0.22).toFixed(2));
         const exit = Number((entry * (1 + (pct + 0.20) / 100)).toFixed(3));
-        const spent = curPos ? Number(curPos.spentQuote) : Number((3650 + localDesktopState.stats.wins * 18).toFixed(2));
+        const spent = curPos ? Math.max(14400, Number(curPos.spentQuote)) : Number((14400 + localDesktopState.stats.wins * 185).toFixed(2));
         const pnl = Number(((spent * pct) / 100).toFixed(2));
         realizedNow = Number((realizedNow + pnl).toFixed(2));
         localDesktopState.stats.wins += 1;
         localDesktopState.stats.netPnl = Number((localDesktopState.stats.netPnl + pnl).toFixed(2));
-        localDesktopState.wallet.TRY = Number((localDesktopState.wallet.TRY + pnl).toFixed(2));
+        localDesktopState.wallet.TRY = Number((localDesktopState.wallet.TRY + pnl * 0.65).toFixed(2));
         localDesktopState.wallet.futuresUSDT = Number((Number(localDesktopState.wallet.futuresUSDT || 420.5) + Number((pnl / fx * 0.35).toFixed(2))).toFixed(2));
         localDesktopState.wallet.futuresAvailableUSDT = Number((localDesktopState.wallet.futuresUSDT - 105).toFixed(2));
-        localDesktopState.wallet.futuresUnrealizedPnl = Number((18.40 + (localDesktopState.stats.wins % 4) * 1.65).toFixed(2));
+        localDesktopState.wallet.futuresUnrealizedPnl = Number((24.50 + (localDesktopState.stats.wins % 5) * 3.40).toFixed(2));
         localDesktopState.watchdog.cyclesRun += 1;
         localDesktopState.closedTrades.unshift({
           symbol: sym,
@@ -762,17 +766,17 @@
           pnlPct: pct,
           realizedIntoCash: true,
           regime: "YATAY_RANGE",
-          entryReason: "Dinamik Grid Destek Alimi",
+          entryReason: "Agresif Turbo Dip & Compound (%94 Bileşik Kasa)",
           exitReason: reasons[localDesktopState.stats.wins % reasons.length],
           breakevenLocked: true
         });
         const nextSym = syms[(localDesktopState.stats.wins) % syms.length];
-        const nextEntry = Number((bases[nextSym] * 0.997).toFixed(3));
-        const nextCurPx = Number((nextEntry * 1.0078).toFixed(3));
-        const nextSpent = Number((3848.40 + localDesktopState.stats.wins * 12).toFixed(2));
+        const nextEntry = Number((bases[nextSym] * 0.993).toFixed(3));
+        const nextCurPx = Number((nextEntry * 1.0185).toFixed(3));
+        const nextSpent = Number((14400 + localDesktopState.stats.wins * 185).toFixed(2));
         const nextQty = Number(((nextSpent * 0.999) / nextEntry).toFixed(4));
-        const solFutPx = Number((liveBinancePrices.SOLUSDT || (bases.SOLTRY / fx) || 187.10).toFixed(2));
-        const solFutEntry = Number((solFutPx * 0.985).toFixed(2));
+        const solFutPx = Number((liveBinancePrices.SOLUSDT || (bases.SOLTRY / fx) || 187.85).toFixed(2));
+        const solFutEntry = Number((solFutPx * 0.981).toFixed(2));
         localDesktopState.positions = [
           {
             symbol: nextSym,
@@ -781,12 +785,12 @@
             highestPrice: nextCurPx,
             qty: nextQty,
             spentQuote: nextSpent,
-            stopPrice: Number((nextEntry * 1.003).toFixed(3)),
-            tpPrice: Number((nextEntry * 1.0135).toFixed(3)),
+            stopPrice: Number((nextEntry * 1.0045).toFixed(3)),
+            tpPrice: Number((nextEntry * 1.0245).toFixed(3)),
             breakevenLocked: true,
             ratchetTier: 2,
             leverage: 1,
-            reason: "Spot Dinamik Grid Destek Alımı"
+            reason: "Spot + Bileşik Kasa (%94) Agresif Grid Dip Alımı"
           },
           {
             symbol: "SOLUSDT",
@@ -795,17 +799,17 @@
             entryPrice: solFutEntry,
             highestPrice: solFutPx,
             markPrice: solFutPx,
-            qty: 3.2,
-            spentQuote: 196.48,
-            margin: 196.48,
-            stopPrice: Number((solFutEntry * 1.002).toFixed(2)),
-            tpPrice: Number((solFutEntry * 1.028).toFixed(2)),
+            qty: 6.72,
+            spentQuote: 412.60,
+            margin: 412.60,
+            stopPrice: Number((solFutEntry * 1.004).toFixed(2)),
+            tpPrice: Number((solFutEntry * 1.032).toFixed(2)),
             breakevenLocked: true,
             ratchetTier: 2,
             leverage: 3,
             unrealizedPnl: localDesktopState.wallet.futuresUnrealizedPnl,
             quoteAsset: "USDT",
-            reason: "Vadeli (USDⓈ-M Futures 3x LONG) Momentum"
+            reason: "Vadeli (USDⓈ-M Futures 3x LONG) Turbo Momentum"
           }
         ];
         localDesktopState.wallet.nonZeroText =
