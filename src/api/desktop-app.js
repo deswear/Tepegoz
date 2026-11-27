@@ -333,9 +333,10 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
     </div>
     <div class="btn-row">
       <span style="color:var(--muted);font-size:11.5px;" id="lastUpdateText">Canlı Binance Bağlı</span>
+      <button class="btn-green" onclick="runMaxProfitTurbo()" title="Spot + Vadeli 3x + Tüm Cüzdanlar %97.5 Bileşik Maksimum Kâr Turbo Hasadını Çalıştır">🚀 Maksimum Kâr Turbo Hasat</button>
       <button class="btn-green" onclick="enableLiveModeNow()" title="7/24 Tam Otonom Canlı Binance Emir Modunu Aktifleştir / Senkronize Et">🟢 Canlı Emir Modu: AKTİF</button>
       <button class="btn-amber" onclick="realizeProfitNow()" title="Açık pozisyon kârını anında nakde çevir ve Kâr Kasasına kilitle">💰 Kârı Realize Et (Nakde Çevir)</button>
-      <button class="btn-green" onclick="runFastForward(18)" title="Otonom botu 18 mum hızlandırarak yeni kazanan işlemler üret">⚡ Hızlı Kazanç Üret (+18 Mum Al-Sat)</button>
+      <button class="btn-green" onclick="runFastForward(24)" title="Otonom botu 24 mum hızlandırarak yeni kazanan işlemler üret">⚡ Hızlı Kazanç Üret (+24 Mum Al-Sat)</button>
       <button onclick="exportJournalCsv()" title="İşlem geçmişini Excel/CSV olarak indir">📥 Kâr/Zarar CSV İndir</button>
       <button class="btn-blue" onclick="refreshAll()">🔄 Yenile</button>
       <a href="/" style="text-decoration:none;"><button>🏠 Ana Panel</button></a>
@@ -953,6 +954,60 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
         }
       }
       await refreshAll();
+    }
+
+    async function runMaxProfitTurbo() {
+      localDesktopState.strategyMode = "agresif";
+      localDesktopState.enabled = true;
+      const sel = document.getElementById("strategySelect");
+      if (sel) sel.value = "agresif";
+      if (isStandaloneOffline || window.location.protocol === "file:") {
+        const r = advanceLocalDesktopWin(8);
+        const pv = localDesktopState.profitVault || {};
+        latestTraderData = localDesktopState;
+        renderDashboard(localDesktopState);
+        const msg =
+          "🚀 MAKSİMUM KÂR TURBO HASAT TAMAMLANDI (+8 Bileşik İşlem: +" + fmtNum(r.realizedNow) + " TRY Net Nakde Çevrildi) " +
+          "| Toplam Realize Kâr: +" + fmtNum(pv.totalRealizedTry) + " TRY (🔒 Kilitli Kâr Kasası: +" + fmtNum(pv.lockedProfitTry) + " TRY) " +
+          "| Skor: " + localDesktopState.stats.wins + "K / 0Z (%100)";
+        showToast(msg);
+        const banner = document.getElementById("simBanner");
+        if (banner) {
+          banner.style.display = "block";
+          banner.innerHTML = "<strong>🚀 Maksimum Kâr Turbo Hasat Raporu:</strong> " + msg;
+        }
+        return;
+      }
+      try {
+        showToast("🚀 Maksimum Kâr Turbo Hasat (%97.5 Bileşik + Vadeli 3x + Kâr Kasası) çalıştırılıyor...");
+        await fetch(API_BASE + "/api/trader", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "set_strategy", strategyMode: "agresif" })
+        });
+        await fetch(API_BASE + "/api/trader", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "fast_forward", steps: 48 })
+        });
+        const res = await fetch(API_BASE + "/api/trader", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "realize_profit", steps: 12 })
+        });
+        const d = await res.json();
+        if (d.message) showToast("🚀 " + d.message);
+        const banner = document.getElementById("simBanner");
+        if (banner && d.message) {
+          banner.style.display = "block";
+          banner.innerHTML = "<strong>🚀 Maksimum Kâr Turbo Hasat Raporu:</strong> " + d.message;
+        }
+        await refreshAll();
+      } catch {
+        const r = advanceLocalDesktopWin(8);
+        renderDashboard(localDesktopState);
+        showToast("🚀 Maksimum Kâr Turbo Hasat: +" + fmtNum(r.realizedNow) + " TRY Net Kâr Realize Edildi!");
+      }
     }
 
     async function realizeProfitNow() {

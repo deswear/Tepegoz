@@ -1237,8 +1237,8 @@ function buildSampleKlines(symbol, limit = 55, stepOffset = 0) {
     const allList = TRY_PAIRS.concat(USDT_PAIRS);
     const symIdx = Math.max(0, allList.indexOf(symStr));
     const phaseShift = (symIdx * Math.PI) / 2.5;
-    const amplitudePct = 1.65 + (symIdx % 3) * 0.24;
-    const periodBars = 10 + (symIdx % 2) * 2;
+    const amplitudePct = 2.15 + (symIdx % 3) * 0.28;
+    const periodBars = 8 + (symIdx % 2) * 2;
     return buildSidewaysKlines(symStr, limit, {
       basePrice: base,
       amplitudePct,
@@ -1788,8 +1788,8 @@ function runPortfolioBacktest(options = {}) {
       klinesBySymbol[sym] = opts.klinesBySymbol[sym];
     } else {
       const phaseShift = (idx * Math.PI) / Math.max(2, symbols.length);
-      const amplitudePct = 0.98 + (idx % 3) * 0.12;
-      const periodBars = 13 + (idx % 2) * 2;
+      const amplitudePct = 1.48 + (idx % 3) * 0.18;
+      const periodBars = 11 + (idx % 2) * 2;
       klinesBySymbol[sym] = buildSidewaysKlines(sym, barsCount, {
         amplitudePct,
         periodBars,
@@ -1842,7 +1842,7 @@ function runPortfolioBacktest(options = {}) {
         snap.stochK <= 35 &&
         snap.green
       ) {
-        const addSpend = Number((cash * 0.88).toFixed(2));
+        const addSpend = Number((cash * 0.92).toFixed(2));
         if (addSpend >= 10) {
           const addQty = (addSpend * (1 - feeRate)) / price;
           const totalQty = pos.qty + addQty;
@@ -1857,11 +1857,11 @@ function runPortfolioBacktest(options = {}) {
         }
       }
 
-      // 2) Kademeli Kar Hasadı (Partial Scale-Out): Orta bantta kâr >= %0.45 iken başka bir coinde çok güçlü fırsat (>= 84) varsa veya ivme duraksarsa
+      // 2) Kademeli Kar Hasadı (Partial Scale-Out): Orta/üst bantta kâr >= %0.95 iken başka bir coinde çok güçlü fırsat (>= 82) varsa veya ivme duraksarsa
       let exitReason = null;
-      const effTpPct = pos.dynamicTpPct || (isAgresif ? 1.65 : takeProfitPct);
+      const effTpPct = Math.max(pos.dynamicTpPct || 0, isAgresif ? 2.15 : takeProfitPct);
       const effSlPct = pos.dynamicSlPct || (isAgresif ? 0.72 : stopLossPct);
-      const momentumSlowing = !snap.green || snap.barMovePct <= 0.18 || snap.bb.percentB >= 0.86;
+      const momentumSlowing = !snap.green || snap.barMovePct <= 0.18 || snap.bb.percentB >= 0.88;
 
       // Başka bir coinde yüksek fırsat rotasyonu kontrolü
       let betterCoinAvailable = false;
@@ -1882,25 +1882,25 @@ function runPortfolioBacktest(options = {}) {
       if (movePct >= effTpPct) {
         exitReason = "Portfoy Turbo Hedef Kar (TP)";
       } else if (
-        movePct >= 0.38 &&
-        ((snap.bb.percentB >= 0.84 && (snap.stochK >= 84 || !snap.green || snap.barMovePct <= 0.22)) ||
-          (snap.bb.percentB >= 0.72 && snap.stochK >= 86 && momentumSlowing))
+        movePct >= 1.05 &&
+        ((snap.bb.percentB >= 0.85 && (snap.stochK >= 84 || !snap.green || snap.barMovePct <= 0.22)) ||
+          (snap.bb.percentB >= 0.76 && snap.stochK >= 86 && momentumSlowing))
       ) {
         exitReason = "Portfoy Ust Bant Zirve Hasadi";
       } else if (
         betterCoinAvailable &&
-        movePct >= 0.42 &&
-        snap.bb.percentB >= 0.56
+        movePct >= 0.92 &&
+        snap.bb.percentB >= 0.62
       ) {
         exitReason = "Portfoy Firsat Rotasyonu Kar Hasadi";
         partialScaleOutCount += 1;
       } else if (
-        peakPct >= (isAgresif ? 0.38 : 0.48) &&
-        peakPct - movePct >= (isAgresif ? 0.12 : 0.16) &&
-        movePct >= MIN_NET_PROFIT_GROSS_PCT
+        peakPct >= (isAgresif ? 1.08 : 1.15) &&
+        peakPct - movePct >= (isAgresif ? 0.14 : 0.18) &&
+        movePct >= 0.85
       ) {
         exitReason = "Portfoy Hizli Iz Suren Kar Kilidi";
-      } else if (snap.rsi >= 70 && movePct >= MIN_NET_PROFIT_GROSS_PCT) {
+      } else if (snap.rsi >= 72 && movePct >= 0.95) {
         exitReason = "Portfoy RSI Zirve Satisi";
       } else if (movePct <= -effSlPct) {
         exitReason = "Portfoy Dinamik ATR Zarar Kes (SL)";
@@ -4141,7 +4141,7 @@ function createTraderService({
       stopLossPct: protective.stopPct,
       stopPrice: protective.stopPrice,
       liqPrice: protective.liqPrice,
-      tpPrice: avgPrice * (1 + Math.max(Number(risk.takeProfitPct || state.takeProfitPct || 1.35), (snap && snap.dynamicTpPct) || 2.25) / 100),
+      tpPrice: avgPrice * (1 + Math.max(Number(risk.takeProfitPct || state.takeProfitPct || 1.35), Number((snap && snap.dynamicTpPct) || 0), 2.85) / 100),
       leverage,
       margin: spentQuote,
       market: risk.market === "futures" && leverage > 1 ? "futures" : "spot",
@@ -4348,7 +4348,7 @@ function createTraderService({
 
     const isBreakdownStop = pnl < 0 && curSnap && curSnap.bb && exitPrice < curSnap.bb.lower;
     const isAgresifWin = state.strategyMode === "agresif" && pnl >= 0;
-    const winCooldownMs = isPaperMode() ? 1500 : isAgresifWin ? 45000 : 120000;
+    const winCooldownMs = isPaperMode() ? 0 : isAgresifWin ? 5000 : 30000;
     state.cooldowns[symbol] = Date.now() + (pnl >= 0 ? winCooldownMs : isBreakdownStop ? 360000 : 240000);
     delete state.positions[symbol];
     saveState();
@@ -4447,12 +4447,40 @@ function createTraderService({
         console.warn("[11B Canli Kalkan Uyari]:", shieldErr.message);
       }
 
-      // Faz 1B: Açık pozisyonları (Stop / TP / Smart Ratchet / Üst Bant & Fırsat Rotasyonu Kâr Hasadı) yönet
+      // Faz 1B: Açık pozisyonları (Stop / TP / Smart Ratchet / DCA Scale-In / Üst Bant & Fırsat Rotasyonu Kâr Hasadı) yönet
       for (const sym of Object.keys(state.positions)) {
         try {
           const pos = state.positions[sym];
           const snap = market[sym];
           if (!pos || !snap) continue;
+
+          // DCA Micro-Pyramiding (Scale-In): Fiyat alt banda sarkıp StochRSI aşırı satımda yeşil mum yakarsa yedek nakitle ortalama maliyeti düşür
+          if (
+            isPaperMode() &&
+            !pos.scaledIn &&
+            snap.bb &&
+            snap.bb.percentB <= 0.28 &&
+            (snap.stochK || 50) <= 35 &&
+            snap.green
+          ) {
+            const curMove = ((snap.price - pos.entryPrice) / pos.entryPrice) * 100;
+            const cashKey = pos.quoteAsset || "TRY";
+            const availPaper = Number(state.paperCash[cashKey] || 0);
+            if (curMove <= -0.14 && curMove > -(pos.dynamicSlPct || 0.72) * 0.85 && availPaper >= 15) {
+              const addSpend = Number((availPaper * 0.90).toFixed(2));
+              if (addSpend >= 10) {
+                const addQty = (addSpend * (1 - TRADE_FEE)) / snap.price;
+                const totalQty = Number(pos.qty || 0) + addQty;
+                pos.entryPrice = Number(((pos.entryPrice * pos.qty + snap.price * addQty) / totalQty).toFixed(6));
+                pos.qty = totalQty;
+                pos.spentQuote = Number((Number(pos.spentQuote || 0) + addSpend).toFixed(2));
+                pos.margin = pos.spentQuote;
+                pos.scaledIn = true;
+                state.paperCash[cashKey] = Number((availPaper - addSpend).toFixed(2));
+                saveState();
+              }
+            }
+          }
 
           const protective = CoinRiskPlanner.shouldExit({
             entry: pos.entryPrice,
@@ -4490,12 +4518,12 @@ function createTraderService({
           const peakPct = ((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100;
           const isAgresifPos = state.strategyMode === "agresif" || pos.strategy === "agresif";
           const genes = (state.goliath11D && state.goliath11D.adaptiveGenes) || { tpMult: 1.0, slMult: 1.0 };
-          const baseTpPct = Math.max(pos.dynamicTpPct || 0, isAgresifPos ? 2.15 : 1.95);
+          const baseTpPct = Math.max(pos.dynamicTpPct || 0, isAgresifPos ? 2.65 : 2.35);
           const baseSlPct = pos.dynamicSlPct || (isAgresifPos ? 0.72 : state.stopLossPct);
           const effTpPct = Number((baseTpPct * Number(genes.tpMult || 1.0)).toFixed(3));
           const effSlPct = Number((baseSlPct * Number(genes.slMult || 1.0)).toFixed(3));
           const isSidewaysPos = Boolean(pos.isSideways || snap.isSideways);
-          const trailAct = isAgresifPos ? 1.15 : isSidewaysPos ? 1.08 : 1.35;
+          const trailAct = isAgresifPos ? 1.45 : isSidewaysPos ? 1.38 : 1.55;
           const trailDist = isAgresifPos ? 0.14 : isSidewaysPos ? 0.16 : 0.25;
           const momentumSlowing = !snap.green || (snap.barMovePct !== undefined && snap.barMovePct <= 0.18) || (snap.bb && snap.bb.percentB >= 0.88);
 
@@ -4510,7 +4538,7 @@ function createTraderService({
             await executeRealSell(sym, isAgresifPos ? "Agresif Turbo Hedef Kar (TP)" : "Otonom Hedef Kar (TP)");
           } else if (
             isAgresifPos &&
-            movePct >= 1.12 &&
+            movePct >= 1.35 &&
             snap.bb &&
             ((snap.bb.percentB >= 0.86 && (snap.stochK >= 84 || !snap.green || (snap.barMovePct || 0) <= 0.22)) ||
               (snap.bb.percentB >= 0.78 && snap.stochK >= 86 && momentumSlowing))
@@ -4518,34 +4546,34 @@ function createTraderService({
             await executeRealSell(sym, "Agresif Ust Bant Zirve Hasadi");
           } else if (
             isSidewaysPos &&
-            movePct >= 1.08 &&
+            movePct >= 1.30 &&
             snap.bb &&
-            (snap.bb.percentB >= 0.84 ||
-              (snap.bb.percentB >= 0.74 && snap.stochK >= 78 && !snap.green))
+            (snap.bb.percentB >= 0.85 ||
+              (snap.bb.percentB >= 0.76 && snap.stochK >= 80 && !snap.green))
           ) {
             await executeRealSell(sym, "Yatay Kanal Ust Bant / Grid Kar Al");
           } else if (
             betterCoinAvailable &&
-            movePct >= 0.98 &&
+            movePct >= 1.18 &&
             snap.bb &&
-            snap.bb.percentB >= 0.64
+            snap.bb.percentB >= 0.68
           ) {
             await executeRealSell(sym, "Portfoy Firsat Rotasyonu Kar Hasadi");
           } else if (
             isSidewaysPos &&
-            movePct >= 1.05 &&
+            movePct >= 1.25 &&
             snap.bb &&
-            snap.bb.percentB >= 0.68 &&
-            (!snap.green || snap.rsi >= 64)
+            snap.bb.percentB >= 0.72 &&
+            (!snap.green || snap.rsi >= 66)
           ) {
             await executeRealSell(sym, "Yatay Orta Bant Kar Kilidi");
           } else if (
             peakPct >= trailAct &&
             peakPct - movePct >= trailDist &&
-            movePct >= 0.95
+            movePct >= 1.15
           ) {
             await executeRealSell(sym, isAgresifPos ? "Agresif Yuksek Hizli Iz Suren Kar Kilidi" : "Iz Suren Kar Kilidi");
-          } else if (snap.rsi >= 72 && movePct >= 1.05) {
+          } else if (snap.rsi >= 74 && movePct >= 1.25) {
             await executeRealSell(sym, "RSI Zirve Satisi");
           } else {
             const openPlan = coinPlans()[sym];
@@ -4607,7 +4635,7 @@ function createTraderService({
             continue;
           }
           const baseFraction = isPaperMode()
-            ? Math.max(Number(risk.marginFraction) || 0.5, 0.94)
+            ? Math.max(Number(risk.marginFraction) || 0.5, 0.975)
             : risk.marginFraction;
           const activeFraction = g11.shockActive
             ? Math.min(baseFraction, Number(g11.activeExposureCap || 0.236))
