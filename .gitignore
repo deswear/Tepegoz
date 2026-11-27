@@ -49,3 +49,6 @@ b.asset
 cases\)
 /'const
 /Number\(x\[1\]\)\)
+
+__pycache__/
+*.pyc
