@@ -159,12 +159,26 @@ function createAiBrain({
   writeJsonAtomic(STYLE_MEMORY_FILE, twinProfile);
 
   let chatHistory = [];
+  let binanceCredsUpdated = false;
   const providerCooldowns = new Map();
   const providerLastErrors = new Map();
 
   function saveAiConfig() {
     const { sealConfigSecrets } = require("../core/dpapi-vault");
-    writeJsonAtomic(AI_CONFIG_FILE, sealConfigSecrets(aiConfig));
+    const existing = readJson(AI_CONFIG_FILE, {});
+    const toSave = { ...aiConfig };
+    if (!binanceCredsUpdated) {
+      for (const field of ["binanceApiKey", "binanceApiSecret"]) {
+        if (
+          typeof existing[field] === "string" &&
+          existing[field].trim() &&
+          (!toSave[field] || !String(toSave[field]).trim())
+        ) {
+          toSave[field] = existing[field];
+        }
+      }
+    }
+    writeJsonAtomic(AI_CONFIG_FILE, sealConfigSecrets(toSave));
   }
 
   function saveTwinProfile() {
@@ -679,6 +693,14 @@ Kullanılabilir Araçlar ("tool"):
       if (typeof patch.groqApiKey === "string") {
         aiConfig.groqApiKey = patch.groqApiKey.trim();
         resetProviderCooldowns("groq");
+      }
+      if (typeof patch.binanceApiKey === "string") {
+        aiConfig.binanceApiKey = patch.binanceApiKey.trim();
+        binanceCredsUpdated = true;
+      }
+      if (typeof patch.binanceApiSecret === "string") {
+        aiConfig.binanceApiSecret = patch.binanceApiSecret.trim();
+        binanceCredsUpdated = true;
       }
       if (patch.groqModel) aiConfig.groqModel = sanitizeModelName(patch.groqModel, aiConfig.groqModel || "qwen/qwen3.8-27b");
       if (patch.ollamaModel) aiConfig.ollamaModel = sanitizeModelName(patch.ollamaModel, aiConfig.ollamaModel || "llama3.2");

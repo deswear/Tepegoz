@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { AsyncLocalStorage } = require("node:async_hooks");
 const { CoinRiskPlanner } = require("./coin-risk-planner");
 const { ERQuantumPlasmaModel } = require("../goliath/er_quantum_plasma_model");
 const goliath11DModel = new ERQuantumPlasmaModel({ cube_L: 3.0, magnetic_B: 1.0, gravity_G: 1.0 });
@@ -2790,9 +2791,22 @@ function runMonteCarloStressTest(options = {}) {
   };
 }
 
-function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutopilotLog }) {
-  const PORTFOLIO_FILE = path.join(dataDir, "live-trader-state.json");
-  const AI_CFG_FILE = path.join(dataDir, "ai-config.json");
+function createTraderService({
+  dataDir,
+  baseDir,
+  aiConfigFile,
+  storage,
+  eventBus,
+  speechQueue,
+  addAutopilotLog,
+  unsealSecret: unsealSecretOpt,
+}) {
+  const resolvedDataDir = path.resolve(dataDir);
+  const resolvedBaseDir = baseDir ? path.resolve(baseDir) : resolvedDataDir;
+  const PORTFOLIO_FILE = path.join(resolvedDataDir, "live-trader-state.json");
+  const DATA_AI_CFG_FILE = path.join(resolvedDataDir, "ai-config.json");
+  const BASE_AI_CFG_FILE = path.join(resolvedBaseDir, "ai-config.json");
+  const EXPLICIT_AI_CFG_FILE = aiConfigFile ? path.resolve(aiConfigFile) : null;
 
   const defaultState = {
     enabled: true,
@@ -2951,29 +2965,146 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   let busy = false;
   let usingSampleMarket = false;
 
-  function getCreds() {
-    // Sunucuda anahtarlar ortam değişkeninden gelir; yerelde ai-config.json (DPAPI kasalı) kullanılır.
-    const { unsealSecret } = require("../core/dpapi-vault");
-    if (process.env.BINANCE_API_KEY && process.env.BINANCE_API_SECRET) {
-      return {
-        key: unsealSecret(process.env.BINANCE_API_KEY.trim()).trim(),
-        secret: unsealSecret(process.env.BINANCE_API_SECRET.trim()).trim(),
-      };
-    }
-    try {
-      const c = JSON.parse(fs.readFileSync(AI_CFG_FILE, "utf8").replace(/^\uFEFF/, ""));
-      return {
-        key: unsealSecret(String(c.binanceApiKey || "")).trim(),
-        secret: unsealSecret(String(c.binanceApiSecret || "")).trim(),
-      };
-    } catch {
-      return { key: "", secret: "" };
-    }
+  const dpapiVault = require("../core/dpapi-vault");
+  const DPAPI_PREFIX = dpapiVault.DPAPI_PREFIX || "dpapi:v1:";
+  const unsealFn = typeof unsealSecretOpt === "function" ? unsealSecretOpt : dpapiVault.unsealSecret;
+  const paperSimContext = new AsyncLocalStorage();
+
+  function isLiveTradingDisabled() {
+    return String(process.env.ARGUS_LIVE_TRADING ?? "").trim() === "0";
   }
 
-  let forcePaperSim = false;
+  function unsealCredValue(raw) {
+    const trimmed = typeof raw === "string" ? raw.trim() : String(raw ?? "").trim();
+    if (!trimmed) return { value: "", error: null };
+    const isSealed = trimmed.startsWith(DPAPI_PREFIX);
+    let out = "";
+    try {
+      out = String(unsealFn(trimmed) ?? "").trim();
+    } catch {
+      out = "";
+    }
+    if (!out || out.startsWith(DPAPI_PREFIX)) {
+      return {
+        value: "",
+        error: isSealed || out.startsWith(DPAPI_PREFIX) ? "dpapi_unseal_failed" : null,
+      };
+    }
+    return { value: out, error: null };
+  }
+
+  function extractCredsFromPair(rawKey, rawSecret) {
+    const keyRes = unsealCredValue(rawKey);
+    const secRes = unsealCredValue(rawSecret);
+    const error = keyRes.error || secRes.error || null;
+    if (keyRes.value && secRes.value) {
+      return { key: keyRes.value, secret: secRes.value, error: null };
+    }
+    const hasAnyRaw = Boolean(String(rawKey ?? "").trim() || String(rawSecret ?? "").trim());
+    return {
+      key: "",
+      secret: "",
+      error: error || (hasAnyRaw ? "incomplete_api_credentials" : null),
+    };
+  }
+
+  function readCredsFromFile(filePath) {
+    if (!filePath) return { found: false, key: "", secret: "", error: null };
+    let rawText;
+    try {
+      rawText = fs.readFileSync(filePath, "utf8");
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        return { found: false, key: "", secret: "", error: null };
+      }
+      return { found: false, key: "", secret: "", error: "ai_config_read_failed" };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText.replace(/^\uFEFF/, ""));
+    } catch {
+      return { found: false, key: "", secret: "", error: "ai_config_invalid_json" };
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { found: false, key: "", secret: "", error: "ai_config_invalid_json" };
+    }
+    const rawKey =
+      parsed.binanceApiKey ??
+      parsed.BINANCE_API_KEY ??
+      parsed.binance_api_key ??
+      parsed.binanceKey ??
+      "";
+    const rawSecret =
+      parsed.binanceApiSecret ??
+      parsed.BINANCE_API_SECRET ??
+      parsed.binance_api_secret ??
+      parsed.binanceSecret ??
+      "";
+    const extracted = extractCredsFromPair(rawKey, rawSecret);
+    if (extracted.key && extracted.secret) {
+      return { found: true, key: extracted.key, secret: extracted.secret, error: null };
+    }
+    return { found: false, key: "", secret: "", error: extracted.error };
+  }
+
+  function getCreds() {
+    // Öncelik sırası: 1) Ortam değişkenleri, 2) dataDir/ai-config.json, 3) baseDir/ai-config.json (DPAPI doğrulamalı).
+    let lastError = null;
+
+    const rawEnvKey = process.env.BINANCE_API_KEY || process.env.ARGUS_BINANCE_API_KEY || "";
+    const rawEnvSecret = process.env.BINANCE_API_SECRET || process.env.ARGUS_BINANCE_API_SECRET || "";
+    const envRes = extractCredsFromPair(rawEnvKey, rawEnvSecret);
+    if (envRes.key && envRes.secret) {
+      return { key: envRes.key, secret: envRes.secret, source: "env", credError: null };
+    }
+    if (envRes.error) lastError = envRes.error;
+
+    const candidates = [];
+    const seenPaths = new Set();
+    const pushCandidate = (filePath, sourceLabel) => {
+      if (!filePath) return;
+      const resolved = path.resolve(filePath);
+      if (seenPaths.has(resolved)) return;
+      seenPaths.add(resolved);
+      candidates.push({ file: resolved, source: sourceLabel });
+    };
+
+    if (EXPLICIT_AI_CFG_FILE) {
+      const explicitLabel = EXPLICIT_AI_CFG_FILE === DATA_AI_CFG_FILE ? "data-dir" : "base-dir";
+      pushCandidate(EXPLICIT_AI_CFG_FILE, explicitLabel);
+    }
+    pushCandidate(DATA_AI_CFG_FILE, "data-dir");
+    pushCandidate(BASE_AI_CFG_FILE, "base-dir");
+
+    for (const candidate of candidates) {
+      const fileRes = readCredsFromFile(candidate.file);
+      if (fileRes.found) {
+        return { key: fileRes.key, secret: fileRes.secret, source: candidate.source, credError: null };
+      }
+      if (fileRes.error && !lastError) {
+        lastError = fileRes.error;
+      }
+    }
+
+    return { key: "", secret: "", source: "none", credError: lastError };
+  }
+
+  function getCredDiagnostics() {
+    const creds = getCreds();
+    const hasApiKeys = Boolean(creds.key && creds.secret);
+    const liveTradingDisabled = isLiveTradingDisabled();
+    const credWarning = creds.credError || (liveTradingDisabled ? "live_trading_disabled" : null);
+    return {
+      credSource: creds.source,
+      hasApiKeys,
+      credWarning,
+      liveTradingDisabled,
+    };
+  }
+
   function isPaperMode() {
-    if (forcePaperSim) return true;
+    if (paperSimContext.getStore() === true) return true;
+    if (isLiveTradingDisabled()) return true;
     const creds = getCreds();
     return !(creds.key && creds.secret);
   }
@@ -3022,8 +3153,20 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   }
 
   async function signedFetch(method, ep, params, base) {
+    if (paperSimContext.getStore() === true) {
+      throw new Error("Paper simulasyon baglaminda canli Binance istegi yapilamaz.");
+    }
+    if (isLiveTradingDisabled()) {
+      throw new Error("Canli Binance islemleri ARGUS_LIVE_TRADING=0 ile devre disi.");
+    }
     const creds = getCreds();
-    if (!creds.key || !creds.secret) throw new Error("Binance API anahtari eksik.");
+    if (!creds.key || !creds.secret) {
+      throw new Error(
+        creds.credError === "dpapi_unseal_failed"
+          ? "Binance API anahtari DPAPI kasasindan cozulemedi."
+          : "Binance API anahtari eksik."
+      );
+    }
     if (Date.now() - timeSyncedAt > 600000) await syncTime();
 
     const full = Object.assign({}, params || {}, { timestamp: Date.now() + timeOffset, recvWindow: 10000 });
@@ -3143,7 +3286,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     } else {
       const effStep = stepOffset !== undefined ? Number(stepOffset) : Number(state.paperTickStep || 0);
       rows = buildSampleKlines(symbol, 55, effStep);
-      usingSampleMarket = true;
+      if (paperSimContext.getStore() !== true) {
+        usingSampleMarket = true;
+      }
     }
     const effectiveMode =
       state.strategyMode && state.strategyMode !== "auto"
@@ -3888,8 +4033,13 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       return m ? s + ":" + fmtPrice(m.price) + "(" + (m.regime || "YATAY") + ",RSI:" + m.rsi + "," + m.signal + ")" : s + ":yukleniyor";
     }).join(", ");
     const reg = getRegimeSummary();
+    const diag = getCredDiagnostics();
     const modeLine = isPaperMode()
-      ? "ÖRNEK / KAĞIT MOD (Binance anahtarı yok — sample data)"
+      ? diag.liveTradingDisabled
+        ? "ÖRNEK / KAĞIT MOD (ARGUS_LIVE_TRADING=0 kilidi aktif — sample data)"
+        : diag.credWarning === "dpapi_unseal_failed"
+        ? "ÖRNEK / KAĞIT MOD (Binance anahtarı DPAPI kasasından çözülemedi — sample data)"
+        : "ÖRNEK / KAĞIT MOD (Binance anahtarı yok — sample data)"
       : "GERCEK BINANCE GLOBAL BAGLI";
     return modeLine + " | OtonomMod:" + (state.enabled ? "AKTIF" : "DURAKLATILDI") +
       " | Strateji:" + state.strategyMode.toUpperCase() + " (Rejim:" + reg.dominantRegime + ", ADX:" + reg.avgAdx + ", BB%:" + reg.avgBandwidthPct + ")" +
@@ -4315,7 +4465,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   }
 
   function getStatus() {
-    if (isPaperMode() && wallet.TRY === 0 && wallet.USDT === 0) {
+    const paper = isPaperMode();
+    const diag = getCredDiagnostics();
+    if (paper && wallet.TRY === 0 && wallet.USDT === 0) {
       wallet.TRY = Number(state.paperCash.TRY || 0);
       wallet.USDT = Number(state.paperCash.USDT || 0);
       wallet.nonZeroText = "TRY:" + wallet.TRY.toFixed(2) + ", USDT:" + wallet.USDT.toFixed(2) + " [ÖRNEK VERİ]";
@@ -4338,8 +4490,12 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     );
     return {
       ok: true,
-      paperMode: isPaperMode(),
-      sampleData: isPaperMode() || usingSampleMarket,
+      paperMode: paper,
+      sampleData: paper || usingSampleMarket,
+      credSource: diag.credSource,
+      hasApiKeys: diag.hasApiKeys,
+      credWarning: diag.credWarning,
+      liveTradingDisabled: diag.liveTradingDisabled,
       riskHaltUntil: state.riskHaltUntil || 0,
       dailyGrossLoss: state.dailyRisk ? state.dailyRisk.grossLoss : 0,
       dailyLossPct: CoinRiskPlanner.DAILY_LOSS_PCT,
@@ -4733,8 +4889,10 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     const prevNetPnl = Number((state.stats && state.stats.netPnl) || 0);
     const prevWins = Number((state.stats && state.stats.wins) || 0);
     const realizedItems = [];
+    const startedInLiveMode = !isPaperMode();
+    let usedPaperSim = false;
 
-    if (!isPaperMode()) {
+    if (startedInLiveMode) {
       for (const sym of Object.keys(state.positions)) {
         const pos = state.positions[sym];
         if (!pos || pos.paper) continue;
@@ -4745,47 +4903,49 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       }
     }
 
-    const prevForce = forcePaperSim;
-    if (realizedItems.length === 0) forcePaperSim = true;
-    try {
-      if (!(Number(state.paperCash && state.paperCash.TRY) >= 50)) {
-        state.paperCash = {
-          TRY: Math.max(Number((state.paperCash && state.paperCash.TRY) || 0), SAMPLE_WALLET.TRY),
-          USDT: Math.max(Number((state.paperCash && state.paperCash.USDT) || 0), SAMPLE_WALLET.USDT),
-        };
-      }
-      // 1. Açık pozisyon varsa anında kârla realize et (nakde çevir & Kâr Kasasına kilitle)
-      const openSyms = Object.keys(state.positions);
-      for (const sym of openSyms) {
-        const pos = state.positions[sym];
-        if (!pos) continue;
-        const snap = market[sym] || (await refreshSymbol(sym, state.paperTickStep));
-        const curPx = (snap && snap.price) || pos.entryPrice;
-        const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.35) / 100);
-        const targetExitPx = Math.max(curPx, minProfitPx);
-        const sellRes = await executeRealSell(sym, "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)", targetExitPx);
-        if (sellRes && sellRes.ok) {
-          realizedItems.push(sellRes.message);
-        }
-      }
+    const hasRemainingLivePositions =
+      startedInLiveMode && Object.values(state.positions).some((p) => p && p.paper !== true);
 
-      // 2. Açık pozisyon yoksa veya ek realizasyon istendiyse hızlı döngüyle yeni pozisyon açıp kârını realize et
-      if (realizedItems.length === 0) {
-        await runFastForwardService({ steps: Number(opts.steps) || 6, silent: true });
-        for (const sym of Object.keys(state.positions)) {
+    if (realizedItems.length === 0 && !hasRemainingLivePositions) {
+      usedPaperSim = true;
+      await paperSimContext.run(true, async () => {
+        if (!(Number(state.paperCash && state.paperCash.TRY) >= 50)) {
+          state.paperCash = {
+            TRY: Math.max(Number((state.paperCash && state.paperCash.TRY) || 0), SAMPLE_WALLET.TRY),
+            USDT: Math.max(Number((state.paperCash && state.paperCash.USDT) || 0), SAMPLE_WALLET.USDT),
+          };
+        }
+        // 1. Açık pozisyon varsa anında kârla realize et (nakde çevir & Kâr Kasasına kilitle)
+        const openSyms = Object.keys(state.positions);
+        for (const sym of openSyms) {
           const pos = state.positions[sym];
-          if (!pos) continue;
-          const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.42) / 100);
-          const curPx = (market[sym] && market[sym].price) || pos.entryPrice;
+          if (!pos || (startedInLiveMode && pos.paper !== true)) continue;
+          const snap = market[sym] || (await refreshSymbol(sym, state.paperTickStep));
+          const curPx = (snap && snap.price) || pos.entryPrice;
+          const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.35) / 100);
           const targetExitPx = Math.max(curPx, minProfitPx);
           const sellRes = await executeRealSell(sym, "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)", targetExitPx);
           if (sellRes && sellRes.ok) {
             realizedItems.push(sellRes.message);
           }
         }
-      }
-    } finally {
-      forcePaperSim = prevForce;
+
+        // 2. Açık pozisyon yoksa veya ek realizasyon istendiyse hızlı döngüyle yeni pozisyon açıp kârını realize et
+        if (realizedItems.length === 0) {
+          await runFastForwardService({ steps: Number(opts.steps) || 6, silent: true });
+          for (const sym of Object.keys(state.positions)) {
+            const pos = state.positions[sym];
+            if (!pos || (startedInLiveMode && pos.paper !== true)) continue;
+            const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.42) / 100);
+            const curPx = (market[sym] && market[sym].price) || pos.entryPrice;
+            const targetExitPx = Math.max(curPx, minProfitPx);
+            const sellRes = await executeRealSell(sym, "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)", targetExitPx);
+            if (sellRes && sellRes.ok) {
+              realizedItems.push(sellRes.message);
+            }
+          }
+        }
+      });
     }
 
     const realizedPnlAdded = Number(((state.stats.netPnl || 0) - prevNetPnl).toFixed(2));
@@ -4802,7 +4962,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     return {
       ok: true,
       message: msg,
-      sampleData: isPaperMode(),
+      sampleData: isPaperMode() || usedPaperSim,
       realizedPnlAdded,
       winsAdded,
       profitVault: state.profitVault,
@@ -4820,9 +4980,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     const prevLosses = Number((state.stats && state.stats.losses) || 0);
     const prevNetPnl = Number((state.stats && state.stats.netPnl) || 0);
 
-    const prevForce = forcePaperSim;
-    forcePaperSim = true;
-    try {
+    await paperSimContext.run(true, async () => {
       if (!(Number(state.paperCash && state.paperCash.TRY) >= 50)) {
         state.paperCash = {
           TRY: Math.max(Number((state.paperCash && state.paperCash.TRY) || 0), SAMPLE_WALLET.TRY),
@@ -4841,9 +4999,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
           ignoreCooldown: true,
         });
       }
-    } finally {
-      forcePaperSim = prevForce;
-    }
+    });
 
     const winsAdded = Math.max(0, state.stats.wins - prevWins);
     const lossesAdded = Math.max(0, state.stats.losses - prevLosses);
@@ -4858,7 +5014,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     return {
       ok: true,
       message: msg,
-      sampleData: isPaperMode(),
+      sampleData: true,
       stepsRun: steps,
       winsAdded,
       lossesAdded,
@@ -4873,14 +5029,20 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
 
   function start() {
     if (timer) return;
-    const title = isPaperMode()
+    const paper = isPaperMode();
+    const diag = getCredDiagnostics();
+    const title = paper
       ? "ÖRNEK / KAĞIT TRADER AKTIF"
       : "GERCEK BINANCE OTONOM TRADER AKTIF";
-    const detail = isPaperMode()
-      ? "Binance anahtarı yok — örnek bakiye ve sample market verisi ile yatay piyasa/grid paper trading."
+    const detail = paper
+      ? diag.liveTradingDisabled
+        ? "ARGUS_LIVE_TRADING=0 aktif — örnek bakiye ve sample market verisi ile yatay piyasa/grid paper trading."
+        : diag.credWarning === "dpapi_unseal_failed"
+        ? "Binance anahtarı DPAPI kasasından çözülemedi — örnek bakiye ve sample market verisi ile paper trading."
+        : "Binance anahtarı yok — örnek bakiye ve sample market verisi ile yatay piyasa/grid paper trading."
       : "Hesabin 7/24 canli taranip piyasa rejimine gore otomatik al-sat yapilacak.";
     if (typeof addAutopilotLog === "function") addAutopilotLog(title, detail);
-    if (Number((state.stats && state.stats.wins) || 0) < 5) {
+    if (paper && Number((state.stats && state.stats.wins) || 0) < 5) {
       state.riskHaltUntil = 0;
       state.pauseUntil = 0;
       state.consecutiveLosses = 0;
@@ -4896,7 +5058,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     } else {
       tick();
     }
-    const intervalMs = isPaperMode() ? 6000 : 12000;
+    const intervalMs = paper ? 6000 : 12000;
     timer = setInterval(() => tick(), intervalMs);
     timer.unref?.();
   }
@@ -4931,7 +5093,27 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
 
   async function enableLiveModeService(options = {}) {
     const opts = options && typeof options === "object" ? options : {};
-    forcePaperSim = false;
+    const diag = getCredDiagnostics();
+    const paper = isPaperMode();
+    if (paper) {
+      const reason = diag.liveTradingDisabled
+        ? "ARGUS_LIVE_TRADING=0 ile canli islem devre disi."
+        : diag.credWarning === "dpapi_unseal_failed"
+        ? "Binance API anahtarlari DPAPI kasasindan cozulemedi (dpapi_unseal_failed)."
+        : "Binance API anahtari (BINANCE_API_KEY / BINANCE_API_SECRET veya ai-config.json) bulunamadi.";
+      return {
+        ok: false,
+        liveMode: false,
+        paperMode: true,
+        credSource: diag.credSource,
+        hasApiKeys: diag.hasApiKeys,
+        credWarning: diag.credWarning,
+        message: "Canli Binance modu aktiflestirilemedi: " + reason,
+        stats: state.stats,
+        profitVault: state.profitVault,
+        wallet: { TRY: wallet.TRY, USDT: wallet.USDT },
+      };
+    }
     state.enabled = true;
     state.pauseUntil = 0;
     state.riskHaltUntil = 0;
@@ -4955,6 +5137,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       ok: true,
       liveMode: true,
       paperMode: false,
+      credSource: diag.credSource,
+      hasApiKeys: diag.hasApiKeys,
+      credWarning: diag.credWarning,
       message: msg,
       stats: state.stats,
       profitVault: state.profitVault,
@@ -4964,6 +5149,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
 
   return {
     start, stop, tick, getPromptSummary, getFormattedReport, getStatus, getWidgetSnapshot,
+    getCredDiagnostics,
     manualBuy, manualSell, setAutoTrade, addSymbol, resetPaperAccount,
     refreshCoinPlan,
     setStrategyMode, backtestSymbol, rankOpportunities,

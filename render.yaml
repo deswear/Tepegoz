@@ -23,4 +23,7 @@ services:
         value: "0"
       - key: ARGUS_NO_AUTOSTART
         value: "1"
-      # BINANCE_API_KEY and BINANCE_API_SECRET can be set in the Render dashboard.
+      - key: BINANCE_API_KEY
+        sync: false
+      - key: BINANCE_API_SECRET
+        sync: false
