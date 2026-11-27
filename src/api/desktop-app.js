@@ -563,6 +563,15 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
       return val.toLocaleString("tr-TR", { minimumFractionDigits: dec, maximumFractionDigits: dec });
     }
 
+    function escHtml(val) {
+      return String(val == null ? "" : val)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
     function setChartMode(mode) {
       activeChartMode = mode;
       document.getElementById("tabChartPnl").className = mode === "pnl" ? "active-tab" : "";
@@ -943,21 +952,23 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
           : 50;
         const pillCls = p.breakevenLocked ? "green" : "blue";
         const pillTxt = p.breakevenLocked ? "🛡️ Başabaş+Kâr Kilitli" : ((p.leverage || 1) + "x " + (p.market || "SPOT").toUpperCase());
+        const safeSym = escHtml(p.symbol);
+        const safeReason = escHtml(p.reason || "Otonom Giriş");
         return '<div class="pos-card">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;">' +
             '<div>' +
-              '<strong style="font-size:14px;color:#fff;">' + p.symbol + '</strong>' +
-              '<span class="pill ' + pillCls + '" style="margin-left:6px;">' + pillTxt + '</span>' +
+              '<strong style="font-size:14px;color:#fff;">' + safeSym + '</strong>' +
+              '<span class="pill ' + pillCls + '" style="margin-left:6px;">' + escHtml(pillTxt) + '</span>' +
             '</div>' +
             '<div style="text-align:right;">' +
               '<div style="font-size:15px;font-weight:800;" class="' + (isPos ? "pos-text" : "neg-text") + '">' +
-                (isPos ? "+" : "") + fmtNum(netPnl) + " " + quote + " (" + (movePct >= 0 ? "+" : "") + movePct.toFixed(2) + "%)" +
+                (isPos ? "+" : "") + fmtNum(netPnl) + " " + escHtml(quote) + " (" + (movePct >= 0 ? "+" : "") + movePct.toFixed(2) + "%)" +
               '</div>' +
             '</div>' +
           '</div>' +
           '<div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);">' +
-            '<span>Giriş: <strong style="color:var(--text);">' + p.entryPrice + '</strong> → Anlık: <strong style="color:var(--text);">' + curPx + '</strong></span>' +
-            '<span>Tutar: <strong>' + fmtNum(spent) + ' ' + quote + '</strong></span>' +
+            '<span>Giriş: <strong style="color:var(--text);">' + escHtml(p.entryPrice) + '</strong> → Anlık: <strong style="color:var(--text);">' + escHtml(curPx) + '</strong></span>' +
+            '<span>Tutar: <strong>' + fmtNum(spent) + ' ' + escHtml(quote) + '</strong></span>' +
           '</div>' +
           '<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);">' +
             '<span>🛑 Stop: <code style="color:#fca5a5;">' + (sl ? sl.toFixed(4) : "-") + '</code></span>' +
@@ -967,8 +978,8 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
             '<div class="progress-fill" style="width:' + progress.toFixed(0) + '%;"></div>' +
           '</div>' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">' +
-            '<span style="font-size:11px;color:var(--muted);">' + (p.reason || "Otonom Giriş") + '</span>' +
-            '<button class="btn-red" data-sym="' + p.symbol + '" onclick="closePosition(this.getAttribute(&quot;data-sym&quot;))" style="padding:4px 10px;font-size:11px;">⚡ Pozisyonu Kapat</button>' +
+            '<span style="font-size:11px;color:var(--muted);">' + safeReason + '</span>' +
+            '<button type="button" class="btn-red" data-action="close-position" data-symbol="' + safeSym + '" style="padding:4px 10px;font-size:11px;">⚡ Pozisyonu Kapat</button>' +
           '</div>' +
         '</div>';
       }).join("");
@@ -1001,11 +1012,11 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
         const wr = c.trades > 0 ? Math.round((c.wins / c.trades) * 100) : 0;
         return '<div class="coin-stat-box">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;">' +
-            '<strong style="color:#fff;font-size:12.5px;">' + c.symbol + '</strong>' +
+            '<strong style="color:#fff;font-size:12.5px;">' + escHtml(c.symbol) + '</strong>' +
             '<span style="font-size:10.5px;color:var(--muted);">%' + wr + ' (' + c.wins + 'K/' + c.losses + 'Z)</span>' +
           '</div>' +
           '<div style="font-size:15px;font-weight:800;" class="' + (pos ? "pos-text" : "neg-text") + '">' +
-            (pos ? "+" : "") + fmtNum(c.netPnl) + " " + quote +
+            (pos ? "+" : "") + fmtNum(c.netPnl) + " " + escHtml(quote) +
           '</div>' +
         '</div>';
       }).join("");
@@ -1038,13 +1049,13 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
           : (tr.regime || "YATAY");
         return '<tr>' +
           '<td style="color:var(--muted);">' + (idx + 1) + '</td>' +
-          '<td style="font-weight:700;color:#fff;">' + (tr.symbol || "DOGETRY") + '</td>' +
-          '<td>' + tr.entryPrice + ' → <strong>' + tr.exitPrice + '</strong></td>' +
+          '<td style="font-weight:700;color:#fff;">' + escHtml(tr.symbol || "DOGETRY") + '</td>' +
+          '<td>' + escHtml(tr.entryPrice) + ' → <strong>' + escHtml(tr.exitPrice) + '</strong></td>' +
           '<td>' + fmtNum(tr.spentQuote || 0) + '</td>' +
           '<td style="font-weight:800;" class="' + (isWin ? "pos-text" : "neg-text") + '">' + (isWin ? "+" : "") + fmtNum(pnl) + '</td>' +
           '<td style="font-weight:700;" class="' + (isWin ? "pos-text" : "neg-text") + '">' + (isWin ? "+" : "") + pnlPct + '%</td>' +
-          '<td><span class="pill ' + (isWin ? "green" : "amber") + '">' + badge + '</span></td>' +
-          '<td style="font-size:11px;color:var(--muted);">' + (tr.entryReason || "-") + ' → <strong style="color:var(--text);">' + (tr.exitReason || "-") + '</strong></td>' +
+          '<td><span class="pill ' + (isWin ? "green" : "amber") + '">' + escHtml(badge) + '</span></td>' +
+          '<td style="font-size:11px;color:var(--muted);">' + escHtml(tr.entryReason || "-") + ' → <strong style="color:var(--text);">' + escHtml(tr.exitReason || "-") + '</strong></td>' +
         '</tr>';
       }).join("");
     }
@@ -1058,14 +1069,15 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
         const flow = m.orderFlow || {};
         const mtf = m.mtf || {};
         const isBuy = String(m.signal || "").startsWith("AL_");
+        const safeSym = escHtml(m.symbol);
         return '<tr>' +
-          '<td style="font-weight:700;color:#fff;">' + m.symbol + '</td>' +
-          '<td>' + (m.price ?? "-") + '</td>' +
-          '<td style="font-weight:700;color:' + (score >= 75 ? "#34d399" : "#fcd34d") + ';">🎯 ' + score + '/100 (' + conf + ')</td>' +
-          '<td style="font-size:11px;">%' + (flow.buyPressurePct ?? 50) + ' | ' + (mtf.htfTrend || "YATAY") + '</td>' +
-          '<td style="font-weight:700;color:' + (isBuy ? "#34d399" : "#94a3b8") + ';">' + (m.signal || "BEKLE") + '</td>' +
+          '<td style="font-weight:700;color:#fff;">' + safeSym + '</td>' +
+          '<td>' + escHtml(m.price ?? "-") + '</td>' +
+          '<td style="font-weight:700;color:' + (score >= 75 ? "#34d399" : "#fcd34d") + ';">🎯 ' + escHtml(score) + '/100 (' + escHtml(conf) + ')</td>' +
+          '<td style="font-size:11px;">%' + escHtml(flow.buyPressurePct ?? 50) + ' | ' + escHtml(mtf.htfTrend || "YATAY") + '</td>' +
+          '<td style="font-weight:700;color:' + (isBuy ? "#34d399" : "#94a3b8") + ';">' + escHtml(m.signal || "BEKLE") + '</td>' +
           '<td>' +
-            '<button class="btn-green" style="padding:3px 8px;font-size:11px;" data-sym="' + m.symbol + '" onclick="quickBuyCoin(this.getAttribute(&quot;data-sym&quot;))">Al</button>' +
+            '<button type="button" class="btn-green" style="padding:3px 8px;font-size:11px;" data-action="quick-buy" data-symbol="' + safeSym + '">Al</button>' +
           '</td>' +
         '</tr>';
       }).join("");
@@ -1373,6 +1385,19 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
       URL.revokeObjectURL(url);
       showToast("📥 Kâr/Zarar CSV raporu indirildi!");
     }
+
+    document.addEventListener("click", (ev) => {
+      const actionEl = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
+      if (!actionEl) return;
+      const action = actionEl.dataset.action;
+      if (action === "close-position") {
+        const sym = actionEl.dataset.symbol || "";
+        if (sym) closePosition(sym);
+      } else if (action === "quick-buy") {
+        const sym = actionEl.dataset.symbol || "";
+        if (sym) quickBuyCoin(sym);
+      }
+    });
 
     window.addEventListener("resize", () => drawChart());
     refreshAll();
