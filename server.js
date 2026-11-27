@@ -513,6 +513,33 @@ function createApp(options = {}) {
           message: `RAM %${tel.ramUsedPct} (Boş: ${tel.freeMemGb} GB), ${activeAlarmsCount} aktif alarm, ${plugins.length} özel modül var.`,
         };
       }
+      case "goliath_adrenaline_test": {
+        const { ERQuantumPlasmaModel } = require("./src/goliath/er_quantum_plasma_model");
+        const argObj = payload && typeof payload.args === "object" && payload.args ? payload.args : payload || {};
+        const m = new ERQuantumPlasmaModel({
+          cube_L: Number(argObj.cube_L || 3.0),
+          magnetic_B: Number(argObj.magnetic_B || 1.0),
+          gravity_G: Number(argObj.gravity_G || 1.0),
+        });
+        const adr = m.runAdrenalineTest({ seeds: Number(argObj.seeds || 20) });
+        const msg =
+          `⚡ 11B ADRENALİN TESTİ (${adr.seeds} seed): Adrenalin Refleksi ${adr.reflex.extracted.mean.toFixed(1)} vs Pasif ${adr.passive.extracted.mean.toFixed(1)} (${adr.ratioExtracted.toFixed(2)}x kazanç) | ` +
+          `Hücre Sağkalımı %${(adr.passive.survival.mean * 100).toFixed(1)} -> %${(adr.reflex.survival.mean * 100).toFixed(1)} | ` +
+          `EKG Nabız: 72 -> ${adr.peakBpm} -> ${adr.finalBpm} BPM (${adr.supported ? "BAŞARILI" : "KISMEN"})`;
+        addAutopilotLog("11B Adrenalin Testi", msg);
+        return { ok: true, message: msg, data: adr };
+      }
+      case "goliath_11d_status": {
+        const { ERQuantumPlasmaModel } = require("./src/goliath/er_quantum_plasma_model");
+        const m = new ERQuantumPlasmaModel({ cube_L: 3.0, magnetic_B: 1.0, gravity_G: 1.0 });
+        const res = m.runEnsemble(10);
+        const msg =
+          `🧬 11B ER-QPM: Yeşil Kuantum Kalp L=${res.cube.L}nm (${res.cube.wavelengthNm}nm, ΔE=${res.cube.energyEv}eV) | ` +
+          `Boğaz Çekimi %${(res.throatCaptureRate * 100).toFixed(1)} | Yörünge Tahmini %${(res.predRate * 100).toFixed(0)} | ` +
+          `Asal Adım t*=${res.maxStepPrime} | 68-Hane Asal DNA: ${res.maxExactPrime}`;
+        addAutopilotLog("11B Kuantum DNA Raporu", msg);
+        return { ok: true, message: msg, data: res };
+      }
       default:
         return { ok: false, message: "Desteklenmeyen aksiyon." };
     }
@@ -522,6 +549,13 @@ function createApp(options = {}) {
     const text = String(rawText || "").trim();
     const lower = text.toLocaleLowerCase("tr-TR");
     if (!lower) return { ok: false, message: "Boş komut." };
+
+    if (lower.includes("adrenalin") || lower.includes("savaş") || lower.includes("savas")) {
+      return executeAction("goliath_adrenaline_test", {});
+    }
+    if (lower.includes("goliath") || lower.includes("11b") || lower.includes("dna") || lower.includes("solucan") || lower.includes("kuantum")) {
+      return executeAction("goliath_11d_status", {});
+    }
 
     const minMatch = lower.match(/(\d+)\s*(dk|dakika)/);
     if (minMatch && (lower.includes("alarm") || lower.includes("hatır") || lower.includes("kur") || lower.includes("sonra"))) {

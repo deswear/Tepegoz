@@ -50,6 +50,8 @@ const VALID_RUN_ACTIONS = new Set([
   "swarm_status",
   "ops_run_command",
   "ops_check_url",
+  "goliath_adrenaline_test",
+  "goliath_11d_status",
 ]);
 const MAX_CHAT_ACTIONS = 5;
 const CHAT_CONFIRMATION_REQUIRED_TOOLS = new Set([
@@ -93,6 +95,8 @@ const CHAT_ALLOWED_TOOLS = new Set([
   "trader_watchdog",
   "swarm_tick",
   "swarm_status",
+  "goliath_adrenaline_test",
+  "goliath_11d_status",
   ...CHAT_CONFIRMATION_REQUIRED_TOOLS,
 ]);
 
@@ -248,6 +252,31 @@ function createRouter(deps) {
     "/desktop": {
       GET: async (_req, res) => {
         sendHtml(res, desktopApp.DESKTOP_APP_HTML);
+      },
+    },
+    "/goliath-11d": {
+      GET: async (_req, res) => {
+        const fs = require("fs");
+        const path = require("path");
+        const html = fs.readFileSync(path.join(__dirname, "../goliath/goliath-living-11d.html"), "utf8");
+        sendHtml(res, html);
+      },
+    },
+    "/goliath-lab": {
+      GET: async (_req, res) => {
+        const fs = require("fs");
+        const path = require("path");
+        const html = fs.readFileSync(path.join(__dirname, "../goliath/goliath-v4.0.html"), "utf8");
+        sendHtml(res, html);
+      },
+    },
+    "/api/goliath/adrenaline": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, await executeAction("goliath_adrenaline_test", {}));
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        sendJson(res, 200, await executeAction("goliath_adrenaline_test", body));
       },
     },
     "/manifest.json": {

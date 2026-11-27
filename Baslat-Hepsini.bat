@@ -29,15 +29,19 @@ for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /i "IPv4"') do (
 
 curl.exe -sf --max-time 1 "http://localhost:%ARGUS_PORT%/api/status" >nul 2>&1
 if %ERRORLEVEL%==0 (
-  echo [3/3] ARGUS Trader zaten calisiyor - Masaustu Kar/Zarar penceresi aciliyor...
+  echo [3/4] ARGUS Trader zaten calisiyor - 11B Adrenalin Testi ve pencereler aciliyor...
+  node src\goliath\er_quantum_plasma_model.js
   start "" "http://localhost:%ARGUS_PORT%/desktop"
-  start "" "http://localhost:%ARGUS_PORT%/mobile"
+  start "" "http://localhost:%ARGUS_PORT%/goliath-11d"
   exit /b 0
 )
 
-echo [3/3] ARGUS Trader baslatiliyor (Port: %ARGUS_PORT%)...
+echo [3/4] 11B Biyokuantum DNA ^& Adrenalin Refleks Testi calistiriliyor...
+node src\goliath\er_quantum_plasma_model.js
+
+echo [4/4] ARGUS Trader + 11B Organizma baslatiliyor (Port: %ARGUS_PORT%)...
 start "" /b node server.js
 timeout /t 2 /nobreak >nul
 start "" "http://localhost:%ARGUS_PORT%/desktop"
-start "" "http://localhost:%ARGUS_PORT%/mobile"
+start "" "http://localhost:%ARGUS_PORT%/goliath-11d"
 pause
