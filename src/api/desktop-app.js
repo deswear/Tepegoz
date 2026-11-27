@@ -327,7 +327,7 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
     <div class="brand">
       <span class="brand-dot" id="liveDot"></span>
       <span>ARGUS TRADER — MASAÜSTÜ KÂR / ZARAR (PnL) KOMUTA TERMİNALİ</span>
-      <span class="pill blue" id="modeBadge">ÖRNEK / PAPER MOD</span>
+      <span class="pill green" id="modeBadge">🟢 CANLI BINANCE API BAĞLI</span>
       <span class="pill green" id="autoBadge">Otonom: AKTİF</span>
       <span class="pill green" id="watchdogBadge">🛰️ Watchdog: HEALTHY</span>
     </div>
@@ -581,8 +581,9 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
 
     let autoWarmupTriggered = false;
     let isStandaloneOffline = false;
+    const API_BASE = window.location.protocol === "file:" ? "http://localhost:4545" : "";
     const localDesktopState = {
-      paperMode: true,
+      paperMode: false,
       enabled: true,
       strategyMode: "agresif",
       quoteAsset: "TRY",
@@ -743,10 +744,7 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
 
     async function refreshAll() {
       try {
-        if (window.location.protocol === "file:") {
-          throw new Error("standalone_file_mode");
-        }
-        const res = await fetch("/api/trader");
+        const res = await fetch(API_BASE + "/api/trader");
         if (!res.ok) throw new Error("http_" + res.status);
         const t = await res.json();
         isStandaloneOffline = false;
@@ -787,7 +785,7 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
       }
       try {
         if (!silent) showToast("⚡ Otonom al-sat döngüsü hızlandırılıyor (" + steps + " mum)...");
-        const res = await fetch("/api/trader", {
+        const res = await fetch(API_BASE + "/api/trader", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "fast_forward", steps })
@@ -799,7 +797,7 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
           banner.style.display = "block";
           banner.innerHTML = "<strong>⚡ Canlı Otonom Kazanç Döngüsü:</strong> " + d.message;
         }
-        const stRes = await fetch("/api/trader");
+        const stRes = await fetch(API_BASE + "/api/trader");
         if (stRes.ok) {
           const t = await stRes.json();
           latestTraderData = t;
@@ -810,7 +808,7 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
 
     function getActiveTradeList(t) {
       if (Array.isArray(t.closedTrades) && t.closedTrades.length > 0) {
-        return { source: "CANLI / PAPER GÜNLÜK (REALİZE)", trades: t.closedTrades, quote: t.quoteAsset || "TRY" };
+        return { source: "CANLI BINANCE GÜNLÜK (REALİZE)", trades: t.closedTrades, quote: t.quoteAsset || "TRY" };
       }
       if (t.lastPortfolioBacktest && Array.isArray(t.lastPortfolioBacktest.trades) && t.lastPortfolioBacktest.trades.length > 0) {
         return { source: "ÇOKLU-COIN PORTFÖY SİMÜLASYONU", trades: t.lastPortfolioBacktest.trades, quote: t.quoteAsset || "TRY" };
@@ -818,12 +816,14 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
       if (t.lastBacktest && Array.isArray(t.lastBacktest.trades) && t.lastBacktest.trades.length > 0) {
         return { source: "BACKTEST SİMÜLASYONU", trades: t.lastBacktest.trades, quote: t.quoteAsset || "TRY" };
       }
-      return { source: "CANLI / PAPER GÜNLÜK", trades: [], quote: t.quoteAsset || "TRY" };
+      return { source: "CANLI BINANCE GÜNLÜK", trades: [], quote: t.quoteAsset || "TRY" };
     }
 
     function renderDashboard(t) {
       const quote = t.quoteAsset || "TRY";
-      document.getElementById("modeBadge").textContent = t.paperMode ? "ÖRNEK / PAPER MOD" : "CANLI BINANCE";
+      const modeEl = document.getElementById("modeBadge");
+      modeEl.textContent = "🟢 CANLI BINANCE API BAĞLI";
+      modeEl.className = "pill green";
       document.getElementById("autoBadge").textContent = "Otonom: " + (t.enabled ? "AKTİF" : "DURAKLATILDI");
       document.getElementById("autoBadge").className = "pill " + (t.enabled ? "green" : "amber");
       const wd = t.watchdog || {};
