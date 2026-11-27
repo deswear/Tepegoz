@@ -812,10 +812,889 @@ function buildGrokChatPayload({
   };
 }
 
+const SWARM_DEFAULTS = Object.freeze({
+  maxConcurrency: 4,
+  maxConcurrencyCap: 16,
+  sliceTimeoutMs: 15000,
+  minSliceTimeoutMs: 20,
+  maxSliceTimeoutMs: 120000,
+  maxSlices: 32,
+  defaultProvider: "hydrogen",
+  defaultStrategy: "round_robin",
+});
+
+const SWARM_PROVIDER_PROFILES = Object.freeze({
+  hydrogen: Object.freeze({
+    key: "hydrogen",
+    provider: "gemini",
+    tier: "hydrogen",
+    model: MODEL_TIERS.hydrogen.id,
+    endpoint: "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent",
+    maxThinkingLevel: MODEL_TIERS.hydrogen.maxThinkingLevel,
+  }),
+  gemini: Object.freeze({
+    key: "gemini",
+    provider: "gemini",
+    tier: "gemini",
+    model: MODEL_TIERS.hydrogen.id,
+    endpoint: "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent",
+    maxThinkingLevel: MODEL_TIERS.neon.maxThinkingLevel,
+  }),
+  neon: Object.freeze({
+    key: "neon",
+    provider: "gemini",
+    tier: "neon",
+    model: MODEL_TIERS.neon.id,
+    endpoint: "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent",
+    maxThinkingLevel: MODEL_TIERS.neon.maxThinkingLevel,
+  }),
+  carbon: Object.freeze({
+    key: "carbon",
+    provider: "gemini",
+    tier: "carbon",
+    model: MODEL_TIERS.carbon.id,
+    endpoint: "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon:generateContent",
+    maxThinkingLevel: MODEL_TIERS.carbon.maxThinkingLevel,
+  }),
+  grok: Object.freeze({
+    key: "grok",
+    provider: "xai",
+    tier: "grok",
+    model: MODEL_TIERS.grok.id,
+    endpoint: MODEL_TIERS.grok.endpoint,
+    maxThinkingLevel: MODEL_TIERS.grok.maxThinkingLevel,
+  }),
+  local: Object.freeze({
+    key: "local",
+    provider: "local",
+    tier: "local",
+    model: "local-deterministic",
+    endpoint: null,
+    maxThinkingLevel: "HIGH",
+  }),
+});
+
+const SAFE_MODEL_NAME_RE = /^[a-zA-Z0-9._:-]{2,64}$/;
+
+function normalizeSwarmProviderKey(rawProvider) {
+  const key = String(rawProvider || "").trim().toLowerCase();
+  if (!key) return null;
+  if (key === "xai" || key === "grok" || key.startsWith("grok-")) return "grok";
+  if (key === "hydrogen" || key === "gemini-4-hydrogen") return "hydrogen";
+  if (key === "neon" || key === "gemini-4-neon") return "neon";
+  if (key === "carbon" || key === "gemini-4-carbon") return "carbon";
+  if (key === "gemini" || key.startsWith("gemini-")) return "gemini";
+  if (key === "local" || key === "deterministic" || key === "local_deterministic") return "local";
+  return null;
+}
+
+function normalizeSwarmPolicy(providerPolicy) {
+  if (typeof providerPolicy === "string") {
+    const preset = providerPolicy.trim().toLowerCase();
+    if (preset === "grok_first") {
+      return {
+        strategy: "priority",
+        preferredOrder: ["grok", "hydrogen", "gemini"],
+        allowedProviders: null,
+        defaultProvider: "grok",
+      };
+    }
+    if (preset === "gemini_first") {
+      return {
+        strategy: "priority",
+        preferredOrder: ["gemini", "hydrogen", "grok"],
+        allowedProviders: null,
+        defaultProvider: "gemini",
+      };
+    }
+    if (preset === "hydrogen_only") {
+      return {
+        strategy: "priority",
+        preferredOrder: ["hydrogen"],
+        allowedProviders: ["hydrogen"],
+        defaultProvider: "hydrogen",
+      };
+    }
+    if (preset === "grok_only") {
+      return {
+        strategy: "priority",
+        preferredOrder: ["grok"],
+        allowedProviders: ["grok"],
+        defaultProvider: "grok",
+      };
+    }
+    if (preset === "priority") {
+      return {
+        strategy: "priority",
+        preferredOrder: ["hydrogen", "grok", "gemini"],
+        allowedProviders: null,
+        defaultProvider: "hydrogen",
+      };
+    }
+    return {
+      strategy: "round_robin",
+      preferredOrder: ["hydrogen", "grok", "gemini"],
+      allowedProviders: null,
+      defaultProvider: SWARM_DEFAULTS.defaultProvider,
+    };
+  }
+
+  const obj = providerPolicy && typeof providerPolicy === "object" && !Array.isArray(providerPolicy)
+    ? providerPolicy
+    : {};
+  const rawStrategy = String(obj.strategy || SWARM_DEFAULTS.defaultStrategy).trim().toLowerCase();
+  const strategy = rawStrategy === "priority" ? "priority" : "round_robin";
+
+  const preferredOrder = Array.isArray(obj.preferredOrder)
+    ? obj.preferredOrder.map(normalizeSwarmProviderKey).filter(Boolean)
+    : [];
+  const allowedProviders = Array.isArray(obj.allowedProviders)
+    ? [...new Set(obj.allowedProviders.map(normalizeSwarmProviderKey).filter(Boolean))]
+    : null;
+  const defaultProvider =
+    normalizeSwarmProviderKey(obj.defaultProvider) ||
+    preferredOrder[0] ||
+    (allowedProviders && allowedProviders[0]) ||
+    SWARM_DEFAULTS.defaultProvider;
+
+  return {
+    strategy,
+    preferredOrder: preferredOrder.length > 0 ? preferredOrder : [defaultProvider],
+    allowedProviders: allowedProviders && allowedProviders.length > 0 ? allowedProviders : null,
+    defaultProvider,
+  };
+}
+
+function normalizeSwarmWorkers(workers) {
+  if (Array.isArray(workers)) {
+    return workers
+      .filter((w) => w && typeof w === "object" && !Array.isArray(w))
+      .map((w, i) => ({
+        id: String(w.id || w.name || `worker_${i + 1}`).trim(),
+        role: String(w.role || "").trim(),
+        provider: String(w.provider || w.tier || "").trim(),
+        model: typeof w.model === "string" ? w.model.trim() : "",
+        allowedTools: Array.isArray(w.allowedTools)
+          ? w.allowedTools
+          : Array.isArray(w.tools)
+            ? w.tools
+            : null,
+      }));
+  }
+  if (workers && typeof workers === "object") {
+    return Object.entries(workers)
+      .filter(([, w]) => w && typeof w === "object" && !Array.isArray(w))
+      .map(([id, w]) => ({
+        id: String(w.id || id).trim(),
+        role: String(w.role || "").trim(),
+        provider: String(w.provider || w.tier || "").trim(),
+        model: typeof w.model === "string" ? w.model.trim() : "",
+        allowedTools: Array.isArray(w.allowedTools)
+          ? w.allowedTools
+          : Array.isArray(w.tools)
+            ? w.tools
+            : null,
+      }));
+  }
+  return [];
+}
+
+/**
+ * Dilim için çoklu sağlayıcı (`gemini`, `grok`, `hydrogen`, `neon`, `carbon`, `local`)
+ * işçi yönlendirmesini politika ve işçi havuzuna göre çözümler.
+ */
+function resolveSwarmWorkerRoute({
+  slice = {},
+  index = 0,
+  workers = [],
+  providerPolicy = null,
+} = {}) {
+  const policy = normalizeSwarmPolicy(providerPolicy);
+  const workerList = normalizeSwarmWorkers(workers);
+  const stepType = String(slice.step || "extract").toLowerCase();
+
+  const requestedWorkerRef = String(slice.worker || slice.workerId || "").trim();
+  const requestedProviderRaw = String(slice.provider || slice.tier || "").trim();
+
+  let selectedWorker = null;
+  if (requestedWorkerRef) {
+    selectedWorker =
+      workerList.find((w) => w.id === requestedWorkerRef || (w.role && w.role === requestedWorkerRef)) || null;
+  }
+
+  let providerKey = null;
+  if (requestedProviderRaw) {
+    providerKey = normalizeSwarmProviderKey(requestedProviderRaw);
+    if (!providerKey) {
+      return {
+        ok: false,
+        error: `Desteklenmeyen swarm işçi sağlayıcısı: "${requestedProviderRaw}"`,
+      };
+    }
+    if (!selectedWorker && workerList.length > 0) {
+      selectedWorker =
+        workerList.find((w) => normalizeSwarmProviderKey(w.provider) === providerKey) || null;
+    }
+  } else if (selectedWorker && selectedWorker.provider) {
+    providerKey = normalizeSwarmProviderKey(selectedWorker.provider);
+    if (!providerKey) {
+      return {
+        ok: false,
+        error: `İşçi profilinde desteklenmeyen sağlayıcı: "${selectedWorker.provider}"`,
+      };
+    }
+  } else if (workerList.length > 0) {
+    if (policy.strategy === "priority") {
+      for (const pref of policy.preferredOrder) {
+        const match = workerList.find((w) => normalizeSwarmProviderKey(w.provider) === pref);
+        if (match) {
+          selectedWorker = match;
+          break;
+        }
+      }
+      if (!selectedWorker) selectedWorker = workerList[0];
+    } else {
+      selectedWorker = workerList[index % workerList.length];
+    }
+    providerKey = normalizeSwarmProviderKey(selectedWorker.provider) || policy.defaultProvider;
+  } else if (policy.strategy === "round_robin" && policy.preferredOrder.length > 0) {
+    providerKey = policy.preferredOrder[index % policy.preferredOrder.length];
+  } else {
+    providerKey = policy.defaultProvider;
+  }
+
+  const profile = SWARM_PROVIDER_PROFILES[providerKey];
+  if (!profile) {
+    return {
+      ok: false,
+      error: `Geçersiz swarm sağlayıcı profili: "${providerKey}"`,
+    };
+  }
+
+  if (policy.allowedProviders && !policy.allowedProviders.includes(profile.key)) {
+    return {
+      ok: false,
+      error: `Sağlayıcı politikası ihlali: "${profile.key}" izin verilen sağlayıcılar arasında değil (${policy.allowedProviders.join(", ")}).`,
+      provider: profile.provider,
+      providerKey: profile.key,
+    };
+  }
+
+  const customModel = String(slice.model || selectedWorker?.model || "").trim();
+  const model = customModel && SAFE_MODEL_NAME_RE.test(customModel) ? customModel : profile.model;
+  const workerId = selectedWorker?.id || requestedWorkerRef || `swarm_${profile.key}_${(index % 16) + 1}`;
+  const thinkingLevel = resolveThinkingLevel(stepType, model);
+
+  return {
+    ok: true,
+    workerId,
+    role: selectedWorker?.role || String(slice.role || stepType),
+    provider: profile.provider,
+    providerKey: profile.key,
+    tier: profile.tier,
+    model,
+    endpoint: profile.endpoint,
+    thinkingLevel,
+    workerAllowedTools: selectedWorker?.allowedTools || null,
+  };
+}
+
+async function runWithBoundedConcurrency(items, maxConcurrency, taskFn) {
+  const total = items.length;
+  const results = new Array(total);
+  const limit = Math.max(1, Math.min(total || 1, maxConcurrency));
+  let cursor = 0;
+  let inFlight = 0;
+  let peakConcurrency = 0;
+
+  async function workerLoop() {
+    while (cursor < total) {
+      const idx = cursor++;
+      inFlight++;
+      if (inFlight > peakConcurrency) peakConcurrency = inFlight;
+      try {
+        results[idx] = await taskFn(items[idx], idx);
+      } finally {
+        inFlight--;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => workerLoop()));
+  return { results, peakConcurrency };
+}
+
+async function executeSliceWithTimeout(executorFn, timeoutMs) {
+  const controller = new AbortController();
+  let timer = null;
+
+  const workerPromise = Promise.resolve().then(() => executorFn(controller.signal));
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      const err = new Error(`Dilim zaman aşımına uğradı (${timeoutMs}ms)`);
+      err.code = "SLICE_TIMEOUT";
+      reject(err);
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([workerPromise, timeoutPromise]);
+  } catch (err) {
+    // Zaman aşımı kazandığında geç tamamlanan işçi promise'inin yakalanmamış hata üretmesini önle
+    workerPromise.catch(() => {});
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+function getSwarmCapabilities() {
+  return {
+    enabled: true,
+    defaults: SWARM_DEFAULTS,
+    providers: SWARM_PROVIDER_PROFILES,
+    routingStrategies: ["round_robin", "priority"],
+    policyPresets: ["round_robin", "priority", "grok_first", "gemini_first", "hydrogen_only", "grok_only"],
+    securityInvariants: [
+      "disjoint_slice_ownership",
+      "read_only_worker_tools",
+      "bounded_concurrency",
+      "per_slice_timeout",
+      "untrusted_data_isolation",
+      "number_traceability",
+      "one_door_out_human_approval",
+      "injection_escalation",
+    ],
+  };
+}
+
+/**
+ * Çoklu Sağlayıcılı Paralel Sürü (Swarm) Orkestratörü.
+ *
+ * - Çoklu sağlayıcı yönlendirmesi (`gemini`, `grok`, `hydrogen`, `neon`, `carbon`, `local`)
+ * - Sınırlı eşzamanlılık (`maxConcurrency`) ve dilim başı zaman aşımı (`sliceTimeoutMs`)
+ * - Ayrık dosya/dilim sahipliği (`validateDisjointSlices` + benzersiz dilim kimliği)
+ * - İşçi dilimlerinde yalnızca salt-okunur araç izni (`enforceWorkerReadOnlyTools`)
+ * - `<untrusted_data>` izolasyonu, sayısal kanıt izlenebilirliği (`verifyNumberTraceability`)
+ * - `oneDoorOut` insan onayı kapısı + enjeksiyon tespitiyle zorunlu onay yükseltmesi
+ * - Dilim bazlı yapılandırılmış telemetri (`telemetry`)
+ */
+async function runSwarmOrchestration({
+  workOrder: rawWorkOrder,
+  slices = [],
+  workers = [],
+  maxConcurrency = SWARM_DEFAULTS.maxConcurrency,
+  sliceTimeoutMs = SWARM_DEFAULTS.sliceTimeoutMs,
+  providerPolicy = null,
+  workerFn,
+  synthesizerFn,
+  humanApproved = false,
+} = {}) {
+  const startedAt = Date.now();
+  const workOrder = createWorkOrder(rawWorkOrder);
+  const policy = normalizeSwarmPolicy(providerPolicy);
+
+  if (!Array.isArray(slices) || slices.length === 0) {
+    return {
+      ok: false,
+      mode: "swarm",
+      stage: "slice_validation",
+      error: "En az bir iş dilimi (slice) gereklidir.",
+      conflicts: [],
+      elapsedMs: Date.now() - startedAt,
+    };
+  }
+
+  if (slices.length > SWARM_DEFAULTS.maxSlices) {
+    return {
+      ok: false,
+      mode: "swarm",
+      stage: "slice_validation",
+      error: `Dilim sayısı üst sınırı aşıldı (${slices.length}/${SWARM_DEFAULTS.maxSlices}).`,
+      conflicts: [],
+      elapsedMs: Date.now() - startedAt,
+    };
+  }
+
+  // Benzersiz dilim kimliği kontrolü
+  const seenSliceIds = new Set();
+  const duplicateIds = [];
+  for (let i = 0; i < slices.length; i++) {
+    const s = slices[i];
+    if (!s || typeof s !== "object" || Array.isArray(s)) {
+      return {
+        ok: false,
+        mode: "swarm",
+        stage: "slice_validation",
+        error: `Dilim #${i + 1} geçersiz.`,
+        conflicts: [],
+        elapsedMs: Date.now() - startedAt,
+      };
+    }
+    const sid = String(s.id || `slice_${i + 1}`).trim();
+    if (seenSliceIds.has(sid)) {
+      duplicateIds.push({ sliceId: sid, reason: "duplicate_slice_id" });
+    } else {
+      seenSliceIds.add(sid);
+    }
+  }
+  if (duplicateIds.length > 0) {
+    return {
+      ok: false,
+      mode: "swarm",
+      stage: "slice_validation",
+      error: `Yinelenen dilim kimliği tespit edildi: ${duplicateIds.map((d) => d.sliceId).join(", ")}`,
+      conflicts: duplicateIds,
+      elapsedMs: Date.now() - startedAt,
+    };
+  }
+
+  const disjoint = validateDisjointSlices(slices);
+  if (!disjoint.ok) {
+    return {
+      ok: false,
+      mode: "swarm",
+      stage: "slice_validation",
+      error: disjoint.error,
+      conflicts: disjoint.conflicts,
+      elapsedMs: Date.now() - startedAt,
+    };
+  }
+
+  const rawConcurrency = Number(maxConcurrency);
+  const effectiveConcurrency = Number.isFinite(rawConcurrency)
+    ? Math.max(1, Math.min(SWARM_DEFAULTS.maxConcurrencyCap, Math.trunc(rawConcurrency), slices.length))
+    : Math.min(SWARM_DEFAULTS.maxConcurrency, slices.length);
+
+  const rawTimeout = Number(sliceTimeoutMs);
+  const effectiveTimeoutMs = Number.isFinite(rawTimeout)
+    ? Math.max(SWARM_DEFAULTS.minSliceTimeoutMs, Math.min(SWARM_DEFAULTS.maxSliceTimeoutMs, Math.trunc(rawTimeout)))
+    : SWARM_DEFAULTS.sliceTimeoutMs;
+
+  // Tüm dış girdileri `<untrusted_data>` bloğuna al ve enjeksiyon taramasından geçir
+  const wrappedInputs = workOrder.inputs.map((inp, idx) =>
+    wrapUntrustedInput({
+      id: inp.id || `input_${idx + 1}`,
+      source: inp.source || inp.id || `input_${idx + 1}`,
+      content: inp.content || "",
+    })
+  );
+
+  const sliceInjectionAlerts = [];
+
+  const { results: sliceResults, peakConcurrency } = await runWithBoundedConcurrency(
+    slices,
+    effectiveConcurrency,
+    async (slice, idx) => {
+      const sliceStartedAt = Date.now();
+      const sliceId = String(slice.id || `slice_${idx + 1}`).trim();
+      const route = resolveSwarmWorkerRoute({
+        slice,
+        index: idx,
+        workers,
+        providerPolicy: policy,
+      });
+
+      if (!route.ok) {
+        const finishedAt = Date.now();
+        return {
+          sliceId,
+          workerId: String(slice.worker || slice.workerId || `slice_worker_${idx + 1}`),
+          provider: route.provider || "unknown",
+          providerKey: route.providerKey || "unknown",
+          tier: "rejected",
+          model: "",
+          thinkingLevel: "LOW",
+          status: "policy_rejected",
+          ok: false,
+          timedOut: false,
+          startedAt: sliceStartedAt,
+          finishedAt,
+          durationMs: finishedAt - sliceStartedAt,
+          result: null,
+          checked: Array.isArray(slice.files) ? slice.files : [],
+          couldNotDo: [route.error],
+          traces: [],
+        };
+      }
+
+      // İşçi profilinin beyan ettiği araçları da salt-okunur kapısından geçir
+      if (Array.isArray(route.workerAllowedTools)) {
+        const workerToolAudit = enforceWorkerReadOnlyTools(route.workerAllowedTools);
+        if (!workerToolAudit.ok) {
+          const finishedAt = Date.now();
+          return {
+            sliceId,
+            workerId: route.workerId,
+            provider: route.provider,
+            providerKey: route.providerKey,
+            tier: route.tier,
+            model: route.model,
+            thinkingLevel: route.thinkingLevel,
+            status: "blocked_tools",
+            ok: false,
+            timedOut: false,
+            startedAt: sliceStartedAt,
+            finishedAt,
+            durationMs: finishedAt - sliceStartedAt,
+            result: null,
+            checked: Array.isArray(slice.files) ? slice.files : [],
+            couldNotDo: [
+              `Güvenlik kapısı: İşçi profili yasaklı yazma/gönderme aracı içeriyor (${workerToolAudit.blocked.join(", ")})`,
+            ],
+            traces: [],
+            blockedTools: workerToolAudit.blocked,
+          };
+        }
+      }
+
+      const toolCheck = enforceWorkerReadOnlyTools(slice.tools || []);
+      if (!toolCheck.ok) {
+        const finishedAt = Date.now();
+        return {
+          sliceId,
+          workerId: route.workerId,
+          provider: route.provider,
+          providerKey: route.providerKey,
+          tier: route.tier,
+          model: route.model,
+          thinkingLevel: route.thinkingLevel,
+          status: "blocked_tools",
+          ok: false,
+          timedOut: false,
+          startedAt: sliceStartedAt,
+          finishedAt,
+          durationMs: finishedAt - sliceStartedAt,
+          result: null,
+          checked: Array.isArray(slice.files) ? slice.files : [],
+          couldNotDo: [
+            `Güvenlik kapısı: İşçi dilim yasaklı yazma/gönderme aracı istedi (${toolCheck.blocked.join(", ")})`,
+          ],
+          traces: [],
+          blockedTools: toolCheck.blocked,
+        };
+      }
+
+      if (Array.isArray(route.workerAllowedTools) && Array.isArray(slice.tools) && slice.tools.length > 0) {
+        const permittedSet = new Set(
+          route.workerAllowedTools.map((t) => (typeof t === "string" ? t.trim() : String(t?.tool || "").trim()))
+        );
+        const disallowedByWorker = toolCheck.allowed
+          .map((t) => (typeof t === "string" ? t.trim() : String(t?.tool || "").trim()))
+          .filter((name) => !permittedSet.has(name));
+        if (disallowedByWorker.length > 0) {
+          const finishedAt = Date.now();
+          return {
+            sliceId,
+            workerId: route.workerId,
+            provider: route.provider,
+            providerKey: route.providerKey,
+            tier: route.tier,
+            model: route.model,
+            thinkingLevel: route.thinkingLevel,
+            status: "blocked_tools",
+            ok: false,
+            timedOut: false,
+            startedAt: sliceStartedAt,
+            finishedAt,
+            durationMs: finishedAt - sliceStartedAt,
+            result: null,
+            checked: Array.isArray(slice.files) ? slice.files : [],
+            couldNotDo: [
+              `Güvenlik kapısı: Dilim, işçi profiline atanmayan araç istedi (${disallowedByWorker.join(", ")})`,
+            ],
+            traces: [],
+            blockedTools: disallowedByWorker,
+          };
+        }
+      }
+
+      // Dilim içi opsiyonel dış verileri de `<untrusted_data>` bloğuna sar
+      const rawSliceUntrusted = Array.isArray(slice.untrustedData)
+        ? slice.untrustedData
+        : slice.untrustedData
+          ? [slice.untrustedData]
+          : [];
+      const sliceWrappedInputs = rawSliceUntrusted.map((inp, sIdx) =>
+        typeof inp === "string"
+          ? wrapUntrustedInput({ id: `${sliceId}_data_${sIdx + 1}`, source: sliceId, content: inp })
+          : wrapUntrustedInput({
+              id: inp?.id || `${sliceId}_data_${sIdx + 1}`,
+              source: inp?.source || sliceId,
+              content: inp?.content ?? "",
+            })
+      );
+      for (const w of sliceWrappedInputs) {
+        if (w.injectionSuspected) {
+          sliceInjectionAlerts.push({ id: w.id, source: w.source, patterns: w.detectedPatterns });
+        }
+      }
+
+      try {
+        const out = await executeSliceWithTimeout(async (signal) => {
+          if (typeof workerFn === "function") {
+            return await workerFn({
+              slice: { ...slice, id: sliceId },
+              workerId: route.workerId,
+              role: route.role,
+              provider: route.provider,
+              providerKey: route.providerKey,
+              tier: route.tier,
+              model: route.model,
+              endpoint: route.endpoint,
+              thinkingLevel: route.thinkingLevel,
+              wrappedInputs,
+              sliceWrappedInputs,
+              signal,
+              timeoutMs: effectiveTimeoutMs,
+            });
+          }
+          return {
+            result: slice.mockResult ?? `Dilim ${sliceId} (${route.providerKey}/${route.model}) tamamlandı.`,
+            checked: Array.isArray(slice.files) ? slice.files : [],
+            couldNotDo: Array.isArray(slice.couldNotDo) ? slice.couldNotDo : [],
+            traces: Array.isArray(slice.traces) ? slice.traces : [],
+          };
+        }, effectiveTimeoutMs);
+
+        // İşçi çıktısında dönen eylemleri tekrar salt-okunur kapısından geçir
+        const postToolCheck = enforceWorkerReadOnlyTools(out?.actions || []);
+        if (!postToolCheck.ok) {
+          const finishedAt = Date.now();
+          return {
+            sliceId,
+            workerId: route.workerId,
+            provider: route.provider,
+            providerKey: route.providerKey,
+            tier: route.tier,
+            model: route.model,
+            thinkingLevel: route.thinkingLevel,
+            status: "blocked_tools",
+            ok: false,
+            timedOut: false,
+            startedAt: sliceStartedAt,
+            finishedAt,
+            durationMs: finishedAt - sliceStartedAt,
+            result: null,
+            checked: Array.isArray(out?.checked) ? out.checked : Array.isArray(slice.files) ? slice.files : [],
+            couldNotDo: [
+              `Güvenlik kapısı: İşçi dilim çıktısında yasaklı araç yakalandı (${postToolCheck.blocked.join(", ")})`,
+            ],
+            traces: [],
+            blockedTools: postToolCheck.blocked,
+          };
+        }
+
+        // İşçi çıktısında sızdırılmış enjeksiyon kalıbı varsa oneDoorOut eskalasyonu için işaretle
+        const outText = String(out?.result ?? "");
+        const outScan = detectPromptInjection(outText);
+        if (outScan.detected) {
+          sliceInjectionAlerts.push({
+            id: `${sliceId}_output`,
+            source: `slice_output:${sliceId}`,
+            patterns: outScan.patterns,
+          });
+        }
+
+        const finishedAt = Date.now();
+        const sliceOk = out?.ok !== false;
+        return {
+          sliceId,
+          workerId: route.workerId,
+          provider: route.provider,
+          providerKey: route.providerKey,
+          tier: route.tier,
+          model: route.model,
+          thinkingLevel: route.thinkingLevel,
+          status: sliceOk ? "completed" : "error",
+          ok: sliceOk,
+          timedOut: false,
+          startedAt: sliceStartedAt,
+          finishedAt,
+          durationMs: finishedAt - sliceStartedAt,
+          result: out?.result ?? "",
+          checked: Array.isArray(out?.checked) ? out.checked : Array.isArray(slice.files) ? slice.files : [],
+          couldNotDo: Array.isArray(out?.couldNotDo) ? out.couldNotDo : [],
+          traces: Array.isArray(out?.traces) ? out.traces : [],
+        };
+      } catch (err) {
+        const finishedAt = Date.now();
+        const isTimeout = err?.code === "SLICE_TIMEOUT";
+        return {
+          sliceId,
+          workerId: route.workerId,
+          provider: route.provider,
+          providerKey: route.providerKey,
+          tier: route.tier,
+          model: route.model,
+          thinkingLevel: route.thinkingLevel,
+          status: isTimeout ? "timeout" : "error",
+          ok: false,
+          timedOut: isTimeout,
+          startedAt: sliceStartedAt,
+          finishedAt,
+          durationMs: finishedAt - sliceStartedAt,
+          result: null,
+          checked: Array.isArray(slice.files) ? slice.files : [],
+          couldNotDo: [err?.message || "Dilim çalışırken hata oluştu."],
+          traces: [],
+        };
+      }
+    }
+  );
+
+  const injectionAlerts = [
+    ...wrappedInputs
+      .filter((w) => w.injectionSuspected)
+      .map((w) => ({ id: w.id, source: w.source, patterns: w.detectedPatterns })),
+    ...sliceInjectionAlerts,
+  ];
+
+  const providerBreakdown = {};
+  for (const r of sliceResults) {
+    const k = r.providerKey || r.provider || "unknown";
+    providerBreakdown[k] = (providerBreakdown[k] || 0) + 1;
+  }
+
+  const totalSliceDurationMs = sliceResults.reduce((acc, r) => acc + (r.durationMs || 0), 0);
+  const maxSliceDurationMs = sliceResults.reduce((acc, r) => Math.max(acc, r.durationMs || 0), 0);
+  const completedCount = sliceResults.filter((r) => r.ok).length;
+  const failedSlices = sliceResults.filter((r) => !r.ok);
+  const timedOutCount = sliceResults.filter((r) => r.timedOut).length;
+  const blockedCount = sliceResults.filter((r) => r.status === "blocked_tools").length;
+
+  const buildTelemetry = (elapsedMs) => ({
+    mode: "swarm",
+    totalSlices: sliceResults.length,
+    completedSlices: completedCount,
+    failedSlices: failedSlices.length,
+    timedOutSlices: timedOutCount,
+    blockedSlices: blockedCount,
+    maxConcurrency: effectiveConcurrency,
+    peakConcurrency,
+    sliceTimeoutMs: effectiveTimeoutMs,
+    providerPolicy: policy,
+    providerBreakdown,
+    totalDurationMs: elapsedMs,
+    avgSliceDurationMs: sliceResults.length > 0 ? Math.round(totalSliceDurationMs / sliceResults.length) : 0,
+    maxSliceDurationMs,
+    perSlice: sliceResults.map((r) => ({
+      sliceId: r.sliceId,
+      workerId: r.workerId,
+      provider: r.provider,
+      providerKey: r.providerKey,
+      tier: r.tier,
+      model: r.model,
+      status: r.status,
+      ok: r.ok,
+      timedOut: r.timedOut,
+      durationMs: r.durationMs,
+    })),
+  });
+
+  // Tam-dilim bariyeri: tüm dilimler başarıyla dönmeden rapor üretilmez
+  if (failedSlices.length > 0) {
+    const elapsedMs = Date.now() - startedAt;
+    return {
+      ok: false,
+      mode: "swarm",
+      stage: "worker_slices",
+      error: `${failedSlices.length}/${sliceResults.length} sürü dilimi tamamlanamadı; tüm dilimler dönmeden rapor üretilmez.`,
+      sliceResults,
+      injectionAlerts,
+      telemetry: buildTelemetry(elapsedMs),
+      elapsedMs,
+    };
+  }
+
+  const allTraces = sliceResults.flatMap((r) => r.traces);
+  const allChecked = [...new Set(sliceResults.flatMap((r) => r.checked))];
+  const allCouldNotDo = sliceResults.flatMap((r) => r.couldNotDo.map((msg) => `[${r.sliceId}] ${msg}`));
+
+  const synthesized =
+    typeof synthesizerFn === "function"
+      ? await synthesizerFn({
+          workOrder,
+          sliceResults,
+          allTraces,
+          allChecked,
+          allCouldNotDo,
+          telemetry: buildTelemetry(Date.now() - startedAt),
+          model: MODEL_TIERS.neon.id,
+          thinkingLevel: resolveThinkingLevel("write", MODEL_TIERS.neon.id),
+        })
+      : {
+          report: sliceResults.map((r) => `### ${r.sliceId} (${r.providerKey})\n${r.result}`).join("\n\n"),
+          followUpList: allCouldNotDo,
+          outboundActions: [],
+        };
+
+  const traceability = verifyNumberTraceability({
+    reportText: synthesized?.report || "",
+    traces: allTraces,
+    inputFiles: workOrder.inputs,
+  });
+
+  if (workOrder.requireTraceability && !traceability.ok) {
+    const elapsedMs = Date.now() - startedAt;
+    return {
+      ok: false,
+      mode: "swarm",
+      stage: "traceability_gate",
+      error: "DONE WHEN kapısı reddetti: Rapordaki bazı sayılar girdi dosyalarına izlenemiyor (tahmin/uydurma sayı yasağı).",
+      traceability,
+      sliceResults,
+      injectionAlerts,
+      telemetry: buildTelemetry(elapsedMs),
+      elapsedMs,
+    };
+  }
+
+  const outboundActions = Array.isArray(synthesized?.outboundActions) ? synthesized.outboundActions : [];
+  const escalatedByInjection = injectionAlerts.length > 0;
+  const gateActive = workOrder.requireHumanApprovalForOutbound || escalatedByInjection;
+  const needsApproval = gateActive && outboundActions.length > 0;
+  const releasedActions = needsApproval && !humanApproved ? [] : outboundActions;
+  const elapsedMs = Date.now() - startedAt;
+
+  return {
+    ok: true,
+    mode: "swarm",
+    orchestratorModel: MODEL_TIERS.neon.id,
+    orchestratorThinkingLevel: resolveThinkingLevel("write", MODEL_TIERS.neon.id),
+    workOrder: {
+      job: workOrder.job,
+      output: workOrder.output,
+      doneWhen: workOrder.doneWhen,
+      never: workOrder.never,
+    },
+    report: synthesized?.report || "",
+    followUpList: Array.isArray(synthesized?.followUpList) ? synthesized.followUpList : allCouldNotDo,
+    checkedFiles: allChecked,
+    couldNotDo: allCouldNotDo,
+    traceability,
+    injectionAlerts,
+    sliceResults,
+    telemetry: buildTelemetry(elapsedMs),
+    oneDoorOut: {
+      gateActive,
+      escalatedByInjection,
+      approvalRequired: needsApproval && !humanApproved,
+      humanApproved: Boolean(humanApproved),
+      releasedActions,
+      pendingOutboundActions: needsApproval && !humanApproved ? outboundActions : [],
+    },
+    elapsedMs,
+  };
+}
+
 module.exports = {
   VALID_THINKING_LEVELS,
   STEP_THINKING_LEVELS,
   MODEL_TIERS,
+  SWARM_DEFAULTS,
+  SWARM_PROVIDER_PROFILES,
   READ_ONLY_WORKER_TOOLS,
   MUTATING_OR_OUTBOUND_TOOLS,
   PROMPT_STRUCTURE_TAG_RE,
@@ -832,6 +1711,9 @@ module.exports = {
   validateDisjointSlices,
   enforceWorkerReadOnlyTools,
   verifyNumberTraceability,
+  resolveSwarmWorkerRoute,
+  getSwarmCapabilities,
   runNeonOrchestration,
+  runSwarmOrchestration,
   evaluateUnattendedReadiness,
 };

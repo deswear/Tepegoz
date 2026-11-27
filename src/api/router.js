@@ -320,10 +320,12 @@ function createRouter(deps) {
       GET: async (_req, res) => {
         sendJson(res, 200, {
           ok: true,
+          modes: ["neon", "swarm", "readiness_check"],
           tiers: neonOrchestrator.MODEL_TIERS,
           stepThinkingLevels: neonOrchestrator.STEP_THINKING_LEVELS,
           readOnlyWorkerTools: [...neonOrchestrator.READ_ONLY_WORKER_TOOLS],
           mutatingOrOutboundTools: [...neonOrchestrator.MUTATING_OR_OUTBOUND_TOOLS],
+          swarm: neonOrchestrator.getSwarmCapabilities(),
         });
       },
       POST: async (req, res) => {
@@ -336,11 +338,22 @@ function createRouter(deps) {
           return;
         }
         try {
-          const result = await neonOrchestrator.runNeonOrchestration({
-            workOrder: body.workOrder,
-            slices: body.slices,
-            humanApproved: body.humanApproved === true,
-          });
+          const result =
+            body.mode === "swarm"
+              ? await neonOrchestrator.runSwarmOrchestration({
+                  workOrder: body.workOrder,
+                  slices: body.slices,
+                  workers: body.workers,
+                  maxConcurrency: body.maxConcurrency,
+                  sliceTimeoutMs: body.sliceTimeoutMs,
+                  providerPolicy: body.providerPolicy,
+                  humanApproved: body.humanApproved === true,
+                })
+              : await neonOrchestrator.runNeonOrchestration({
+                  workOrder: body.workOrder,
+                  slices: body.slices,
+                  humanApproved: body.humanApproved === true,
+                });
           sendJson(res, result.ok ? 200 : 400, result);
         } catch (err) {
           throw new HttpError(400, err?.message || "Geçersiz orkestrasyon iş emri.");
