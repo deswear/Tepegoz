@@ -172,7 +172,13 @@ function readClipboardText() {
   });
 }
 
-function isAutoStartEnabled() {
+function isWindowsPlatform(opts) {
+  if (opts && typeof opts.platform === "string") return opts.platform === "win32";
+  return process.platform === "win32";
+}
+
+function isAutoStartEnabled(opts) {
+  if (!isWindowsPlatform(opts)) return false;
   try {
     return fs.existsSync(STARTUP_CMD_PATH);
   } catch {
@@ -180,7 +186,16 @@ function isAutoStartEnabled() {
   }
 }
 
-function setAutoStart(enable, batPath, logFn) {
+function setAutoStart(enable, batPath, logFn, opts) {
+  if (!isWindowsPlatform(opts)) {
+    return {
+      ok: false,
+      enabled: false,
+      skipped: true,
+      reason: "windows_only",
+      message: "Windows oto-başlatma yalnızca win32 ortamında desteklenir.",
+    };
+  }
   try {
     if (enable) {
       fs.mkdirSync(STARTUP_DIR, { recursive: true });
@@ -194,17 +209,42 @@ function setAutoStart(enable, batPath, logFn) {
       return { ok: true, enabled: false };
     }
   } catch (err) {
-    return { ok: false, enabled: isAutoStartEnabled(), error: err.message };
+    return { ok: false, enabled: isAutoStartEnabled(opts), error: err.message };
   }
 }
 
-function ensureDesktopShortcut(port) {
+function ensureDesktopShortcut(port, opts) {
+  if (!isWindowsPlatform(opts)) {
+    return { ok: false, skipped: true, reason: "windows_only" };
+  }
   try {
-    if (fs.existsSync(path.join(os.homedir(), "Desktop"))) {
-      fs.writeFileSync(DESKTOP_SHORTCUT_PATH, `[InternetShortcut]\r\nURL=http://localhost:${port}\r\n`, "utf8");
+    const home = os.homedir();
+    const candidateDirs = [
+      path.join(home, "Desktop"),
+      path.join(home, "Masaüstü"),
+      path.join(home, "OneDrive", "Desktop"),
+      path.join(home, "OneDrive", "Masaüstü"),
+    ];
+    let desktopAppHtml = null;
+    try {
+      const desktopMod = require("../api/desktop-app");
+      desktopAppHtml = desktopMod && desktopMod.DESKTOP_APP_HTML;
+    } catch {
+      // ignore
     }
+
+    for (const dir of candidateDirs) {
+      if (fs.existsSync(dir)) {
+        fs.writeFileSync(path.join(dir, "ARGUS-Asistan.url"), `[InternetShortcut]\r\nURL=http://localhost:${port}\r\n`, "utf8");
+        fs.writeFileSync(path.join(dir, "ARGUS-Trader-Kar-Zarar.url"), `[InternetShortcut]\r\nURL=http://localhost:${port}/desktop\r\n`, "utf8");
+        if (desktopAppHtml) {
+          fs.writeFileSync(path.join(dir, "ARGUS-Masaustu-Kar-Zarar.html"), desktopAppHtml, "utf8");
+        }
+      }
+    }
+    return { ok: true, skipped: false };
   } catch {
-    // ignore
+    return { ok: false, skipped: false };
   }
 }
 

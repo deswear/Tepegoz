@@ -1,7 +1,9 @@
 const crypto = require("crypto");
 const agentReachKb = require("../ai/agent-reach-kb");
 const neonOrchestrator = require("../ai/neon-orchestrator");
+const { DEFAULT_GROK_MODEL, DEFAULT_GEMINI_MODEL, MODEL_NAME_RE } = require("../ai/brain");
 const mobilePwa = require("./mobile-pwa");
+const desktopApp = require("./desktop-app");
 const widgetView = require("./widget-view");
 
 const BASELINE_SECURITY_HEADERS = Object.freeze({
@@ -52,8 +54,14 @@ const VALID_RUN_ACTIONS = new Set([
   "trader_tournament",
   "trader_optimize",
   "trader_walk_forward",
+  "trader_monte_carlo",
+  "trader_watchdog",
+  "swarm_tick",
+  "swarm_status",
   "ops_run_command",
   "ops_check_url",
+  "goliath_adrenaline_test",
+  "goliath_11d_status",
 ]);
 const MAX_CHAT_ACTIONS = 5;
 const CHAT_CONFIRMATION_REQUIRED_TOOLS = new Set([
@@ -93,6 +101,12 @@ const CHAT_ALLOWED_TOOLS = new Set([
   "trader_tournament",
   "trader_optimize",
   "trader_walk_forward",
+  "trader_monte_carlo",
+  "trader_watchdog",
+  "swarm_tick",
+  "swarm_status",
+  "goliath_adrenaline_test",
+  "goliath_11d_status",
   ...CHAT_CONFIRMATION_REQUIRED_TOOLS,
 ]);
 
@@ -286,6 +300,7 @@ function createRouter(deps) {
     securityGuard,
     traderService,
     agentOps,
+    swarmAutopilot,
     getBrain,
     getActivePort,
     getAutopilotLog,
@@ -338,6 +353,36 @@ function createRouter(deps) {
     "/widget": {
       GET: async (_req, res) => {
         sendHtml(res, widgetView.WIDGET_HTML, widgetCsp);
+      },
+    },
+    "/desktop": {
+      GET: async (_req, res) => {
+        sendHtml(res, desktopApp.DESKTOP_APP_HTML);
+      },
+    },
+    "/goliath-11d": {
+      GET: async (_req, res) => {
+        const fs = require("fs");
+        const path = require("path");
+        const html = fs.readFileSync(path.join(__dirname, "../goliath/goliath-living-11d.html"), "utf8");
+        sendHtml(res, html);
+      },
+    },
+    "/goliath-lab": {
+      GET: async (_req, res) => {
+        const fs = require("fs");
+        const path = require("path");
+        const html = fs.readFileSync(path.join(__dirname, "../goliath/goliath-v4.0.html"), "utf8");
+        sendHtml(res, html);
+      },
+    },
+    "/api/goliath/adrenaline": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, await executeAction("goliath_adrenaline_test", {}));
+      },
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        sendJson(res, 200, await executeAction("goliath_adrenaline_test", body));
       },
     },
     "/manifest.json": {
@@ -408,13 +453,23 @@ function createRouter(deps) {
       },
     },
     "/api/orchestrate": {
-      GET: async (_req, res) => {
+      GET: async (_req, res, reqUrl) => {
+        const rawLimit = reqUrl?.searchParams?.get("limit");
+        const parsedLimit = rawLimit !== null && rawLimit !== "" ? Number(rawLimit) : undefined;
+        const history = neonOrchestrator.getSwarmRunHistory(
+          Number.isFinite(parsedLimit) ? { limit: parsedLimit } : {}
+        );
         sendJson(res, 200, {
           ok: true,
+          modes: ["neon", "swarm", "swarm_history", "swarm_replay", "readiness_check"],
           tiers: neonOrchestrator.MODEL_TIERS,
           stepThinkingLevels: neonOrchestrator.STEP_THINKING_LEVELS,
           readOnlyWorkerTools: [...neonOrchestrator.READ_ONLY_WORKER_TOOLS],
           mutatingOrOutboundTools: [...neonOrchestrator.MUTATING_OR_OUTBOUND_TOOLS],
+          swarm: neonOrchestrator.getSwarmCapabilities(),
+          historyCount: history.length,
+          historyMaxEntries: neonOrchestrator.SWARM_DEFAULTS.maxHistoryEntries,
+          history,
         });
       },
       POST: async (req, res) => {
@@ -426,12 +481,64 @@ function createRouter(deps) {
           });
           return;
         }
-        try {
-          const result = await neonOrchestrator.runNeonOrchestration({
-            workOrder: body.workOrder,
-            slices: body.slices,
-            humanApproved: body.humanApproved === true,
+        if (body.mode === "swarm_history") {
+          if (body.action === "clear" || body.clear === true) {
+            const cleared = neonOrchestrator.clearSwarmRunHistory();
+            sendJson(res, 200, {
+              ok: true,
+              mode: "swarm_history",
+              cleared: cleared.cleared,
+              count: 0,
+              maxEntries: neonOrchestrator.SWARM_DEFAULTS.maxHistoryEntries,
+              history: [],
+            });
+            return;
+          }
+          const history = neonOrchestrator.getSwarmRunHistory(
+            body.limit !== undefined ? { limit: body.limit } : {}
+          );
+          sendJson(res, 200, {
+            ok: true,
+            mode: "swarm_history",
+            count: history.length,
+            maxEntries: neonOrchestrator.SWARM_DEFAULTS.maxHistoryEntries,
+            history,
           });
+          return;
+        }
+        if (body.mode === "swarm_replay") {
+          try {
+            const replayRes = await neonOrchestrator.replaySwarmRun({
+              runId: typeof body.runId === "string" ? body.runId : "latest",
+              maxConcurrency: body.maxConcurrency,
+              sliceTimeoutMs: body.sliceTimeoutMs,
+              providerPolicy: body.providerPolicy,
+              humanApproved: body.humanApproved === true,
+              recordHistory: body.recordHistory !== false,
+            });
+            sendJson(res, replayRes.ok ? 200 : replayRes.notFound ? 404 : 400, replayRes);
+            return;
+          } catch (err) {
+            throw new HttpError(400, err?.message || "Swarm tekrar oynatma hatası.");
+          }
+        }
+        try {
+          const result =
+            body.mode === "swarm"
+              ? await neonOrchestrator.runSwarmOrchestration({
+                  workOrder: body.workOrder,
+                  slices: body.slices,
+                  workers: body.workers,
+                  maxConcurrency: body.maxConcurrency,
+                  sliceTimeoutMs: body.sliceTimeoutMs,
+                  providerPolicy: body.providerPolicy,
+                  humanApproved: body.humanApproved === true,
+                })
+              : await neonOrchestrator.runNeonOrchestration({
+                  workOrder: body.workOrder,
+                  slices: body.slices,
+                  humanApproved: body.humanApproved === true,
+                });
           sendJson(res, result.ok ? 200 : 400, result);
         } catch (err) {
           throw new HttpError(400, err?.message || "Geçersiz orkestrasyon iş emri.");
@@ -462,6 +569,7 @@ function createRouter(deps) {
             "src/services/speech-queue.js (FIFO Ses Sentezleme Kuyruğu)",
             "src/services/automation.js (Windows & Dosya Otomasyonu)",
             "src/services/trader-service.js (Binance Spot & Paper Trader)",
+            "src/services/swarm-autopilot.js (4-Ajanlı Otonom Sürü & Öz-İyileştirme Döngüsü)",
             "src/services/agent-ops.js (Güvenli Sistem & Endpoint Denetimi)",
             "src/ai/brain.js (Çoklu AI & Dijital İkiz Beyni)",
           ],
@@ -485,6 +593,10 @@ function createRouter(deps) {
           traderService && typeof traderService.getStatus === "function"
             ? traderService.getStatus()
             : null;
+        const swarmStatus =
+          swarmAutopilot && typeof swarmAutopilot.getSwarmStatus === "function"
+            ? swarmAutopilot.getSwarmStatus()
+            : null;
         sendJson(res, 200, {
           ok: true,
           ...tel,
@@ -494,17 +606,18 @@ function createRouter(deps) {
           personaStyle: aiCfg.personaStyle,
           aiProvider:
             aiCfg.provider === "grok" && aiCfg.grokApiKey && !providerHealth?.grok?.onCooldown
-              ? `xAI Grok (${aiCfg.grokModel || "grok-3-mini"})`
+              ? `xAI Grok (${aiCfg.grokModel || DEFAULT_GROK_MODEL})`
               : aiCfg.provider === "ollama"
               ? "Yerel Ollama"
               : aiCfg.provider === "local"
               ? "Yerel Hızlı Motor"
               : aiCfg.geminiApiKey && !providerHealth?.gemini?.onCooldown
-              ? "Google Gemini 2.0"
+              ? `Google Gemini (${aiCfg.geminiModel || DEFAULT_GEMINI_MODEL})`
               : aiCfg.grokApiKey && !providerHealth?.grok?.onCooldown
-              ? `xAI Grok (${aiCfg.grokModel || "grok-3-mini"})`
+              ? `xAI Grok (${aiCfg.grokModel || DEFAULT_GROK_MODEL})`
               : "Bulut AI (Hızlı)",
           aiProviderHealth: providerHealth,
+          swarmStatus,
           twinName: twin.assistantName,
           trader: traderStatus
             ? {
@@ -518,6 +631,32 @@ function createRouter(deps) {
             : null,
           serverTime: new Date().toISOString(),
         });
+      },
+    },
+    "/api/swarm/status": {
+      GET: async (_req, res) => {
+        if (!swarmAutopilot || typeof swarmAutopilot.getSwarmStatus !== "function") {
+          throw new HttpError(503, "Swarm otopilot hazır değil.");
+        }
+        sendJson(res, 200, swarmAutopilot.getSwarmStatus());
+      },
+    },
+    "/api/swarm/tick": {
+      POST: async (req, res) => {
+        if (!swarmAutopilot || typeof swarmAutopilot.runSwarmTick !== "function") {
+          throw new HttpError(503, "Swarm otopilot hazır değil.");
+        }
+        const body = await readJsonBody(req);
+        if (body.action === "start") {
+          sendJson(res, 200, swarmAutopilot.start(body.intervalMs));
+          return;
+        }
+        if (body.action === "stop") {
+          sendJson(res, 200, swarmAutopilot.stop());
+          return;
+        }
+        const report = await swarmAutopilot.runSwarmTick(body);
+        sendJson(res, 200, report);
       },
     },
     "/api/trader": {
@@ -546,8 +685,12 @@ function createRouter(deps) {
         else if (action === "tournament") result = await traderService.runTournament(body);
         else if (action === "optimize") result = await traderService.optimizeParameters(body);
         else if (action === "walk_forward") result = await traderService.runWalkForward(body);
+        else if (action === "monte_carlo") result = await traderService.runMonteCarlo(body);
+        else if (action === "watchdog") result = await traderService.runWatchdog(body);
+        else if (action === "fast_forward" || action === "tick") result = await traderService.runFastForward(body);
+        else if (action === "realize_profit" || action === "realize") result = await traderService.realizeProfit(body);
         else if (action === "report") result = { ok: true, message: traderService.getFormattedReport(), sampleData: traderService.isPaperMode() };
-        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|tournament|optimize|walk_forward|report).");
+        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|tournament|optimize|walk_forward|monte_carlo|watchdog|fast_forward|realize_profit|report).");
         sendJson(res, 200, result);
       },
     },
@@ -717,7 +860,8 @@ function createRouter(deps) {
           hasGrokKey: Boolean(cfg.grokApiKey),
           hasGeminiKey: Boolean(cfg.geminiApiKey),
           hasGroqKey: Boolean(cfg.groqApiKey),
-          grokModel: cfg.grokModel || "grok-3-mini",
+          grokModel: cfg.grokModel || DEFAULT_GROK_MODEL,
+          geminiModel: cfg.geminiModel || DEFAULT_GEMINI_MODEL,
           groqModel: cfg.groqModel || "qwen/qwen3.8-27b",
           ollamaModel: cfg.ollamaModel,
           enableOllamaFallback: Boolean(cfg.enableOllamaFallback),
@@ -736,9 +880,15 @@ function createRouter(deps) {
         }
         if (
           body.grokModel !== undefined &&
-          (typeof body.grokModel !== "string" || !/^[a-zA-Z0-9._:-]{2,64}$/.test(body.grokModel.trim()))
+          (typeof body.grokModel !== "string" || !MODEL_NAME_RE.test(body.grokModel.trim()))
         ) {
           throw new HttpError(400, "Geçersiz Grok model adı.");
+        }
+        if (
+          body.geminiModel !== undefined &&
+          (typeof body.geminiModel !== "string" || !MODEL_NAME_RE.test(body.geminiModel.trim()))
+        ) {
+          throw new HttpError(400, "Geçersiz Gemini model adı.");
         }
         const brain = getBrain();
         const updated = brain.updateAiConfig(body);
@@ -755,7 +905,8 @@ function createRouter(deps) {
           hasGrokKey: Boolean(updated.grokApiKey),
           hasGeminiKey: Boolean(updated.geminiApiKey),
           hasGroqKey: Boolean(updated.groqApiKey),
-          grokModel: updated.grokModel || "grok-3-mini",
+          grokModel: updated.grokModel || DEFAULT_GROK_MODEL,
+          geminiModel: updated.geminiModel || DEFAULT_GEMINI_MODEL,
           groqModel: updated.groqModel || "qwen/qwen3.8-27b",
           ollamaModel: updated.ollamaModel,
           enableOllamaFallback: Boolean(updated.enableOllamaFallback),

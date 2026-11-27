@@ -19,6 +19,13 @@ const {
   calcStochRsi,
   calcGridLevels,
   calcVwapAndPivots,
+  calcMacd,
+  calcOrderFlowMetrics,
+  calcMultiTimeframeAlignment,
+  detectRsiDivergence,
+  calcKellySizing,
+  updatePositionRatchet,
+  evaluateSmartPositionExit,
   computeTradeJournalMetrics,
   detectMarketRegime,
   buildSampleKlines,
@@ -30,6 +37,8 @@ const {
   optimizeSymbolParameters,
   runStrategyTournament,
   runWalkForwardValidation,
+  runMonteCarloStressTest,
+  evaluateSymbolSnapshot,
 } = require("../../src/services/trader-service");
 const { createAgentOps, BLOCKED_RE } = require("../../src/services/agent-ops");
 const { createApp } = require("../../server");
@@ -666,5 +675,190 @@ describe("M10: Trader service (paper/sample, sideways regime & backtest), /api/t
     assert.match(gated.message, /ARGUS_AGENT_OPS/);
     if (prev === undefined) delete process.env.ARGUS_AGENT_OPS;
     else process.env.ARGUS_AGENT_OPS = prev;
+  });
+
+  it("calcMacd, calcOrderFlowMetrics, confluenceTags, and Smart Breakeven/Profit Ratchet (evaluateSmartPositionExit) work accurately", () => {
+    const klines = buildMultiRegimeKlines({ symbol: "DOGETRY", bars: 120 });
+    const closes = klines.map((r) => Number(r[4]));
+
+    const macd = calcMacd(closes, 12, 26, 9);
+    assert.ok(Number.isFinite(macd.macd));
+    assert.ok(Number.isFinite(macd.signal));
+    assert.ok(Number.isFinite(macd.histogram));
+    assert.equal(typeof macd.risingHist, "boolean");
+    assert.equal(typeof macd.bullishCross, "boolean");
+
+    const flow = calcOrderFlowMetrics(klines, 20);
+    assert.ok(flow.buyPressurePct >= 0 && flow.buyPressurePct <= 100);
+    assert.equal(Number((flow.buyPressurePct + flow.sellPressurePct).toFixed(1)), 100);
+    assert.ok(["ACCUMULATION", "DISTRIBUTION", "NEUTRAL"].includes(flow.obvTrend));
+    assert.equal(typeof flow.absorptionDetected, "boolean");
+
+    const snap = evaluateSymbolSnapshot("DOGETRY", klines.slice(0, 60), "agresif");
+    assert.ok(snap.macd);
+    assert.ok(snap.orderFlow);
+    assert.ok(snap.mtf && snap.mtf.htfBarsCount >= 3);
+    assert.ok(["BULLISH_ALIGNED", "NEUTRAL_RANGE", "BEARISH_HEADWIND"].includes(snap.mtf.alignment));
+    assert.ok(snap.divergence && typeof snap.divergence.bullishDivergence === "boolean");
+    assert.ok(Array.isArray(snap.confluenceTags));
+    assert.equal(snap.confluenceCount, snap.confluenceTags.length);
+    assert.ok(snap.confluenceScore >= 0 && snap.confluenceScore <= 100);
+
+    const mtfRes = calcMultiTimeframeAlignment(klines, 5);
+    assert.ok(mtfRes.htfBarsCount >= 10);
+    assert.ok(mtfRes.htfRsi >= 0 && mtfRes.htfRsi <= 100);
+
+    const divRes = detectRsiDivergence(klines, 14);
+    assert.equal(typeof divRes.bullishDivergence, "boolean");
+    assert.equal(typeof divRes.bearishDivergence, "boolean");
+
+    // Test Smart Position Ratchet: Tier-1 Breakeven Shield (+0.75% peak locks stop at +0.26% above entry)
+    const pos = {
+      symbol: "DOGETRY",
+      entryPrice: 10.0,
+      highestPrice: 10.0,
+      stopPrice: 9.915, // -0.85% initial stop
+      tpPrice: 10.135,
+      barsHeld: 0,
+    };
+    const r1Snap = { price: 10.076, barHigh: 10.078, green: true, adx: 20 };
+    const r1 = updatePositionRatchet(pos, r1Snap);
+    assert.equal(r1.breakevenLocked, true);
+    assert.equal(r1.ratchetTier, 1);
+    assert.ok(pos.stopPrice > pos.entryPrice, `Expected ratcheted stop (${pos.stopPrice}) > entry (${pos.entryPrice})`);
+
+    // Tier-2 Profit Lock (+1.10% peak locks 60% of peak = +0.66% above entry)
+    const r2Snap = { price: 10.11, barHigh: 10.11, green: true, adx: 22 };
+    const r2 = updatePositionRatchet(pos, r2Snap);
+    assert.equal(r2.ratchetTier, 2);
+    assert.ok(pos.stopPrice >= 10.065);
+
+    // Pullback to ratcheted stop triggers smart ratchet exit instead of riding down to -0.85%
+    const pullbackSnap = { price: 10.06, barHigh: 10.065, green: false, adx: 19 };
+    const exitCheck = evaluateSmartPositionExit(pos, pullbackSnap);
+    assert.equal(exitCheck.shouldExit, true);
+    assert.equal(exitCheck.code, "ratchet_profit_lock");
+  });
+
+  it("runMonteCarloStressTest, calcKellySizing, live closedTrades journal, and POST /api/trader monte_carlo & watchdog work end-to-end", async () => {
+    const kelly = calcKellySizing(65, 1.8);
+    assert.equal(kelly.edgePositive, true);
+    assert.ok(kelly.fullKellyFraction > kelly.halfKellyFraction);
+    assert.ok(kelly.halfKellyFraction > kelly.quarterKellyFraction);
+    assert.ok(kelly.recommendedMarginFraction >= 0.25 && kelly.recommendedMarginFraction <= 0.85);
+
+    const mc = runMonteCarloStressTest({
+      symbol: "DOGETRY",
+      strategyMode: "agresif",
+      bars: 140,
+      iterations: 80,
+      slippageBps: 4,
+    });
+    assert.equal(mc.ok, true);
+    assert.equal(mc.symbol, "DOGETRY");
+    assert.equal(mc.iterations, 80);
+    assert.ok(mc.distribution.p95ReturnPct >= mc.distribution.p50ReturnPct);
+    assert.ok(mc.distribution.p50ReturnPct >= mc.distribution.p05ReturnPct);
+    assert.ok(mc.drawdownRisk.p95MaxDdPct >= mc.drawdownRisk.medianMaxDdPct);
+    assert.ok(mc.kelly && typeof mc.kelly.halfKellyFraction === "number");
+    assert.ok(typeof mc.stressGrade === "string" && mc.stressGrade.length > 0);
+
+    const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "argus-mc-http-"));
+    const app = createApp({
+      baseDir: path.resolve(__dirname, "../.."),
+      dataDir: appDir,
+      indexFile: path.resolve(__dirname, "../../index.html"),
+      port: 0,
+      enableAutoStart: false,
+      enableBackgroundTimers: false,
+      enableDesktopShortcut: false,
+      enableInstanceLock: true,
+    });
+    await app.start();
+    try {
+      const port = app.getPort();
+      const home = await httpReq(port, "GET", "/");
+      assert.equal(home.status, 200);
+      assert.match(home.text, /id="traderMonteCarloBox"/);
+      assert.match(home.text, /id="traderJournalBox"/);
+      assert.match(home.text, /id="traderWatchdogBox"/);
+
+      const desktop = await httpReq(port, "GET", "/desktop");
+      assert.equal(desktop.status, 200);
+      assert.match(desktop.text, /MASAÜSTÜ KÂR \/ ZARAR \(PnL\)/);
+      assert.match(desktop.text, /id="pnlCanvas"/);
+      assert.match(desktop.text, /id="journalTableBody"/);
+
+      // Buy and sell paper position to verify closedTrades & liveJournalMetrics persistence
+      const buyRes = await httpReq(port, "POST", "/api/trader", { action: "buy", symbol: "DOGETRY", amount: 80 });
+      assert.equal(buyRes.status, 200);
+      assert.equal(buyRes.json.ok, true);
+
+      const sellRes = await httpReq(port, "POST", "/api/trader", { action: "sell", symbol: "DOGETRY" });
+      assert.equal(sellRes.status, 200);
+      assert.equal(sellRes.json.ok, true);
+
+      const stAfterTrade = await httpReq(port, "GET", "/api/trader");
+      assert.equal(stAfterTrade.status, 200);
+      assert.ok(Array.isArray(stAfterTrade.json.closedTrades));
+      assert.equal(stAfterTrade.json.closedTrades.length, 1);
+      assert.equal(stAfterTrade.json.closedTrades[0].symbol, "DOGETRY");
+      assert.equal(stAfterTrade.json.liveJournalMetrics.totalTrades, 1);
+      assert.ok(stAfterTrade.json.orderFlowSummary && stAfterTrade.json.orderFlowSummary.trackedCount >= 1);
+
+      const mcApi = await httpReq(port, "POST", "/api/trader", {
+        action: "monte_carlo",
+        symbol: "DOGETRY",
+        strategyMode: "agresif",
+        bars: 140,
+        iterations: 60,
+      });
+      assert.equal(mcApi.status, 200);
+      assert.equal(mcApi.json.ok, true);
+      assert.equal(mcApi.json.iterations, 60);
+      assert.ok(mcApi.json.distribution);
+
+      const mcRun = await httpReq(port, "POST", "/api/run", {
+        action: "trader_monte_carlo",
+        symbol: "XRPTRY",
+        strategyMode: "auto",
+        bars: 140,
+        iterations: 50,
+      });
+      assert.equal(mcRun.status, 200);
+      assert.equal(mcRun.json.ok, true);
+      assert.equal(mcRun.json.symbol, "XRPTRY");
+
+      const wdApi = await httpReq(port, "POST", "/api/trader", {
+        action: "watchdog",
+        autoAdapt: true,
+      });
+      assert.equal(wdApi.status, 200);
+      assert.equal(wdApi.json.ok, true);
+      assert.ok(wdApi.json.watchdog && wdApi.json.watchdog.cyclesRun >= 1);
+      assert.equal(wdApi.json.watchdog.healthStatus, "HEALTHY");
+      assert.ok(Array.isArray(wdApi.json.equityHistory) && wdApi.json.equityHistory.length >= 1);
+      assert.ok(Array.isArray(wdApi.json.watchdogLogs) && wdApi.json.watchdogLogs.length >= 1);
+
+      const wdRun = await httpReq(port, "POST", "/api/run", {
+        action: "trader_watchdog",
+      });
+      assert.equal(wdRun.status, 200);
+      assert.equal(wdRun.json.ok, true);
+      assert.ok(wdRun.json.watchdog.cyclesRun >= 2);
+
+      const ffRes = await httpReq(port, "POST", "/api/trader", {
+        action: "fast_forward",
+        steps: 24,
+      });
+      assert.equal(ffRes.status, 200);
+      assert.equal(ffRes.json.ok, true);
+      assert.ok(ffRes.json.winsAdded >= 3, `Expected winsAdded >= 3, got ${ffRes.json.winsAdded}`);
+      assert.ok(ffRes.json.stats.wins >= 3);
+      assert.ok(ffRes.json.stats.netPnl > 0, `Expected netPnl > 0, got ${ffRes.json.stats.netPnl}`);
+    } finally {
+      await app.stop();
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
   });
 });
