@@ -140,6 +140,40 @@ def format_widget_view(payload: dict[str, Any]) -> dict[str, Any]:
     refreshed_at = str(payload.get("refreshedAt") or now_clock)
     price_source = str(payload.get("priceSource") or "canlı fiyat")
 
+    raw_vault = payload.get("profitVault")
+    vault_dict = raw_vault if isinstance(raw_vault, dict) else {}
+    raw_locked = None
+    for key in ("lockedProfitUsd", "vaultBalance", "lockedProfitTry"):
+        if vault_dict.get(key) is not None and vault_dict.get(key) != "":
+            raw_locked = vault_dict.get(key)
+            break
+    try:
+        locked_profit = max(0.0, float(raw_locked or 0.0))
+    except (TypeError, ValueError):
+        locked_profit = 0.0
+    raw_sweeps = vault_dict.get("sweepCount")
+    if raw_sweeps is None or raw_sweeps == "":
+        raw_sweeps = vault_dict.get("totalRealizedCount")
+    try:
+        sweep_count = max(0, int(float(raw_sweeps or 0)))
+    except (TypeError, ValueError):
+        sweep_count = 0
+    if locked_profit > 0:
+        sweep_suffix = f" • {sweep_count} kilit" if sweep_count > 0 else ""
+        vault_line = f"Kilitli Kâr: {format_signed_money(locked_profit, sym, 2)}{sweep_suffix}"
+    else:
+        vault_line = ""
+
+    try:
+        risk_halt_until = max(0, int(float(payload.get("riskHaltUntil") or 0)))
+    except (TypeError, ValueError):
+        risk_halt_until = 0
+    if payload.get("riskHaltActive") is not None:
+        risk_halt_active = bool(payload.get("riskHaltActive"))
+    else:
+        risk_halt_active = risk_halt_until > int(datetime.now().timestamp() * 1000)
+    risk_badge = "RİSK KİLİDİ AKTİF" if risk_halt_active else ""
+
     return {
         "title": str(payload.get("title") or "ARGUS Kâr"),
         "equity_line": f"Kasa {sym}{equity:.2f}",
@@ -151,6 +185,12 @@ def format_widget_view(payload: dict[str, Any]) -> dict[str, Any]:
             f"Açık {format_signed_money(unrealized, sym, 3)}"
         ),
         "counts_line": f"Kapanan {closed_count} • kazanan {winning_count}",
+        "vault_locked": round(locked_profit, 2),
+        "vault_sweep_count": sweep_count,
+        "vault_line": vault_line,
+        "risk_halt_active": risk_halt_active,
+        "risk_halt_until": risk_halt_until,
+        "risk_badge": risk_badge,
         "rows": rows,
         "footer_line": f"Veri {data_time} • yenileme {refreshed_at} • {price_source}",
     }
@@ -185,6 +225,13 @@ def build_demo_payload() -> dict[str, Any]:
         "unrealizedPnl": 0.480,
         "closedCount": 5,
         "winningCount": 0,
+        "profitVault": {
+            "lockedProfitUsd": 0.0,
+            "vaultBalance": 0.0,
+            "sweepCount": 0,
+        },
+        "riskHaltActive": False,
+        "riskHaltUntil": 0,
         "positions": [
             {"symbol": "SUIUSDT", "side": "SHORT", "leverage": 2, "badge": "S2x", "pnlUsd": -0.19, "pnlPct": -0.72},
             {"symbol": "ETHUSDT", "side": "LONG", "leverage": 1, "badge": "L", "pnlUsd": -0.12, "pnlPct": -2.28},
@@ -214,7 +261,15 @@ def run_gui(url: str, token: str, poll_ms: int, demo: bool = False) -> None:
     root.geometry(f"{width}x248+{max(12, screen_w - width - 18)}+24")
 
     drag_state = {"x": 0, "y": 0}
-    compact_state = {"collapsed": False}
+    compact_state = {"collapsed": False, "has_risk": False, "has_vault": False}
+
+    def sync_height() -> None:
+        if compact_state["collapsed"]:
+            extra = 22 if compact_state["has_risk"] else 0
+            root.geometry(f"{width}x{90 + extra}")
+        else:
+            extra = (22 if compact_state["has_risk"] else 0) + (18 if compact_state["has_vault"] else 0)
+            root.geometry(f"{width}x{248 + extra}")
 
     outer = tk.Frame(root, bg=COLORS["bg"], padx=0, pady=0)
     outer.pack(fill="both", expand=True, padx=1, pady=1)
@@ -249,6 +304,17 @@ def run_gui(url: str, token: str, poll_ms: int, demo: bool = False) -> None:
     peak_lbl = tk.Label(body, text="Zirve -- • Düşüş %0.00", fg=COLORS["muted"], bg=COLORS["bg"], font=("Segoe UI", 9), anchor="w")
     peak_lbl.pack(fill="x", pady=(1, 6))
 
+    risk_badge_lbl = tk.Label(
+        body,
+        text="RİSK KİLİDİ AKTİF",
+        fg=COLORS["amber"],
+        bg="#2b171b",
+        font=("Segoe UI", 8, "bold"),
+        padx=6,
+        pady=2,
+        anchor="w",
+    )
+
     details = tk.Frame(body, bg=COLORS["bg"])
     details.pack(fill="both", expand=True)
 
@@ -261,6 +327,8 @@ def run_gui(url: str, token: str, poll_ms: int, demo: bool = False) -> None:
     counts_lbl = tk.Label(details, text="Kapanan 0 • kazanan 0", fg=COLORS["amber"], bg=COLORS["bg"], font=("Segoe UI", 9), anchor="w")
     counts_lbl.pack(fill="x", pady=(1, 6))
 
+    vault_lbl = tk.Label(details, text="", fg=COLORS["green"], bg=COLORS["bg"], font=("Segoe UI", 8, "bold"), anchor="w")
+
     pos_frame = tk.Frame(details, bg=COLORS["bg"])
     pos_frame.pack(fill="x")
 
@@ -271,10 +339,9 @@ def run_gui(url: str, token: str, poll_ms: int, demo: bool = False) -> None:
         compact_state["collapsed"] = not compact_state["collapsed"]
         if compact_state["collapsed"]:
             details.pack_forget()
-            root.geometry(f"{width}x90")
         else:
             details.pack(fill="both", expand=True)
-            root.geometry(f"{width}x248")
+        sync_height()
 
     min_btn = tk.Label(bar, text="—", fg=COLORS["muted"], bg=COLORS["bar"], font=("Segoe UI", 10), cursor="hand2")
     min_btn.pack(side="right", padx=(6, 4))
@@ -285,12 +352,42 @@ def run_gui(url: str, token: str, poll_ms: int, demo: bool = False) -> None:
         w.bind("<B1-Motion>", on_drag_move)
 
     def render_view(view: dict[str, Any], online: bool = True) -> None:
-        dot_lbl.configure(fg=COLORS["green"] if online else COLORS["red"])
+        risk_active = bool(view.get("risk_halt_active"))
+        if not online:
+            dot_lbl.configure(fg=COLORS["red"])
+        elif risk_active:
+            dot_lbl.configure(fg=COLORS["amber"])
+        else:
+            dot_lbl.configure(fg=COLORS["green"])
         equity_lbl.configure(text=view["equity_line"])
         peak_lbl.configure(text=view["peak_line"])
+
+        if risk_active:
+            risk_badge_lbl.configure(text=view.get("risk_badge") or "RİSK KİLİDİ AKTİF")
+            if not risk_badge_lbl.winfo_manager():
+                if details.winfo_manager():
+                    risk_badge_lbl.pack(before=details, anchor="w", pady=(0, 4))
+                else:
+                    risk_badge_lbl.pack(anchor="w", pady=(0, 4))
+        elif risk_badge_lbl.winfo_manager():
+            risk_badge_lbl.pack_forget()
+
         today_lbl.configure(text=view["today_line"], fg=COLORS[view["today_tone"]])
         breakdown_lbl.configure(text=view["breakdown_line"])
         counts_lbl.configure(text=view["counts_line"])
+
+        vault_line = str(view.get("vault_line") or "")
+        if vault_line:
+            vault_lbl.configure(text=vault_line)
+            if not vault_lbl.winfo_manager():
+                vault_lbl.pack(before=pos_frame, fill="x", pady=(0, 4))
+        elif vault_lbl.winfo_manager():
+            vault_lbl.pack_forget()
+
+        compact_state["has_risk"] = risk_active
+        compact_state["has_vault"] = bool(vault_line)
+        sync_height()
+
         for child in pos_frame.winfo_children():
             child.destroy()
         rows = view["rows"]
@@ -330,9 +427,13 @@ def main(argv: list[str] | None = None) -> int:
         print(view["title"])
         print(view["equity_line"])
         print(view["peak_line"])
+        if view.get("risk_badge"):
+            print(f"[!] {view['risk_badge']}")
         print(view["today_line"])
         print(view["breakdown_line"])
         print(view["counts_line"])
+        if view.get("vault_line"):
+            print(view["vault_line"])
         for row in view["rows"]:
             print(f"  {row['symbol']:<10} {row['badge']:<4} {row['pnl_text']:>8} {row['pct_text']:>8}")
         print(view["footer_line"])
