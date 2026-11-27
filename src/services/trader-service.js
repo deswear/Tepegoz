@@ -3076,6 +3076,13 @@ function createTraderService({
     pushCandidate(DATA_AI_CFG_FILE, "data-dir");
     pushCandidate(BASE_AI_CFG_FILE, "base-dir");
 
+    if (process.platform === "win32" && process.env.USERPROFILE && process.env.NODE_ENV !== "test") {
+      const up = process.env.USERPROFILE;
+      for (const rel of ["Projects\\jarvis-asistan", "jarvis-asistan", "Projects\\argus-trader", "argus-trader"]) {
+        pushCandidate(path.join(up, rel, "ai-config.json"), "base-dir");
+      }
+    }
+
     for (const candidate of candidates) {
       const fileRes = readCredsFromFile(candidate.file);
       if (fileRes.found) {
@@ -3083,6 +3090,41 @@ function createTraderService({
       }
       if (fileRes.error && !lastError) {
         lastError = fileRes.error;
+      }
+    }
+
+    if (process.platform === "win32" && process.env.NODE_ENV !== "test") {
+      const envDirs = [resolvedDataDir, resolvedBaseDir];
+      if (process.env.USERPROFILE) {
+        const up = process.env.USERPROFILE;
+        envDirs.push(
+          path.join(up, "Projects", "jarvis-asistan"),
+          path.join(up, "jarvis-asistan"),
+          path.join(up, "Projects", "argus-trader"),
+          path.join(up, "argus-trader")
+        );
+      }
+      for (const d of envDirs) {
+        for (const fn of [".env.bat", ".env"]) {
+          try {
+            const p = path.join(d, fn);
+            if (!fs.existsSync(p)) continue;
+            const raw = fs.readFileSync(p, "utf8").replace(/^\uFEFF/, "");
+            let k = "";
+            let s = "";
+            for (const line of raw.split(/\r?\n/)) {
+              const m = line.trim().match(/^(?:set\s+"?)?(BINANCE_API_KEY|BINANCE_API_SECRET)\s*=\s*([^"]*?)"?\s*$/i);
+              if (m) {
+                if (m[1].toUpperCase() === "BINANCE_API_KEY") k = m[2].trim();
+                if (m[1].toUpperCase() === "BINANCE_API_SECRET") s = m[2].trim();
+              }
+            }
+            const ex = extractCredsFromPair(k, s);
+            if (ex.key && ex.secret) {
+              return { key: ex.key, secret: ex.secret, source: "env", credError: null };
+            }
+          } catch {}
+        }
       }
     }
 
@@ -5097,16 +5139,17 @@ function createTraderService({
       const k = opts.binanceApiKey.trim();
       const s = opts.binanceApiSecret.trim();
       if (k && s) {
+        const targetCfgFile = EXPLICIT_AI_CFG_FILE || DATA_AI_CFG_FILE || BASE_AI_CFG_FILE;
         const sealFn = typeof dpapiVault.sealSecret === "function" ? dpapiVault.sealSecret : (v) => v;
         let existing = {};
         try {
-          if (fs.existsSync(AI_CFG_FILE)) {
-            existing = JSON.parse(fs.readFileSync(AI_CFG_FILE, "utf8").replace(/^\uFEFF/, ""));
+          if (fs.existsSync(targetCfgFile)) {
+            existing = JSON.parse(fs.readFileSync(targetCfgFile, "utf8").replace(/^\uFEFF/, ""));
           }
         } catch {}
         existing.binanceApiKey = sealFn(k);
         existing.binanceApiSecret = sealFn(s);
-        fs.writeFileSync(AI_CFG_FILE, JSON.stringify(existing, null, 2), "utf8");
+        fs.writeFileSync(targetCfgFile, JSON.stringify(existing, null, 2), "utf8");
       }
     }
     const diag = getCredDiagnostics();

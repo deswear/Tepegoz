@@ -45,14 +45,28 @@ function runPowerShellDpapi(action, b64Input) {
   ).trim();
 }
 
+const defaultSealCache = new Map();
+const defaultUnsealCache = new Map();
+
 function sealSecret(plaintext, runner = runPowerShellDpapi) {
   if (typeof plaintext !== "string" || !plaintext) return "";
   if (plaintext.startsWith(DPAPI_PREFIX)) return plaintext;
   if (!isDpapiAvailable() && runner === runPowerShellDpapi) return plaintext;
+  if (runner === runPowerShellDpapi && defaultSealCache.has(plaintext)) {
+    return defaultSealCache.get(plaintext);
+  }
   try {
     const b64In = Buffer.from(plaintext, "utf8").toString("base64");
     const sealedB64 = runner("protect", b64In);
-    return sealedB64 ? `${DPAPI_PREFIX}${sealedB64}` : plaintext;
+    if (sealedB64) {
+      const sealed = `${DPAPI_PREFIX}${sealedB64}`;
+      if (runner === runPowerShellDpapi) {
+        defaultSealCache.set(plaintext, sealed);
+        defaultUnsealCache.set(sealed, plaintext);
+      }
+      return sealed;
+    }
+    return plaintext;
   } catch {
     return plaintext;
   }
@@ -62,11 +76,18 @@ function unsealSecret(stored, runner = runPowerShellDpapi) {
   if (typeof stored !== "string" || !stored) return "";
   if (!stored.startsWith(DPAPI_PREFIX)) return stored;
   if (process.platform !== "win32" && runner === runPowerShellDpapi) return "";
+  if (runner === runPowerShellDpapi && defaultUnsealCache.has(stored)) {
+    return defaultUnsealCache.get(stored);
+  }
   const payload = stored.slice(DPAPI_PREFIX.length).trim();
   if (!/^[A-Za-z0-9+/=]+$/.test(payload)) return "";
   try {
     const b64Out = runner("unprotect", payload);
-    return b64Out ? Buffer.from(b64Out, "base64").toString("utf8") : "";
+    const plain = b64Out ? Buffer.from(b64Out, "base64").toString("utf8") : "";
+    if (plain && runner === runPowerShellDpapi) {
+      defaultUnsealCache.set(stored, plain);
+    }
+    return plain;
   } catch {
     return "";
   }
