@@ -3,7 +3,7 @@ const neonOrchestrator = require("../ai/neon-orchestrator");
 const mobilePwa = require("./mobile-pwa");
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
-const VALID_AI_PROVIDERS = new Set(["auto_cloud", "gemini", "ollama"]);
+const VALID_AI_PROVIDERS = new Set(["auto_cloud", "gemini", "grok", "ollama"]);
 const VALID_PERSONA_STYLES = new Set(["senin_tarzin", "demir_adam", "hacker_kanka"]);
 const VALID_RUN_ACTIONS = new Set([
   "morning",
@@ -381,11 +381,16 @@ function createRouter(deps) {
           autopilotActive: true,
           autopilotLog: getAutopilotLog(),
           personaStyle: aiCfg.personaStyle,
-          aiProvider: aiCfg.geminiApiKey
-            ? "Google Gemini 2.0"
-            : aiCfg.provider === "ollama"
-            ? "Yerel Ollama"
-            : "Bulut AI (Hızlı)",
+          aiProvider:
+            aiCfg.provider === "grok" && aiCfg.grokApiKey
+              ? `xAI Grok (${aiCfg.grokModel || "grok-3-mini"})`
+              : aiCfg.provider === "ollama"
+              ? "Yerel Ollama"
+              : aiCfg.geminiApiKey
+              ? "Google Gemini 2.0"
+              : aiCfg.grokApiKey
+              ? `xAI Grok (${aiCfg.grokModel || "grok-3-mini"})`
+              : "Bulut AI (Hızlı)",
           twinName: twin.assistantName,
           trader: traderStatus
             ? {
@@ -585,6 +590,8 @@ function createRouter(deps) {
         sendJson(res, 200, {
           provider: cfg.provider,
           hasGeminiKey: Boolean(cfg.geminiApiKey),
+          hasGrokKey: Boolean(cfg.grokApiKey),
+          grokModel: cfg.grokModel || "grok-3-mini",
           ollamaModel: cfg.ollamaModel,
           personaStyle: cfg.personaStyle,
           customPersona: cfg.customPersona,
@@ -593,10 +600,16 @@ function createRouter(deps) {
       POST: async (req, res) => {
         const body = await readJsonBody(req);
         if (body.provider !== undefined && !VALID_AI_PROVIDERS.has(body.provider)) {
-          throw new HttpError(400, "Geçersiz AI sağlayıcı (auto_cloud|gemini|ollama).");
+          throw new HttpError(400, "Geçersiz AI sağlayıcı (auto_cloud|gemini|grok|ollama).");
         }
         if (body.personaStyle !== undefined && !VALID_PERSONA_STYLES.has(body.personaStyle)) {
           throw new HttpError(400, "Geçersiz karakter stili.");
+        }
+        if (
+          body.grokModel !== undefined &&
+          (typeof body.grokModel !== "string" || !/^[a-zA-Z0-9._:-]{2,64}$/.test(body.grokModel.trim()))
+        ) {
+          throw new HttpError(400, "Geçersiz Grok model adı.");
         }
         const updated = getBrain().updateAiConfig(body);
         addAutopilotLog(
@@ -608,6 +621,8 @@ function createRouter(deps) {
           provider: updated.provider,
           personaStyle: updated.personaStyle,
           hasGeminiKey: Boolean(updated.geminiApiKey),
+          hasGrokKey: Boolean(updated.grokApiKey),
+          grokModel: updated.grokModel || "grok-3-mini",
           ollamaModel: updated.ollamaModel,
         });
       },

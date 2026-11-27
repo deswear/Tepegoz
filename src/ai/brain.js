@@ -3,6 +3,12 @@ const { readJson, writeJsonAtomic } = require("../core/storage");
 const { escapePromptStructureTags, detectPromptInjection } = require("./neon-orchestrator");
 const { isCleanStyleSample } = require("./memory");
 
+const XAI_CHAT_COMPLETIONS_URL = "https://api.x.ai/v1/chat/completions";
+const DEFAULT_GROK_MODEL = "grok-3-mini";
+const MODEL_NAME_RE = /^[a-zA-Z0-9._:-]{2,64}$/;
+const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_PROVIDER_ACTIONS = 10;
+
 function sanitizePromptField(value, maxLen = 200) {
   const clean = String(value ?? "")
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
@@ -12,18 +18,61 @@ function sanitizePromptField(value, maxLen = 200) {
   return escapePromptStructureTags(clean);
 }
 
-function createAiBrain({ baseDir, getLiveContextSummary, executeCodeword, handleNaturalCommand }) {
+function sanitizeModelName(model, fallback = DEFAULT_GROK_MODEL) {
+  const clean = String(model ?? "").trim();
+  return MODEL_NAME_RE.test(clean) ? clean : fallback;
+}
+
+function sanitizePlainArgs(obj, depth = 0) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj) || depth > 4) return {};
+  const out = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (DANGEROUS_KEYS.has(key)) continue;
+    if (val === null || typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+      out[key] = val;
+    } else if (Array.isArray(val)) {
+      out[key] = val.slice(0, 20).map((item) =>
+        item && typeof item === "object" && !Array.isArray(item) ? sanitizePlainArgs(item, depth + 1) : item
+      );
+    } else if (typeof val === "object") {
+      out[key] = sanitizePlainArgs(val, depth + 1);
+    }
+  }
+  return out;
+}
+
+function normalizeProviderActions(rawActions) {
+  if (!Array.isArray(rawActions)) return [];
+  const safe = [];
+  for (const act of rawActions.slice(0, MAX_PROVIDER_ACTIONS)) {
+    if (!act || typeof act !== "object" || Array.isArray(act)) continue;
+    const tool = typeof act.tool === "string" ? act.tool.trim() : "";
+    if (!tool || tool === "none") continue;
+    safe.push({
+      tool,
+      args: sanitizePlainArgs(act.args),
+    });
+  }
+  return safe;
+}
+
+function createAiBrain({ baseDir, getLiveContextSummary, executeCodeword, handleNaturalCommand, fetchImpl }) {
   const AI_CONFIG_FILE = path.join(baseDir, "ai-config.json");
   const STYLE_MEMORY_FILE = path.join(baseDir, "style-memory.json");
+  const httpFetch = typeof fetchImpl === "function" ? fetchImpl : fetch;
 
   let aiConfig = {
     provider: "auto_cloud",
     geminiApiKey: process.env.GEMINI_API_KEY || "",
+    grokApiKey: process.env.XAI_API_KEY || process.env.GROK_API_KEY || "",
+    grokModel: sanitizeModelName(process.env.XAI_MODEL || process.env.GROK_MODEL, DEFAULT_GROK_MODEL),
+    groqApiKey: process.env.GROQ_API_KEY || "",
     ollamaModel: "llama3.2",
     personaStyle: "senin_tarzin",
     customPersona: "",
     ...readJson(AI_CONFIG_FILE, {}),
   };
+  aiConfig.grokModel = sanitizeModelName(aiConfig.grokModel, DEFAULT_GROK_MODEL);
 
   const defaultTwin = {
     assistantName: "ARGUS (Senin İkizin)",
@@ -212,11 +261,115 @@ Kullanılabilir Araçlar ("tool"):
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(url, { ...options, signal: controller.signal });
+      const res = await httpFetch(url, { ...options, signal: controller.signal });
       if (!res.ok) { const t = await res.text(); throw new Error(`HTTP ${res.status}: ${t.slice(0,180)}`); }
       return await res.json();
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  async function tryGrok(messages) {
+    const grokKey = String(aiConfig.grokApiKey || "").trim();
+    if (!grokKey) return null;
+    const grokModel = sanitizeModelName(aiConfig.grokModel, DEFAULT_GROK_MODEL);
+    try {
+      const data = await fetchJsonWithTimeout(
+        XAI_CHAT_COMPLETIONS_URL,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + grokKey,
+          },
+          body: JSON.stringify({
+            model: grokModel,
+            messages,
+            temperature: 0.4,
+            response_format: { type: "json_object" },
+          }),
+        },
+        12000
+      );
+      const rawText = data?.choices?.[0]?.message?.content || "";
+      const parsed = extractJsonObject(rawText);
+      if (parsed?.reply) {
+        return {
+          providerUsed: `xAI Grok (${grokModel})`,
+          reply: String(parsed.reply),
+          actions: normalizeProviderActions(parsed.actions),
+        };
+      }
+      if (rawText.trim()) {
+        return {
+          providerUsed: `xAI Grok (${grokModel})`,
+          reply: rawText.trim(),
+          actions: [],
+        };
+      }
+    } catch {
+      // fall through without leaking API credentials
+    }
+    return null;
+  }
+
+  async function tryGemini(systemPrompt, userMessage) {
+    const geminiKey = String(aiConfig.geminiApiKey || "").trim();
+    if (!geminiKey) return null;
+    try {
+      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
+        geminiKey
+      )}`;
+      const geminiContents = [
+        ...chatHistory.slice(-8).map((m) => ({
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text: m.content }],
+        })),
+        { role: "user", parts: [{ text: userMessage }] },
+      ];
+      const data = await fetchJsonWithTimeout(geminiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: geminiContents,
+          generationConfig: { responseMimeType: "application/json", temperature: 0.6 },
+        }),
+      });
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const parsed = extractJsonObject(rawText);
+      return {
+        providerUsed: "Google Gemini 2.0 Flash",
+        reply: parsed?.reply || rawText,
+        actions: normalizeProviderActions(parsed?.actions),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function tryOllama(messages) {
+    try {
+      const ollamaModel = sanitizeModelName(aiConfig.ollamaModel, "llama3.2");
+      const data = await fetchJsonWithTimeout("http://127.0.0.1:11434/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: ollamaModel,
+          messages,
+          stream: false,
+          format: "json",
+        }),
+      });
+      const rawText = data?.message?.content || "";
+      const parsed = extractJsonObject(rawText);
+      return {
+        providerUsed: `Ollama (${ollamaModel})`,
+        reply: parsed?.reply || rawText,
+        actions: normalizeProviderActions(parsed?.actions),
+      };
+    } catch {
+      return null;
     }
   }
 
@@ -229,61 +382,24 @@ Kullanılabilir Araçlar ("tool"):
       { role: "user", content: userMessage },
     ];
 
-    if ((aiConfig.provider === "gemini" || aiConfig.geminiApiKey) && String(aiConfig.geminiApiKey || "").trim()) {
-      try {
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
-          aiConfig.geminiApiKey.trim()
-        )}`;
-        const geminiContents = [
-          ...chatHistory.slice(-8).map((m) => ({
-            role: m.role === "assistant" ? "model" : "user",
-            parts: [{ text: m.content }],
-          })),
-          { role: "user", parts: [{ text: userMessage }] },
-        ];
-        const data = await fetchJsonWithTimeout(geminiUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: geminiContents,
-            generationConfig: { responseMimeType: "application/json", temperature: 0.6 },
-          }),
-        });
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-        const parsed = extractJsonObject(rawText);
-        return {
-          providerUsed: "Google Gemini 2.0 Flash",
-          reply: parsed?.reply || rawText,
-          actions: Array.isArray(parsed?.actions) ? parsed.actions : [],
-        };
-      } catch {
-        // fall through
-      }
+    if (aiConfig.provider === "grok") {
+      const grokRes = await tryGrok(messages);
+      if (grokRes) return grokRes;
     }
 
     if (aiConfig.provider === "ollama") {
-      try {
-        const data = await fetchJsonWithTimeout("http://127.0.0.1:11434/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: aiConfig.ollamaModel || "llama3.2",
-            messages,
-            stream: false,
-            format: "json",
-          }),
-        });
-        const rawText = data?.message?.content || "";
-        const parsed = extractJsonObject(rawText);
-        return {
-          providerUsed: `Ollama (${aiConfig.ollamaModel || "llama3.2"})`,
-          reply: parsed?.reply || rawText,
-          actions: Array.isArray(parsed?.actions) ? parsed.actions : [],
-        };
-      } catch {
-        // fall through
-      }
+      const ollamaRes = await tryOllama(messages);
+      if (ollamaRes) return ollamaRes;
+    }
+
+    if (aiConfig.provider === "gemini" || aiConfig.provider === "auto_cloud" || aiConfig.geminiApiKey) {
+      const geminiRes = await tryGemini(systemPrompt, userMessage);
+      if (geminiRes) return geminiRes;
+    }
+
+    if (aiConfig.provider !== "grok") {
+      const grokRes = await tryGrok(messages);
+      if (grokRes) return grokRes;
     }
 
     const groqKey = String(aiConfig.groqApiKey || "").trim();
@@ -307,7 +423,7 @@ Kullanılabilir Araçlar ("tool"):
         return {
           providerUsed: "Bulut AI (Hızlı Mod)",
           reply: parsed.reply,
-          actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+          actions: normalizeProviderActions(parsed.actions),
         };
       }
       if (rawText.trim()) {
@@ -337,7 +453,11 @@ Kullanılabilir Araçlar ("tool"):
     updateAiConfig: (patch) => {
       if (patch.provider) aiConfig.provider = String(patch.provider);
       if (typeof patch.geminiApiKey === "string") aiConfig.geminiApiKey = patch.geminiApiKey.trim();
-      if (patch.ollamaModel) aiConfig.ollamaModel = String(patch.ollamaModel).trim();
+      if (typeof patch.grokApiKey === "string") aiConfig.grokApiKey = patch.grokApiKey.trim();
+      if (typeof patch.grokModel === "string" && patch.grokModel.trim()) {
+        aiConfig.grokModel = sanitizeModelName(patch.grokModel, aiConfig.grokModel || DEFAULT_GROK_MODEL);
+      }
+      if (patch.ollamaModel) aiConfig.ollamaModel = sanitizeModelName(patch.ollamaModel, aiConfig.ollamaModel || "llama3.2");
       if (patch.personaStyle) aiConfig.personaStyle = String(patch.personaStyle);
       if (typeof patch.customPersona === "string") aiConfig.customPersona = patch.customPersona.trim();
       saveAiConfig();
@@ -361,4 +481,8 @@ Kullanılabilir Araçlar ("tool"):
 module.exports = {
   createAiBrain,
   sanitizePromptField,
+  sanitizeModelName,
+  normalizeProviderActions,
+  XAI_CHAT_COMPLETIONS_URL,
+  DEFAULT_GROK_MODEL,
 };
