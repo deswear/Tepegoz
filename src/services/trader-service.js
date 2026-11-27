@@ -4491,6 +4491,44 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     const dataClock = latestMarketTs > 0 ? formatClock(new Date(latestMarketTs)) : formatClock(now);
     const priceSource = !isPaperMode() && !usingSampleMarket ? "canlı fiyat" : "örnek fiyat";
 
+    const rawVault = state.profitVault && typeof state.profitVault === "object" ? state.profitVault : {};
+    const pickFiniteNumber = (...candidates) => {
+      for (const candidate of candidates) {
+        if (candidate !== undefined && candidate !== null && candidate !== "") {
+          const parsed = Number(candidate);
+          if (Number.isFinite(parsed)) return parsed;
+        }
+      }
+      return 0;
+    };
+    const lockedProfitUsd = Number(
+      Math.max(0, pickFiniteNumber(rawVault.lockedProfitUsd, rawVault.vaultBalance, rawVault.lockedProfitTry)).toFixed(2)
+    );
+    const sweepCount = Math.max(
+      0,
+      Math.trunc(pickFiniteNumber(rawVault.sweepCount, rawVault.totalRealizedCount))
+    );
+    const vaultLockRatio =
+      rawVault.vaultLockRatio !== undefined &&
+      rawVault.vaultLockRatio !== null &&
+      Number.isFinite(Number(rawVault.vaultLockRatio))
+        ? Number(rawVault.vaultLockRatio)
+        : 0.5;
+    const profitVault = {
+      lockedProfitUsd,
+      vaultBalance: lockedProfitUsd,
+      sweepCount,
+      vaultLockRatio,
+      lastRealizedAt: rawVault.lastRealizedAt || null,
+    };
+
+    const parsedRiskHaltUntil = Number(state.riskHaltUntil);
+    const riskHaltUntil =
+      Number.isFinite(parsedRiskHaltUntil) && parsedRiskHaltUntil > 0
+        ? Math.trunc(parsedRiskHaltUntil)
+        : 0;
+    const riskHaltActive = Boolean(riskHaltUntil && riskHaltUntil > now.getTime());
+
     return {
       ok: true,
       title: "ARGUS Kâr",
@@ -4504,6 +4542,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       unrealizedPnl: openPnl,
       closedCount,
       winningCount,
+      profitVault,
+      riskHaltActive,
+      riskHaltUntil,
       positions: widgetPositions,
       dataTime: dataClock,
       refreshedAt: formatClock(now),

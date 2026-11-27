@@ -56,6 +56,7 @@ const WIDGET_HTML = `<!DOCTYPE html>
     box-shadow: 0 0 8px rgba(56, 217, 137, 0.7);
   }
   .dot.offline { background: var(--red); box-shadow: none; }
+  .dot.halted { background: var(--amber); box-shadow: 0 0 8px rgba(245, 185, 66, 0.7); }
   .actions { display: flex; gap: 6px; }
   .btn {
     background: transparent;
@@ -70,12 +71,38 @@ const WIDGET_HTML = `<!DOCTYPE html>
   .body { padding: 12px; display: flex; flex-direction: column; gap: 6px; }
   .equity { font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
   .sub { font-size: 12px; color: var(--muted); }
+  .risk-badge {
+    display: none;
+    align-items: center;
+    gap: 5px;
+    align-self: flex-start;
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 107, 107, 0.55);
+    background: rgba(255, 107, 107, 0.16);
+    color: var(--amber);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.35px;
+  }
+  .risk-badge.active { display: inline-flex; }
   .today { font-size: 15px; font-weight: 700; margin-top: 4px; }
   .pos { color: var(--green); }
   .neg { color: var(--red); }
   .neu { color: var(--muted); }
   .breakdown { font-size: 12px; }
   .counts { font-size: 12px; color: var(--amber); margin-bottom: 4px; }
+  .vault {
+    display: none;
+    font-size: 11px;
+    color: var(--green);
+    opacity: 0.92;
+    margin-bottom: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .vault.visible { display: block; }
   .positions {
     border-top: 1px solid #1e2a38;
     padding-top: 8px;
@@ -118,10 +145,12 @@ const WIDGET_HTML = `<!DOCTYPE html>
   <div class="body">
     <div class="equity" id="equity">Kasa --</div>
     <div class="sub" id="peak">Zirve -- • Düşüş %0.00</div>
+    <div class="risk-badge" id="riskBadge" role="status" aria-live="polite"></div>
     <div class="details">
       <div class="today neu" id="today">Bugün: $0.000</div>
       <div class="breakdown sub" id="breakdown">Gerçekleşen $0.000 • Açık $0.000</div>
       <div class="counts" id="counts">Kapanan 0 • kazanan 0</div>
+      <div class="vault" id="vault" title="Kasa Kilidi (Vault)"></div>
       <div class="positions" id="positions">
         <div class="sub">Açık pozisyon yok</div>
       </div>
@@ -135,9 +164,11 @@ const WIDGET_HTML = `<!DOCTYPE html>
   const dot = document.getElementById("dot");
   const elEquity = document.getElementById("equity");
   const elPeak = document.getElementById("peak");
+  const elRiskBadge = document.getElementById("riskBadge");
   const elToday = document.getElementById("today");
   const elBreakdown = document.getElementById("breakdown");
   const elCounts = document.getElementById("counts");
+  const elVault = document.getElementById("vault");
   const elPositions = document.getElementById("positions");
   const elFoot = document.getElementById("foot");
   const btnRefresh = document.getElementById("btnRefresh");
@@ -159,11 +190,30 @@ const WIDGET_HTML = `<!DOCTYPE html>
   }
   function render(d) {
     const sym = d.currencySymbol || "$";
-    dot.className = "dot";
+    const riskHaltActive = Boolean(
+      d.riskHaltActive === true ||
+      (d.riskHaltActive === undefined && Number(d.riskHaltUntil) > Date.now())
+    );
+    dot.className = riskHaltActive ? "dot halted" : "dot";
     elEquity.textContent = "Kasa " + sym + Number(d.equity || 0).toFixed(2);
     elPeak.textContent =
       "Zirve " + sym + Number(d.peakEquity || 0).toFixed(2) +
       " • Düşüş %" + Number(d.drawdownPct || 0).toFixed(2);
+
+    if (riskHaltActive) {
+      elRiskBadge.className = "risk-badge active";
+      elRiskBadge.textContent = "RİSK KİLİDİ AKTİF";
+      if (Number(d.riskHaltUntil) > 0) {
+        elRiskBadge.title = "Risk kilidi bitiş: " + new Date(Number(d.riskHaltUntil)).toLocaleTimeString("tr-TR");
+      } else {
+        elRiskBadge.title = "Günlük risk limiti devrede";
+      }
+    } else {
+      elRiskBadge.className = "risk-badge";
+      elRiskBadge.textContent = "";
+      elRiskBadge.title = "";
+    }
+
     elToday.className = "today " + clsFor(d.todayPnl);
     elToday.textContent = "Bugün: " + fmtSigned(d.todayPnl, sym, 3);
     elBreakdown.textContent =
@@ -172,6 +222,21 @@ const WIDGET_HTML = `<!DOCTYPE html>
     elCounts.textContent =
       "Kapanan " + Number(d.closedCount || 0) +
       " • kazanan " + Number(d.winningCount || 0);
+
+    const pv = d.profitVault && typeof d.profitVault === "object" ? d.profitVault : {};
+    const lockedVal = Number(
+      pv.lockedProfitUsd ?? pv.vaultBalance ?? pv.lockedProfitTry ?? 0
+    ) || 0;
+    const sweepCount = Math.max(0, Math.trunc(Number(pv.sweepCount ?? pv.totalRealizedCount ?? 0) || 0));
+    if (lockedVal > 0) {
+      elVault.className = "vault visible";
+      elVault.textContent =
+        "Kilitli Kâr: " + fmtSigned(lockedVal, sym, 2) +
+        (sweepCount > 0 ? " • " + sweepCount + " kilit" : "");
+    } else {
+      elVault.className = "vault";
+      elVault.textContent = "";
+    }
 
     elPositions.replaceChildren();
     const list = Array.isArray(d.positions) ? d.positions : [];
