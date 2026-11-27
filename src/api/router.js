@@ -45,6 +45,8 @@ const VALID_RUN_ACTIONS = new Set([
   "trader_walk_forward",
   "trader_monte_carlo",
   "trader_watchdog",
+  "swarm_tick",
+  "swarm_status",
   "ops_run_command",
   "ops_check_url",
 ]);
@@ -88,6 +90,8 @@ const CHAT_ALLOWED_TOOLS = new Set([
   "trader_walk_forward",
   "trader_monte_carlo",
   "trader_watchdog",
+  "swarm_tick",
+  "swarm_status",
   ...CHAT_CONFIRMATION_REQUIRED_TOOLS,
 ]);
 
@@ -209,6 +213,7 @@ function createRouter(deps) {
     securityGuard,
     traderService,
     agentOps,
+    swarmAutopilot,
     getBrain,
     getActivePort,
     getAutopilotLog,
@@ -366,6 +371,7 @@ function createRouter(deps) {
             "src/services/speech-queue.js (FIFO Ses Sentezleme Kuyruğu)",
             "src/services/automation.js (Windows & Dosya Otomasyonu)",
             "src/services/trader-service.js (Binance Spot & Paper Trader)",
+            "src/services/swarm-autopilot.js (4-Ajanlı Otonom Sürü & Öz-İyileştirme Döngüsü)",
             "src/services/agent-ops.js (Güvenli Sistem & Endpoint Denetimi)",
             "src/ai/brain.js (Çoklu AI & Dijital İkiz Beyni)",
           ],
@@ -389,6 +395,10 @@ function createRouter(deps) {
           traderService && typeof traderService.getStatus === "function"
             ? traderService.getStatus()
             : null;
+        const swarmStatus =
+          swarmAutopilot && typeof swarmAutopilot.getSwarmStatus === "function"
+            ? swarmAutopilot.getSwarmStatus()
+            : null;
         sendJson(res, 200, {
           ok: true,
           ...tel,
@@ -409,6 +419,7 @@ function createRouter(deps) {
               ? `xAI Grok (${aiCfg.grokModel || "grok-3-mini"})`
               : "Bulut AI (Hızlı)",
           aiProviderHealth: providerHealth,
+          swarmStatus,
           twinName: twin.assistantName,
           trader: traderStatus
             ? {
@@ -422,6 +433,32 @@ function createRouter(deps) {
             : null,
           serverTime: new Date().toISOString(),
         });
+      },
+    },
+    "/api/swarm/status": {
+      GET: async (_req, res) => {
+        if (!swarmAutopilot || typeof swarmAutopilot.getSwarmStatus !== "function") {
+          throw new HttpError(503, "Swarm otopilot hazır değil.");
+        }
+        sendJson(res, 200, swarmAutopilot.getSwarmStatus());
+      },
+    },
+    "/api/swarm/tick": {
+      POST: async (req, res) => {
+        if (!swarmAutopilot || typeof swarmAutopilot.runSwarmTick !== "function") {
+          throw new HttpError(503, "Swarm otopilot hazır değil.");
+        }
+        const body = await readJsonBody(req);
+        if (body.action === "start") {
+          sendJson(res, 200, swarmAutopilot.start(body.intervalMs));
+          return;
+        }
+        if (body.action === "stop") {
+          sendJson(res, 200, swarmAutopilot.stop());
+          return;
+        }
+        const report = await swarmAutopilot.runSwarmTick(body);
+        sendJson(res, 200, report);
       },
     },
     "/api/trader": {

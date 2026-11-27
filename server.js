@@ -15,6 +15,7 @@ const { createSecurityGuard } = require("./src/api/security");
 const { createRouter } = require("./src/api/router");
 const { createTraderService } = require("./src/services/trader-service");
 const { createAgentOps } = require("./src/services/agent-ops");
+const { createSwarmAutopilot } = require("./src/services/swarm-autopilot");
 
 const DEFAULT_PLUGINS = [
   {
@@ -398,6 +399,8 @@ function createApp(options = {}) {
       case "trader_walk_forward": return traderService ? await traderService.runWalkForward(payload) : { ok: false, message: "Kapali." };
       case "trader_monte_carlo": return traderService ? await traderService.runMonteCarlo(payload) : { ok: false, message: "Kapali." };
       case "trader_watchdog": return traderService ? await traderService.runWatchdog(payload) : { ok: false, message: "Kapali." };
+      case "swarm_tick": return swarmAutopilot ? await swarmAutopilot.runSwarmTick(payload) : { ok: false, message: "Swarm hazir degil." };
+      case "swarm_status": return swarmAutopilot ? swarmAutopilot.getSwarmStatus() : { ok: false, message: "Swarm hazir degil." };
       case "ops_run_command": return agentOps ? await agentOps.runSafeCommand(payload.command || payload.cmd) : { ok: false, message: "Agent ops hazir degil." };
       case "ops_check_url": return agentOps ? await agentOps.checkEndpointHealth(payload.url) : { ok: false, message: "Agent ops hazir degil." };
       case "agent_reach_read": {
@@ -523,6 +526,9 @@ function createApp(options = {}) {
     const symbolMatch = text.toUpperCase().match(/\b([A-Z0-9]{2,10}(?:TRY|USDT))\b/);
     const symbol = symbolMatch ? symbolMatch[1] : undefined;
 
+    if (lower.includes("swarm") || lower.includes("sürü") || lower.includes("suru")) {
+      return executeAction("swarm_tick", symbol ? { symbol } : {});
+    }
     if (
       lower.includes("walk-forward") ||
       lower.includes("walk forward") ||
@@ -712,6 +718,7 @@ function createApp(options = {}) {
   }
 
   let agentOps = null;
+  let swarmAutopilot = null;
 
   function initState() {
     if (initialized) return;
@@ -766,6 +773,17 @@ function createApp(options = {}) {
         ...(options.rateLimitCooldownMs ? { rateLimitCooldownMs: options.rateLimitCooldownMs } : {}),
       });
 
+    swarmAutopilot =
+      options.swarmAutopilot ||
+      createSwarmAutopilot({
+        getBrain: () => brainRef,
+        traderService,
+        eventBus,
+        addAutopilotLog,
+        intervalMs: options.swarmIntervalMs,
+        autoPromoteStrategy: options.swarmAutoPromoteStrategy,
+      });
+
     requestHandler = createRouter({
       staticCache,
       eventBus,
@@ -777,6 +795,7 @@ function createApp(options = {}) {
       securityGuard,
       traderService,
       agentOps,
+      swarmAutopilot,
       getBrain: () => brainRef,
       getActivePort: () => activePort,
       getAutopilotLog: () => autopilotLog,
@@ -821,6 +840,9 @@ function createApp(options = {}) {
     }, 15000);
     const alarmTimer = setInterval(runAlarmTick, 5000);
     if (traderService) traderService.start();
+    if (swarmAutopilot && process.env.NODE_ENV !== "test") {
+      swarmAutopilot.start();
+    }
 
     for (const t of [guardTimer, proactiveTimer, telemetryTimer, alarmTimer]) {
       t.unref?.();
@@ -894,6 +916,7 @@ function createApp(options = {}) {
       clearInterval(timers.pop());
     }
     recentlyTriggered.clear();
+    if (swarmAutopilot) swarmAutopilot.stop();
     if (traderService) traderService.stop();
 
     if (typeof eventBus.closeAllClients === "function") {
@@ -929,6 +952,7 @@ function createApp(options = {}) {
     getRouter: () => requestHandler,
     getEventBus: () => eventBus,
     getStorage: () => storage,
+    getSwarmAutopilot: () => swarmAutopilot,
     getRecentlyTriggeredSize: () => recentlyTriggered.size,
   };
 }
