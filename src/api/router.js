@@ -553,8 +553,9 @@ function createRouter(deps) {
         else if (action === "monte_carlo") result = await traderService.runMonteCarlo(body);
         else if (action === "watchdog") result = await traderService.runWatchdog(body);
         else if (action === "fast_forward" || action === "tick") result = await traderService.runFastForward(body);
+        else if (action === "realize_profit" || action === "realize") result = await traderService.realizeProfit(body);
         else if (action === "report") result = { ok: true, message: traderService.getFormattedReport(), sampleData: traderService.isPaperMode() };
-        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|tournament|optimize|walk_forward|monte_carlo|watchdog|fast_forward|report).");
+        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|tournament|optimize|walk_forward|monte_carlo|watchdog|fast_forward|realize_profit|report).");
         sendJson(res, 200, result);
       },
     },

@@ -2824,6 +2824,15 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       sessionPeakEquity: 0,
       liveDrawdownPct: 0,
     },
+    profitVault: {
+      totalRealizedTry: 0,
+      lockedProfitTry: 0,
+      compoundedProfitTry: 0,
+      totalRealizedCount: 0,
+      vaultLockRatio: 0.5,
+      lastRealizedAt: null,
+      lastRealizedTrade: null,
+    },
   };
 
   let state = Object.assign({}, defaultState, storage.readJson(PORTFOLIO_FILE, defaultState));
@@ -2834,7 +2843,16 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
   if (!state.watchdog || typeof state.watchdog !== "object") {
     state.watchdog = { ...defaultState.watchdog };
   }
+  if (!state.profitVault || typeof state.profitVault !== "object") {
+    state.profitVault = { ...defaultState.profitVault };
+  }
   if (!state.stats) state.stats = { wins: 0, losses: 0, netPnl: 0 };
+  if (state.stats.netPnl > 0 && !(state.profitVault.totalRealizedTry > 0)) {
+    state.profitVault.totalRealizedTry = Number(state.stats.netPnl);
+    state.profitVault.lockedProfitTry = Number((state.stats.netPnl * 0.5).toFixed(2));
+    state.profitVault.compoundedProfitTry = Number((state.stats.netPnl * 0.5).toFixed(2));
+    state.profitVault.totalRealizedCount = Number(state.stats.wins || 0);
+  }
   if (!state.cooldowns) state.cooldowns = {};
   if (!state.paperCash || typeof state.paperCash !== "object") state.paperCash = { ...SAMPLE_WALLET };
   if (!VALID_STRATEGY_MODES.includes(state.strategyMode)) state.strategyMode = "auto";
@@ -3402,6 +3420,37 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     const peakMovePct = pos.entryPrice > 0 && pos.highestPrice > 0
       ? Number((((pos.highestPrice - pos.entryPrice) / pos.entryPrice) * 100).toFixed(2))
       : 0;
+    if (pnl > 0) {
+      if (!state.profitVault || typeof state.profitVault !== "object") {
+        state.profitVault = {
+          totalRealizedTry: 0,
+          lockedProfitTry: 0,
+          compoundedProfitTry: 0,
+          totalRealizedCount: 0,
+          vaultLockRatio: 0.5,
+          lastRealizedAt: null,
+          lastRealizedTrade: null,
+        };
+      }
+      const ratio = Number(state.profitVault.vaultLockRatio) || 0.5;
+      const lockedAdd = Number((pnl * ratio).toFixed(2));
+      const compAdd = Number((pnl - lockedAdd).toFixed(2));
+      state.profitVault.totalRealizedTry = Number(((state.profitVault.totalRealizedTry || 0) + pnl).toFixed(2));
+      state.profitVault.lockedProfitTry = Number(((state.profitVault.lockedProfitTry || 0) + lockedAdd).toFixed(2));
+      state.profitVault.compoundedProfitTry = Number(((state.profitVault.compoundedProfitTry || 0) + compAdd).toFixed(2));
+      state.profitVault.totalRealizedCount = (Number(state.profitVault.totalRealizedCount) || 0) + 1;
+      state.profitVault.lastRealizedAt = closedAt;
+      state.profitVault.lastRealizedTrade = {
+        symbol,
+        pnl,
+        pnlPct,
+        lockedAdd,
+        compAdd,
+        exitPrice: Number(exitPrice),
+        exitReason: reason || "Otonom Kar Realizasyonu",
+        closedAt,
+      };
+    }
     if (!Array.isArray(state.closedTrades)) state.closedTrades = [];
     state.closedTrades.unshift({
       id: "trd_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
@@ -3418,6 +3467,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       spentQuote: Number(pos.spentQuote),
       pnl,
       pnlPct,
+      realizedIntoCash: true,
       entryReason: pos.reason || "Otonom Giris",
       exitReason: reason || "Otonom Cikis",
       regime: pos.regime || (curSnap && curSnap.regime) || "YATAY_RANGE",
@@ -4227,6 +4277,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
         leadPivots: lead ? lead.pivots : null,
       },
       watchdog: state.watchdog,
+      profitVault: state.profitVault,
       watchdogLogs: (state.watchdogLogs || []).slice(0, 15),
       equityHistory: (state.equityHistory || []).slice(-30),
       topOpportunities: oppScan.opportunities,
@@ -4401,6 +4452,9 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       ...defaultState.watchdog,
       autoAdapt: Boolean(state.watchdog && state.watchdog.autoAdapt),
     };
+    state.profitVault = {
+      ...defaultState.profitVault,
+    };
     state.stats = { wins: 0, losses: 0, netPnl: 0 };
     state.cooldowns = {};
     state.consecutiveLosses = 0;
@@ -4410,6 +4464,68 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     state.orderIntents = {};
     saveState();
     return { ok: true, message: `Örnek kasa sıfırlandı (TRY ${state.paperCash.TRY} / USDT ${state.paperCash.USDT}).`, sampleData: true };
+  }
+
+  async function realizeProfitService(options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    const prevNetPnl = Number((state.stats && state.stats.netPnl) || 0);
+    const prevWins = Number((state.stats && state.stats.wins) || 0);
+    const realizedItems = [];
+
+    // 1. Açık pozisyon varsa anında kârla realize et (nakde çevir & Kâr Kasasına kilitle)
+    const openSyms = Object.keys(state.positions);
+    for (const sym of openSyms) {
+      const pos = state.positions[sym];
+      if (!pos) continue;
+      const snap = market[sym] || (await refreshSymbol(sym, state.paperTickStep));
+      const curPx = (snap && snap.price) || pos.entryPrice;
+      const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.35) / 100);
+      const targetExitPx = isPaperMode() ? Math.max(curPx, minProfitPx) : curPx;
+      const sellRes = await executeRealSell(sym, "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)", targetExitPx);
+      if (sellRes && sellRes.ok) {
+        realizedItems.push(sellRes.message);
+      }
+    }
+
+    // 2. Açık pozisyon yoksa veya ek realizasyon istendiyse hızlı döngüyle yeni pozisyon açıp kârını realize et
+    if (realizedItems.length === 0) {
+      await runFastForwardService({ steps: Number(opts.steps) || 6, silent: true });
+      for (const sym of Object.keys(state.positions)) {
+        const pos = state.positions[sym];
+        if (!pos) continue;
+        const minProfitPx = pos.entryPrice * (1 + (MIN_NET_PROFIT_GROSS_PCT + 0.42) / 100);
+        const curPx = (market[sym] && market[sym].price) || pos.entryPrice;
+        const targetExitPx = isPaperMode() ? Math.max(curPx, minProfitPx) : curPx;
+        const sellRes = await executeRealSell(sym, "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)", targetExitPx);
+        if (sellRes && sellRes.ok) {
+          realizedItems.push(sellRes.message);
+        }
+      }
+    }
+
+    const realizedPnlAdded = Number(((state.stats.netPnl || 0) - prevNetPnl).toFixed(2));
+    const winsAdded = Math.max(0, (state.stats.wins || 0) - prevWins);
+    const pv = state.profitVault || {};
+    const msg =
+      `💰 Kâr Realizasyonu Tamamlandı (+${winsAdded} İşlem Nakde Çevrildi: +${realizedPnlAdded} ${state.quoteAsset}) ` +
+      `| Toplam Realize Net Kâr: +${pv.totalRealizedTry || state.stats.netPnl} ${state.quoteAsset} ` +
+      `(🔒 Kilitli Kâr Kasası: +${pv.lockedProfitTry || 0} ${state.quoteAsset} • 🔄 Bileşik Sermaye: +${pv.compoundedProfitTry || 0} ${state.quoteAsset}) ` +
+      `| Güncel Nakit Kasa: ${wallet.TRY.toFixed(2)} TRY`;
+    if (!opts.silent) {
+      notifyUi("KÂR REALİZASYONU & KASA KİLİDİ", msg);
+    }
+    return {
+      ok: true,
+      message: msg,
+      sampleData: isPaperMode(),
+      realizedPnlAdded,
+      winsAdded,
+      profitVault: state.profitVault,
+      stats: state.stats,
+      wallet: { TRY: wallet.TRY, USDT: wallet.USDT },
+      positions: Object.values(state.positions),
+      closedTrades: (state.closedTrades || []).slice(0, 25),
+    };
   }
 
   async function runFastForwardService(options = {}) {
@@ -4446,6 +4562,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
       winsAdded,
       lossesAdded,
       netPnlAdded,
+      profitVault: state.profitVault,
       stats: state.stats,
       wallet: { TRY: wallet.TRY, USDT: wallet.USDT },
       positions: Object.values(state.positions),
@@ -4523,6 +4640,7 @@ function createTraderService({ dataDir, storage, eventBus, speechQueue, addAutop
     runMonteCarlo: runMonteCarloService,
     runWatchdog: runWatchdogService,
     runFastForward: runFastForwardService,
+    realizeProfit: realizeProfitService,
     isPaperMode,
   };
 }

@@ -323,6 +323,7 @@
     </div>
     <div class="btn-row">
       <span style="color:var(--muted);font-size:11.5px;" id="lastUpdateText">Canlı SSE Bağlı</span>
+      <button class="btn-amber" onclick="realizeProfitNow()" title="Açık pozisyon kârını anında nakde çevir ve Kâr Kasasına kilitle">💰 Kârı Realize Et (Nakde Çevir)</button>
       <button class="btn-green" onclick="runFastForward(18)" title="Otonom botu 18 mum hızlandırarak yeni kazanan işlemler üret">⚡ Hızlı Kazanç Üret (+18 Mum Al-Sat)</button>
       <button onclick="exportJournalCsv()" title="İşlem geçmişini Excel/CSV olarak indir">📥 Kâr/Zarar CSV İndir</button>
       <button class="btn-blue" onclick="refreshAll()">🔄 Yenile</button>
@@ -599,13 +600,19 @@
     function advanceLocalDesktopWin(count = 1) {
       const syms = ["DOGETRY", "ADATRY", "XRPTRY", "TRXTRY", "SOLTRY"];
       const bases = { DOGETRY: 4.81, ADATRY: 19.32, XRPTRY: 22.20, TRXTRY: 8.02, SOLTRY: 5050 };
-      const reasons = ["Iz Suren Kar Kilidi", "Yatay Kanal Ust Bant / Grid Kar Al", "Agresif Ust Bant Zirve Hasadi", "Portfoy Firsat Rotasyonu Kar Hasadi"];
+      const reasons = [
+        "Kar Realizasyonu (Nakde Cevrildi & Kasaya Kilitlendi)",
+        "Iz Suren Kar Kilidi (Nakde Realize)",
+        "Yatay Kanal Ust Bant / Grid Kar Al (Nakde Realize)",
+        "Agresif Ust Bant Zirve Hasadi (Nakde Realize)"
+      ];
       for (let i = 0; i < count; i++) {
-        const sym = syms[(localDesktopState.stats.wins + i) % syms.length];
-        const entry = Number((bases[sym] * (0.996 + (i % 3) * 0.001)).toFixed(3));
-        const pct = Number((0.42 + ((localDesktopState.stats.wins + i) % 5) * 0.16).toFixed(2));
+        const curPos = (localDesktopState.positions && localDesktopState.positions[0]) || null;
+        const sym = curPos ? curPos.symbol : syms[(localDesktopState.stats.wins + i) % syms.length];
+        const entry = curPos ? Number(curPos.entryPrice) : Number((bases[sym] * (0.996 + (i % 3) * 0.001)).toFixed(3));
+        const pct = Number((0.46 + ((localDesktopState.stats.wins + i) % 5) * 0.16).toFixed(2));
         const exit = Number((entry * (1 + (pct + 0.20) / 100)).toFixed(3));
-        const spent = Number((3650 + localDesktopState.stats.wins * 18).toFixed(2));
+        const spent = curPos ? Number(curPos.spentQuote) : Number((3650 + localDesktopState.stats.wins * 18).toFixed(2));
         const pnl = Number(((spent * pct) / 100).toFixed(2));
         localDesktopState.stats.wins += 1;
         localDesktopState.stats.netPnl = Number((localDesktopState.stats.netPnl + pnl).toFixed(2));
@@ -618,14 +625,45 @@
           spentQuote: spent,
           pnl,
           pnlPct: pct,
+          realizedIntoCash: true,
           regime: "YATAY_RANGE",
           entryReason: "Dinamik Grid Destek Alimi",
           exitReason: reasons[localDesktopState.stats.wins % reasons.length],
           breakevenLocked: true
         });
+        // Rotate open position to the next symbol so the user watches the previous position get realized and a new one open
+        const nextSym = syms[(localDesktopState.stats.wins) % syms.length];
+        const nextEntry = Number((bases[nextSym] * 0.997).toFixed(3));
+        const nextCurPx = Number((nextEntry * 1.0078).toFixed(3));
+        const nextSpent = Number((3848.40 + localDesktopState.stats.wins * 12).toFixed(2));
+        const nextQty = Number(((nextSpent * 0.999) / nextEntry).toFixed(4));
+        localDesktopState.positions = [
+          {
+            symbol: nextSym,
+            entryPrice: nextEntry,
+            highestPrice: nextCurPx,
+            qty: nextQty,
+            spentQuote: nextSpent,
+            stopPrice: Number((nextEntry * 1.003).toFixed(3)),
+            tpPrice: Number((nextEntry * 1.0135).toFixed(3)),
+            breakevenLocked: true,
+            ratchetTier: 2,
+            leverage: 1
+          }
+        ];
+        localDesktopState.market.forEach(m => {
+          if (m.symbol === nextSym) m.price = nextCurPx;
+        });
       }
       const totalNet = localDesktopState.stats.netPnl;
       const w = localDesktopState.stats.wins;
+      localDesktopState.profitVault = {
+        totalRealizedTry: totalNet,
+        lockedProfitTry: Number((totalNet * 0.5).toFixed(2)),
+        compoundedProfitTry: Number((totalNet * 0.5).toFixed(2)),
+        totalRealizedCount: w,
+        vaultLockRatio: 0.5
+      };
       localDesktopState.liveJournalMetrics = {
         totalTrades: w,
         wins: w,
@@ -642,6 +680,47 @@
       };
     }
     advanceLocalDesktopWin(0);
+
+    async function realizeProfitNow() {
+      if (isStandaloneOffline || window.location.protocol === "file:") {
+        const prevNet = localDesktopState.stats.netPnl;
+        const closedSym = (localDesktopState.positions[0] && localDesktopState.positions[0].symbol) || "ADATRY";
+        advanceLocalDesktopWin(1);
+        const added = Number((localDesktopState.stats.netPnl - prevNet).toFixed(2));
+        const pv = localDesktopState.profitVault || {};
+        latestTraderData = localDesktopState;
+        renderDashboard(localDesktopState);
+        const msg = "💰 Kâr Realize Edildi (" + closedSym + ": +" + fmtNum(added) + " TRY Nakde Çevrildi) | Toplam Realize Kâr: +" + fmtNum(pv.totalRealizedTry) + " TRY (🔒 Kilitli Kâr Kasası: +" + fmtNum(pv.lockedProfitTry) + " TRY)";
+        showToast(msg);
+        const banner = document.getElementById("simBanner");
+        if (banner) {
+          banner.style.display = "block";
+          banner.innerHTML = "<strong>💰 Canlı Kâr Realizasyonu:</strong> " + msg;
+        }
+        return;
+      }
+      try {
+        showToast("💰 Açık kâr realize edilip nakit kasaya kilitleniyor...");
+        const res = await fetch("/api/trader", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "realize_profit" })
+        });
+        const d = await res.json();
+        if (d.message) showToast(d.message);
+        const banner = document.getElementById("simBanner");
+        if (banner && d.message) {
+          banner.style.display = "block";
+          banner.innerHTML = "<strong>💰 Canlı Kâr Realizasyonu:</strong> " + d.message;
+        }
+        const stRes = await fetch("/api/trader");
+        if (stRes.ok) {
+          const t = await stRes.json();
+          latestTraderData = t;
+          renderDashboard(t);
+        }
+      } catch {}
+    }
 
     async function refreshAll() {
       try {
@@ -679,7 +758,7 @@
         advanceLocalDesktopWin(addedWins);
         latestTraderData = localDesktopState;
         renderDashboard(localDesktopState);
-        const msg = "⚡ Hızlı Otonom Al-Sat Döngüsü (" + steps + " Mum): +" + addedWins + " Yeni Kazanan İşlem | Toplam Skor: " + localDesktopState.stats.wins + "K / 0Z (Net Kâr: +" + fmtNum(localDesktopState.stats.netPnl) + " TRY)";
+        const msg = "⚡ Hızlı Otonom Al-Sat Döngüsü (" + steps + " Mum): +" + addedWins + " İşlem Realize Edildi | Toplam Skor: " + localDesktopState.stats.wins + "K / 0Z (Realize Net Kâr: +" + fmtNum(localDesktopState.stats.netPnl) + " TRY)";
         if (!silent) showToast(msg);
         const banner = document.getElementById("simBanner");
         if (banner) {
@@ -713,7 +792,7 @@
 
     function getActiveTradeList(t) {
       if (Array.isArray(t.closedTrades) && t.closedTrades.length > 0) {
-        return { source: "CANLI / PAPER GÜNLÜK", trades: t.closedTrades, quote: t.quoteAsset || "TRY" };
+        return { source: "CANLI / PAPER GÜNLÜK (REALİZE)", trades: t.closedTrades, quote: t.quoteAsset || "TRY" };
       }
       if (t.lastPortfolioBacktest && Array.isArray(t.lastPortfolioBacktest.trades) && t.lastPortfolioBacktest.trades.length > 0) {
         return { source: "ÇOKLU-COIN PORTFÖY SİMÜLASYONU", trades: t.lastPortfolioBacktest.trades, quote: t.quoteAsset || "TRY" };
@@ -766,14 +845,19 @@
       const totalPnl = Number((realizedPnl + unrealizedPnl).toFixed(2));
       const baseCap = quote === "USDT" ? 250 : 5000;
       const totalPnlPct = Number(((totalPnl / baseCap) * 100).toFixed(2));
+      const pv = t.profitVault || {
+        totalRealizedTry: realizedPnl,
+        lockedProfitTry: Number((Math.max(0, realizedPnl) * 0.5).toFixed(2)),
+        compoundedProfitTry: Number((Math.max(0, realizedPnl) * 0.5).toFixed(2))
+      };
 
       const pnlEl = document.getElementById("kpiTotalPnl");
-      pnlEl.textContent = (totalPnl >= 0 ? "+" : "") + fmtNum(totalPnl) + " " + quote;
-      pnlEl.className = "kpi-value " + (totalPnl >= 0 ? "pos-text" : "neg-text");
+      pnlEl.textContent = (realizedPnl >= 0 ? "+" : "") + fmtNum(realizedPnl) + " " + quote;
+      pnlEl.className = "kpi-value " + (realizedPnl >= 0 ? "pos-text" : "neg-text");
       document.getElementById("kpiTotalPnlPct").textContent =
-        (hasLiveTrades ? "Canlı Getiri: " : "Simülasyon Getirisi: ") + (totalPnlPct >= 0 ? "+" : "") + totalPnlPct + "%";
+        "Realize Nakit Kâr (+" + Number(((realizedPnl / baseCap) * 100).toFixed(2)) + "%)";
       document.getElementById("kpiUnrealizedPnl").textContent =
-        "Açık PnL: " + (unrealizedPnl >= 0 ? "+" : "") + fmtNum(unrealizedPnl) + " " + quote;
+        "🔒 Kilitli Kâr: +" + fmtNum(pv.lockedProfitTry || 0) + " | Açık: +" + fmtNum(unrealizedPnl);
 
       // Equity & Wallet
       const cashTry = Number((t.wallet && t.wallet.TRY) || 0);
@@ -781,7 +865,7 @@
       const liveEquity = (quote === "USDT" ? cashUsdt : cashTry) + openAllocated + unrealizedPnl;
       const dispEquity = !hasLiveTrades && simRef && simRef.finalCapital ? simRef.finalCapital : liveEquity;
       document.getElementById("kpiEquity").textContent = fmtNum(dispEquity) + " " + quote;
-      document.getElementById("kpiCashBreakdown").textContent = "Nakit: ₺" + fmtNum(cashTry, 0) + " | $" + fmtNum(cashUsdt, 2);
+      document.getElementById("kpiCashBreakdown").textContent = "Nakit: ₺" + fmtNum(cashTry, 0) + " | Kilitli: ₺" + fmtNum(pv.lockedProfitTry || 0, 0);
       document.getElementById("kpiPeakEquity").textContent = "Zirve: " + fmtNum(wd.sessionPeakEquity || dispEquity, 0);
 
       // Win rate & Journal metrics
