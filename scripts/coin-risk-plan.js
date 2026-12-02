@@ -57,7 +57,7 @@ async function main() {
     dailyLossPct: CoinRiskPlanner.DAILY_LOSS_PCT,
     seed: CoinRiskPlanner.SEED,
     mcPaths,
-    note: "Stops are capped so they sit before the isolated liquidation price at the stated maintenance margin. Gross daily losses of 3% halt new entries until the next UTC day.",
+    note: "Automatic buys are on only for coins whose fixed exit made money on the saved real 3m history (trade=true). Stops are capped so they sit before the isolated liquidation price at the stated maintenance margin. Gross daily losses of 3% halt new entries until the next UTC day.",
     coins,
   };
   fs.writeFileSync(outFile, JSON.stringify(doc));

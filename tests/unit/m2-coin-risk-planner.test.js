@@ -3,6 +3,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const zlib = require("zlib");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 
 const { CoinRiskPlanner } = require("../../src/services/coin-risk-planner");
 const { USDT_PAIRS, TRY_PAIRS } = require("../../src/services/trader-service");
@@ -206,13 +209,15 @@ describe("CoinRiskPlanner risk limits", () => {
     assert.equal(lost.trade, false);
   });
 
-  it("ships automatic buys on, at 1x, with the less-losing 0.85/1.35 stop and target", () => {
+  it("ships automatic buys off because every coin lost on real klines, keeping the 1x 0.85/1.35 exit", () => {
     const symbols = USDT_PAIRS.concat(TRY_PAIRS);
     assert.equal(symbols.length, 10);
     for (const symbol of symbols) {
       const coin = shippedPlans.coins[symbol];
       assert.ok(coin, symbol);
-      assert.equal(coin.trade, true);
+      assert.equal(coin.trade, false);
+      assert.equal(coin.reason, "real_klines_net_loss");
+      assert.ok(coin.fixedReplay.netPnlPct <= 0);
       assert.equal(coin.strategyMode, "auto");
       assert.equal(coin.leverage, 1);
       assert.equal(coin.marginFraction, 0.5);
@@ -225,6 +230,20 @@ describe("CoinRiskPlanner risk limits", () => {
       assert.ok(coin.fixedReplay.netPnlPct > coin.baseline.auto.netPnlPct);
       assert.ok(coin.baseline.agresif.netPnlPct < coin.baseline.auto.netPnlPct);
     }
+  });
+
+  it("does not enable automatic buys for a coin that does not make money on real klines", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plan-"));
+    CoinRiskPlanner.writeCache(dir, "DOGETRY", "spot", flatBars(400, 5, 1000));
+    const plan = await CoinRiskPlanner.prepareSymbol("DOGETRY", {
+      market: "spot",
+      cacheDir: dir,
+      mcPaths: 0,
+      signalFn: () => true,
+      grid: { leverages: [1], stopLossPcts: [0.85], takeProfitPcts: [1.35], marginFractions: [0.5], modes: ["auto"] },
+    });
+    assert.equal(plan.trade, false);
+    assert.equal(plan.reason, "real_klines_net_loss");
   });
 
   it("reads public klines and zip files without credentials", async () => {

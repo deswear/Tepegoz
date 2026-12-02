@@ -4613,7 +4613,8 @@ function createTraderService({
           if (Object.keys(state.positions).length >= 1) break;
           if (!tickOpts.ignoreCooldown && state.cooldowns[sym] && Date.now() < state.cooldowns[sym]) continue;
           const risk = appliedRisk(sym);
-          if (!risk.trade) continue;
+          // Paper mode keeps simulating; only real-money automatic buys need a profitable plan.
+          if (!risk.trade && !isPaperMode()) continue;
           if (risk.market !== "futures" && state.quoteAsset === "USDT" && sym !== (state.focusSymbol || "SOLUSDT")) continue;
 
           const symQuote = sym.endsWith("TRY") ? "TRY" : "USDT";
