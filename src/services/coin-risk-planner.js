@@ -728,6 +728,8 @@ class CoinRiskPlanner {
     const fixedNet = fixedReplay && fixedReplay.ok ? fixedReplay.netPnlPct : null;
     const autoLessBad = Number.isFinite(autoNet) && Number.isFinite(fixedNet) && autoNet > fixedNet;
     const exitMode = autoLessBad ? "auto" : "fixed";
+    // Automatic buys only for coins whose adopted exit made money on the saved real klines.
+    const profitable = Number.isFinite(fixedNet) && fixedNet > 0;
     const adoptedStop = CoinRiskPlanner.planProtectiveStop(100, 1, fixedStop);
     return {
       symbol,
@@ -735,8 +737,10 @@ class CoinRiskPlanner {
       bars: bars.length,
       from: new Date(bars[0][0]).toISOString(),
       to: new Date(bars[bars.length - 1][0]).toISOString(),
-      trade: true,
-      reason: autoLessBad ? "auto_default_less_loss_than_fixed" : "fixed_stop_less_loss_than_auto",
+      trade: profitable,
+      reason: !profitable
+        ? "real_klines_net_loss"
+        : autoLessBad ? "auto_default_less_loss_than_fixed" : "fixed_stop_less_loss_than_auto",
       exitMode,
       strategyMode: "auto",
       leverage: 1,
