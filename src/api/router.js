@@ -327,6 +327,11 @@ function createRouter(deps) {
   const desktopCsp = buildHtmlCsp(desktopApp.DESKTOP_APP_HTML);
   let cachedIndexBuf = null;
   let cachedIndexCsp = null;
+  // Phone bridge for the mobile PWA: in-memory only, lost on restart by design.
+  const phoneDevices = new Map();
+  const phoneCommands = [];
+  let sharedClipboard = null;
+  const DEVICE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
   const routes = {
     "/": {
@@ -663,6 +668,57 @@ function createRouter(deps) {
         }
         const report = await swarmAutopilot.runSwarmTick(body);
         sendJson(res, 200, report);
+      },
+    },
+    "/api/devices": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, { ok: true, devices: [...phoneDevices.values()] });
+      },
+    },
+    "/api/devices/heartbeat": {
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
+        if (!DEVICE_ID_RE.test(deviceId)) throw new HttpError(400, "Gecersiz cihaz kimligi.");
+        if (!phoneDevices.has(deviceId) && phoneDevices.size >= 20) throw new HttpError(429, "Cok fazla cihaz.");
+        const pct = Number(body.batteryPct);
+        phoneDevices.set(deviceId, {
+          deviceId,
+          name: String(body.name || "Telefon").slice(0, 60),
+          platform: body.platform === "ios" ? "ios" : "android",
+          batteryPct: Number.isFinite(pct) && pct >= 0 && pct <= 100 ? Math.round(pct) : null,
+          charging: typeof body.charging === "boolean" ? body.charging : null,
+          appVersion: String(body.appVersion || "").slice(0, 20),
+          lastSeen: new Date().toISOString(),
+        });
+        const commands = [];
+        for (let i = phoneCommands.length - 1; i >= 0; i--) {
+          const c = phoneCommands[i];
+          if (!c.deviceId || c.deviceId === deviceId) {
+            commands.unshift(c);
+            phoneCommands.splice(i, 1);
+          }
+        }
+        sendJson(res, 200, { ok: true, commands, sharedClipboard });
+      },
+    },
+    "/api/devices/ack": {
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        sendJson(res, 200, { ok: true, id: String(body.id || "").slice(0, 64) });
+      },
+    },
+    "/api/devices/clipboard": {
+      POST: async (req, res) => {
+        const body = await readJsonBody(req);
+        const text = typeof body.text === "string" ? body.text.trim().slice(0, 4000) : "";
+        if (!text) throw new HttpError(400, "Bos pano metni.");
+        const source = body.source === "pc" ? "pc" : "phone";
+        sharedClipboard = { text, source, at: new Date().toISOString() };
+        if (body.saveNote && notesService && typeof notesService.addNote === "function") {
+          await notesService.addNote(text, "Telefon");
+        }
+        sendJson(res, 200, { ok: true, sharedClipboard });
       },
     },
     "/api/trader": {
