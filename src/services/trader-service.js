@@ -1479,9 +1479,13 @@ function simulateStrategyOnKlines(klines, mode = "enhanced", options = {}) {
   const rawStrategyMode = options.strategyMode || options.mode || "auto";
   const strategyMode = VALID_STRATEGY_MODES.includes(rawStrategyMode) ? rawStrategyMode : "auto";
   const isAgresif = strategyMode === "agresif";
-  const feeRate = Number.isFinite(Number(options.feePct)) && Number(options.feePct) >= 0
+  // Slippage is charged per side like a fee: buys fill higher, sells lower.
+  const slipRate = Number.isFinite(Number(options.slippageBps)) && Number(options.slippageBps) > 0
+    ? Number(options.slippageBps) / 10000
+    : 0;
+  const feeRate = (Number.isFinite(Number(options.feePct)) && Number(options.feePct) >= 0
     ? Number(options.feePct) / 100
-    : TRADE_FEE;
+    : TRADE_FEE) + slipRate;
   const takeProfitPct = Number(options.takeProfitPct) || 1.35;
   const stopLossPct = Number(options.stopLossPct) || 0.85;
   const warmup = Math.min(24, Math.max(15, Math.floor(klines.length * 0.2)));
