@@ -36,6 +36,14 @@ notepad .env        # risk sınırlarını ve anahtarları SİZ doldurun
 ```
 `--once` tek bir döngü çalıştırır ve çıkar.
 
+### Strateji sürümleri
+- `TFB_STRATEGY=v1` (varsayılan): dondurulmuş Donchian stratejisi. Canlı kapısı kapalı (bkz. RAPOR.md).
+- `TFB_STRATEGY=v2`: EMA-400h trend filtreli aday. Canlıya açılması için 2026-12-01 sonrası en az 6 aylık veriyle tek seferlik ileri test gerekir (bkz. RESEARCH.md). O zamana kadar paper modunda çalıştırın.
+```powershell
+.\.venv\Scripts\python.exe -m tfbot variants       # fikirlerin walk-forward karşılaştırması
+.\.venv\Scripts\python.exe -m tfbot forward-eval   # v2 ileri testi (2027-06-01'den önce reddedilir)
+```
+
 Live modun başlaması için hepsinin aynı anda sağlanması gerekir:
 1. `.env` içinde `LIVE_TRADING_ENABLED=true`.
 2. Komutta açıkça `--mode live` (`TFB_MODE=live` ortam değişkeni tek başına yetmez).
@@ -63,7 +71,7 @@ Botu durdurmak için `Ctrl+C` kullanın. Borsadaki stop emri yerinde kalır.
 
 ## Güvenlik davranışı
 - **Emir kimliği:** Her emre benzersiz `newClientOrderId` / `clientAlgoId` verilir. Biçim `tfb<mod>-<tür>-<oturum>-<sıra>`. Kimlik emirden önce diske yazılır.
-- **Zaman aşımı:** Zaman aşımı veya belirsiz durumda emir tekrar gönderilmez; önce kimlikle borsada sorgulanır. Emir hiç oluşmamışsa yalnızca aynı kimlikle bir kez yeniden gönderilir. Durum hâlâ belirsizse yeni giriş yapılmaz.
+- **Zaman aşımı:** Zaman aşımı veya belirsiz durumda emir önce kimlikle borsada sorgulanır. Binance kimliği yalnızca açık emirler arasında benzersiz tuttuğu için giriş emirleri **asla** otomatik yeniden gönderilmez: sinyal bırakılır, geç görünen bir dolum botun emri olarak sahiplenilip hemen stop konur. Yalnızca pozisyonu büyütemeyen emirler (reduceOnly kapanış, closePosition stop) aynı kimlikle bir kez yeniden gönderilir. Durum belirsizken yeni giriş yapılmaz.
 - **Giriş ve kısmi dolum:** Giriş, LIMIT IOC emriyle yapılır (en fazla %0,1 sapma). Kısmi dolumda gerçekleşen miktar izlenir, kalan emir iptal edilir.
 - **Koruyucu stop:** Stop, Algo Order API'si üzerinden borsaya gönderilir (`STOP_MARKET`, `closePosition`, `MARK_PRICE`) ve listede görünüp görünmediği kontrol edilir. Kurulamazsa sırasıyla:
   1. kritik uyarı verilir,

@@ -62,17 +62,26 @@ class PaperExchange(SimExchange):
         self.set_price(self.public.mark_price(self.symbol))
 
 
+def strategy_version() -> str:
+    v = os.environ.get("TFB_STRATEGY", "v1").strip().lower()
+    if v not in ("v1", "v2"):
+        raise SystemExit("TFB_STRATEGY must be v1 or v2")
+    return v
+
+
 def frozen_params(s) -> StrategyParams:
-    path = os.path.join(s.artifacts_dir, "frozen.json")
-    with open(path, encoding="utf-8") as fh:
+    name = "candidate_v2.json" if strategy_version() == "v2" else "frozen.json"
+    with open(os.path.join(s.artifacts_dir, name), encoding="utf-8") as fh:
         return StrategyParams(**json.load(fh)["params"])
 
 
 def build_engine(s, ex):
+    from .variants import EMA_LEN_HOURS
     return Engine(ex, s.mode, s.symbol, s.interval, frozen_params(s), s.limits,
                   StateStore(s.state_dir, s.mode, s.symbol), research.COSTS.total_rate,
                   max_entry_slippage=s.max_entry_slippage, max_signal_delay_ms=s.max_signal_delay_ms,
-                  down_alert_after=s.down_alert_after, assumed_taker_fee=research.COSTS.taker_fee)
+                  down_alert_after=s.down_alert_after, assumed_taker_fee=research.COSTS.taker_fee,
+                  trend_ema=EMA_LEN_HOURS if strategy_version() == "v2" else None)
 
 
 def make_exchange(s):
@@ -100,7 +109,11 @@ def preflight(s, args) -> list[str]:
             errs.append("live mode must be selected explicitly with --mode live")
         if not s.live_trading_enabled:
             errs.append("LIVE_TRADING_ENABLED is not true")
-        ok, reasons, _ = research.live_gate(s.artifacts_dir, s.symbol, s.interval)
+        if strategy_version() == "v2":
+            from .variants import candidate_gate
+            ok, reasons, _ = candidate_gate(s.artifacts_dir, s.symbol, s.interval)
+        else:
+            ok, reasons, _ = research.live_gate(s.artifacts_dir, s.symbol, s.interval)
         if not ok:
             errs.extend("research gate: " + r for r in reasons)
     return errs
@@ -225,23 +238,42 @@ def cmd_drill(s, args):
     return 0 if result["PASS"] else 1
 
 
+def cmd_variants(s, args):
+    from . import variants
+    out = variants.run(args.cache, os.path.join(s.artifacts_dir, "variants_wf.json"))
+    for n, r in out["results"].items():
+        m = r["wf_oos"]
+        print(f"{n:22s} trades={m['trades']} net={m['net_return_pct']}% PF={m['profit_factor']} "
+              f"DD={m['max_drawdown_pct']}% 2x-cost net={r['wf_oos_2x_cost']['net_return_pct']}% candidate={r['candidate']}")
+    return 0
+
+
+def cmd_forward(s, args):
+    from . import variants
+    import datetime as dt
+    end = args.data_end or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-01")
+    print(json.dumps(variants.forward_eval(args.cache, s.artifacts_dir, end), indent=2))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="tfbot")
     ap.add_argument("command", choices=["backtest", "check", "run", "halt-entries", "resume-entries",
-                                        "close-all", "status", "testnet-drill"])
+                                        "close-all", "status", "testnet-drill", "variants", "forward-eval"])
     ap.add_argument("--mode", choices=["paper", "testnet", "live"], default=None)
     ap.add_argument("--once", action="store_true", help="run a single cycle")
     ap.add_argument("--now", action="store_true", help="close-all: execute immediately from this process")
     ap.add_argument("--yes", action="store_true")
     ap.add_argument("--cache", default="data_cache")
     ap.add_argument("--env-file", default=".env")
+    ap.add_argument("--data-end", default=None, help="forward-eval: first day after the last full month (YYYY-MM-01)")
     args = ap.parse_args(argv)
     load_dotenv(args.env_file)
-    mode = "backtest" if args.command == "backtest" else (args.mode or ("paper" if os.environ.get("TFB_MODE", "paper") == "live" else None))
+    mode = "backtest" if args.command in ("backtest", "variants", "forward-eval") else (args.mode or ("paper" if os.environ.get("TFB_MODE", "paper") == "live" else None))
     s = from_env(mode)
     setup_logging(s)
     return {"backtest": cmd_backtest, "check": cmd_check, "run": cmd_run, "status": cmd_status,
-            "testnet-drill": cmd_drill,
+            "testnet-drill": cmd_drill, "variants": cmd_variants, "forward-eval": cmd_forward,
             "halt-entries": lambda s, a: cmd_control(s, a, "halt_entries"),
             "resume-entries": lambda s, a: cmd_control(s, a, "resume_entries"),
             "close-all": lambda s, a: cmd_control(s, a, "close_all")}[args.command](s, args)

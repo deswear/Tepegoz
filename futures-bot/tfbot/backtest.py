@@ -103,9 +103,9 @@ def compute_metrics(trades, curve, start_equity, skipped=0) -> dict:
 def run_backtest(bars: list[Bar], funding: list[tuple[int, float]], params: StrategyParams,
                  costs: CostModel, limits: RiskLimits, filters: SymbolFilters,
                  start_time: int, end_time: int, start_equity: float,
-                 take_profit_r: Optional[float] = None) -> Result:
+                 take_profit_r: Optional[float] = None, strategy=None) -> Result:
     """Trade only bars with start_time <= open_time < end_time; earlier bars are warm-up."""
-    strat = DonchianStrategy(params)
+    strat = strategy or DonchianStrategy(params)
     H = [b.high for b in bars]
     L = [b.low for b in bars]
     C = [b.close for b in bars]

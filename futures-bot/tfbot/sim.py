@@ -44,6 +44,8 @@ class SimExchange:
         self.leave_open = False           # entry order stays NEW/PARTIALLY_FILLED (not IOC-expired)
         self.algo_reject = False
         self.algo_vanish = False          # accepted, but never shows up as open
+        self.stop_expire_on_trigger = False  # trigger fires but the order expires (margin re-check)
+        self.hidden_orders: set = set()   # accepted orders not yet visible to queries
         self.foreign_orders: list[dict] = []
         self.calls: list[str] = []
 
@@ -106,7 +108,9 @@ class SimExchange:
                 continue
             trig = float(a["triggerPrice"])
             hit = (self.price <= trig) if a["side"] == "SELL" else (self.price >= trig)
-            if hit and self.pos_amt:
+            if hit and self.pos_amt and self.stop_expire_on_trigger:
+                a["algoStatus"] = "EXPIRED"
+            elif hit and self.pos_amt:
                 px = self.price * (1 - self.slip if a["side"] == "SELL" else 1 + self.slip)
                 o = {"orderId": next(self._ids)}
                 self._fill(a["side"], abs(self.pos_amt), px, True, o)
@@ -229,7 +233,7 @@ class SimExchange:
 
     def query_order(self, symbol, client_id):
         self._gate("query_order")
-        if client_id not in self.orders:
+        if client_id not in self.orders or client_id in self.hidden_orders:
             raise NotFound("Order does not exist.", -2013, 400)
         return dict(self.orders[client_id])
 

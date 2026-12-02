@@ -114,16 +114,26 @@ def test_timeout_after_execution_does_not_duplicate(tmp_path):
     assert "ORDER_STATUS_UNKNOWN" in [e["event"] for e in w.journal()]
 
 
-def test_timeout_before_execution_resends_same_client_id_once(tmp_path):
+def test_timeout_before_execution_entry_abandoned_not_resent(tmp_path):
     w = breakout_world(tmp_path)
     w.ex.fail_next["new_order"] = ["unknown_before"]
+    st = w.eng.step()
+    assert not [o for o in w.ex.orders.values() if not o["reduceOnly"]]
+    assert w.ex.pos_amt == 0 and st["blocked"]
+    w.clock.t += 61_000
     w.eng.step()
-    entries = [o for o in w.ex.orders.values() if not o["reduceOnly"]]
-    assert len(entries) == 1
-    ev = [e["event"] for e in w.journal()]
-    assert "ORDER_NOT_FOUND_RESEND" in ev
-    sends = [e for e in w.journal() if e["event"] == "ORDER_SEND"]
-    assert entries[0]["clientOrderId"] == sends[0]["cid"]
+    assert w.eng.st["pending"] is None and w.ex.pos_amt == 0      # signal abandoned, not chased
+
+
+def test_timeout_before_execution_close_is_resent_with_same_id(tmp_path):
+    w = breakout_world(tmp_path)
+    w.eng.step()
+    w.ex.fail_next["new_order"] = ["unknown_before"]
+    w.eng.store.write_control({"close_all": True})
+    w.eng.step()
+    closes = [o for o in w.ex.orders.values() if o["reduceOnly"]]
+    assert len(closes) == 1 and w.ex.pos_amt == 0
+    assert "ORDER_NOT_FOUND_RESEND" in [e["event"] for e in w.journal()]
 
 
 def test_unknown_status_and_query_outage_blocks_new_entries(tmp_path):
@@ -419,3 +429,75 @@ def test_first_start_does_not_trade_an_already_closed_bar(tmp_path):
     w.eng.st["last_bar"] = 0
     w.eng.step()
     assert w.ex.pos_amt == 0 and "WARM_START" in [e["event"] for e in w.journal()]
+
+
+def test_entry_not_resent_when_invisible_after_timeout(tmp_path):
+    """clientOrderId is unique only among OPEN orders -> never blindly resend an entry."""
+    w = breakout_world(tmp_path)
+    w.ex.fail_next["new_order"] = ["unknown_after"]
+    orig_new = w.ex.new_order
+
+    def new_and_hide(**p):
+        try:
+            return orig_new(**p)
+        finally:
+            w.ex.hidden_orders.add(p["newClientOrderId"])
+    w.ex.new_order = new_and_hide
+    st = w.eng.step()
+    assert len([o for o in w.ex.orders.values() if not o["reduceOnly"]]) == 1   # no second entry
+    assert w.eng.st["pending"] and st["blocked"]
+    assert "ORDER_NOT_FOUND_RESEND" not in [e["event"] for e in w.journal()]
+
+
+def test_late_visible_fill_is_adopted_and_protected(tmp_path):
+    w = breakout_world(tmp_path)
+    w.ex.fail_next["new_order"] = ["unknown_after"]
+    orig_new = w.ex.new_order
+
+    def new_and_hide(**p):
+        try:
+            return orig_new(**p)
+        finally:
+            w.ex.hidden_orders.add(p["newClientOrderId"])
+    w.ex.new_order = new_and_hide
+    w.eng.step()
+    w.clock.t += 61_000                      # grace period over -> pending dropped
+    w.eng.step()
+    assert w.eng.st["pending"] is None and w.eng.st.get("dropped")
+    w.ex.hidden_orders.clear()               # the exchange finally shows the filled order
+    w.eng.step()
+    assert w.eng.st["position"] and w.eng.st["position"]["qty"] == pytest.approx(w.ex.pos_amt)
+    assert len(w.ex.open_algo_orders()) == 1
+
+
+def test_stop_expired_on_trigger_leads_to_close(tmp_path):
+    """Binance re-checks margin when a conditional order triggers; it can EXPIRE instead of filling."""
+    w = breakout_world(tmp_path)
+    w.eng.step()
+    w.ex.stop_expire_on_trigger = True
+    stop = float(w.ex.open_algo_orders()[0]["triggerPrice"])
+    w.ex.set_price(stop - 50)
+    assert w.ex.pos_amt > 0 and not w.ex.open_algo_orders()
+    w.eng.step()                             # re-placing the stop would trigger immediately -> close flow
+    assert w.ex.pos_amt == 0 and w.eng.st["entries_halted"]
+
+
+def test_v2_trend_filter_blocks_breakout_against_ema(tmp_path):
+    # long uptrend then a downside breakout: EMA trend filter must block the short entry
+    rows = series(0, [40_000 + 30 * i for i in range(600)] + [57_000.0] * 30 + [56_000.0])
+    w = World(tmp_path, rows)
+    w.eng.trend_ema = 400
+    w.eng.step()
+    assert w.ex.pos_amt == 0
+    sig = [e for e in w.journal() if e["event"] == "SIGNAL"][-1]
+    assert "EMA" in sig["reason"]
+    w2 = World(tmp_path / "b", series(0, [40_000 + 30 * i for i in range(600)] + [57_000.0] * 30 + [56_000.0]))
+    w2.eng.step()                                   # v1 takes the short
+    assert w2.ex.pos_amt < 0
+
+
+def test_live_v2_blocked_until_forward_test(monkeypatch, tmp_path, capsys):
+    _env(monkeypatch, tmp_path, TFB_STRATEGY="v2", LIVE_TRADING_ENABLED="true",
+         BINANCE_LIVE_API_KEY="k" * 64, BINANCE_LIVE_API_SECRET="s" * 64, **LIMIT_ENV)
+    assert cli_main(["run", "--mode", "live", "--env-file", "none"]) == 2
+    assert "forward test not done" in capsys.readouterr().out

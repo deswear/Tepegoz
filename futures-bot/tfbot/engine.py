@@ -88,11 +88,14 @@ class Engine:
                  max_entry_slippage: float = 0.001, max_signal_delay_ms: int = 300_000,
                  down_alert_after: int = 3, clock: Callable[[], int] = lambda: int(time.time() * 1000),
                  sleep: Callable[[float], None] = time.sleep, query_retries: int = 3,
-                 assumed_taker_fee: float = 0.0005, require_isolated: bool = True):
+                 assumed_taker_fee: float = 0.0005, require_isolated: bool = True,
+                 trend_ema: Optional[int] = None):
         self.ex, self.mode, self.symbol, self.interval = ex, mode, symbol, interval
         self.ims = INTERVAL_MS[interval]
         self.strategy = DonchianStrategy(params)
         self.params = params
+        self.trend_ema = trend_ema            # v2 candidate: EMA trend filter on entries
+        self.kline_limit = 1500 if trend_ema else 1000
         self.limits = limits
         self.store = store
         self.cost_rate = cost_rate
@@ -146,8 +149,14 @@ class Engine:
         self.sleep(min(0.5 * 2 ** attempt, 5.0))
 
     # -- idempotent submission --------------------------------------------------
-    def _submit(self, place: Callable[[], dict], query: Callable[[], dict]) -> dict:
-        """Place once; on unknown status query by client id before any resend (same id)."""
+    def _submit(self, place: Callable[[], dict], query: Callable[[], dict], resend: bool = True) -> dict:
+        """Place once; on unknown status query by client id before any resend (same id).
+
+        Binance only rejects a duplicate client id while the first order is still OPEN, so an
+        order that already filled could be executed twice by a resend. Entries therefore never
+        resend (resend=False): the signal is abandoned and reconciled later. reduceOnly closes
+        and closePosition stops may resend because they cannot increase the position.
+        """
         try:
             return place()
         except UnknownStatus as e:
@@ -166,6 +175,8 @@ class Engine:
                 all_not_found = False
         if not all_not_found:
             raise UnknownStatus("order status still unknown after queries")
+        if not resend:
+            raise UnknownStatus("order not visible after timeout; not resending (could duplicate)")
         self.journal("ORDER_NOT_FOUND_RESEND")
         try:
             return place()          # same client id: the exchange rejects a duplicate
@@ -216,7 +227,7 @@ class Engine:
             problems = self.ownership_problems(self.ex.positions(), self.ex.open_orders(), self.ex.open_algo_orders())
             for p in problems:
                 r.fail(p)
-            kl = self.ex.klines(self.symbol, self.interval, 1000)
+            kl = self.ex.klines(self.symbol, self.interval, self.kline_limit)
             fresh, why = self._fresh(kl, st)
             r.info["data_fresh"] = fresh
             if not fresh:
@@ -289,7 +300,8 @@ class Engine:
         if reduce_only:
             p["reduceOnly"] = "true"
         self.journal("ORDER_SEND", cid=cid, kind=kind, params=p)
-        o = self._submit(lambda: self.ex.new_order(**p), lambda: self.ex.query_order(self.symbol, cid))
+        o = self._submit(lambda: self.ex.new_order(**p), lambda: self.ex.query_order(self.symbol, cid),
+                         resend=reduce_only)
         self.journal("ORDER_ACK", cid=cid, status=o.get("status"), executedQty=o.get("executedQty"),
                      avgPrice=o.get("avgPrice"))
         return o
@@ -416,6 +428,9 @@ class Engine:
                 self.blocked.append("pending order not yet visible")
                 return False
             self.journal("PENDING_NEVER_REACHED_EXCHANGE", cid=pend["cid"])
+            if pend["kind"] == "E":   # remember it: a very late fill must still be recognised as ours
+                self.st.setdefault("dropped", []).append(pend)
+                self.st["dropped"] = self.st["dropped"][-20:]
             self.st["pending"] = None
             self.save()
             return True
@@ -427,8 +442,24 @@ class Engine:
         self._apply_resolved(pend, o)
         return True
 
+    def _adopt_late_fill(self) -> None:
+        for pend in list(self.st.get("dropped", [])):
+            try:
+                o = self.ex.query_order(self.symbol, pend["cid"])
+            except NotFound:
+                continue
+            if float(o.get("executedQty", 0) or 0) > 0:
+                self.alert("WARNING", f"late fill of abandoned entry {pend['cid']} adopted; placing stop")
+                self.st["dropped"].remove(pend)
+                if o.get("status") not in TERMINAL:
+                    o = self._settle_order(pend["cid"], o)
+                self._apply_resolved(pend, o)
+                return
+
     def reconcile(self, positions, orders, algos) -> None:
         amt = self._exchange_amt(positions)
+        if amt and not self.st["position"] and self.st.get("dropped"):
+            self._adopt_late_fill()
         p = self.st["position"]
         if p and not amt:
             # stopped out, liquidated or closed by our exit
@@ -522,7 +553,7 @@ class Engine:
             positions = self.ex.positions()
             orders = self.ex.open_orders()
             algos = self.ex.open_algo_orders()
-            kl = self.ex.klines(self.symbol, self.interval, 1000)
+            kl = self.ex.klines(self.symbol, self.interval, self.kline_limit)
         except ExchangeError as e:
             self.failures += 1
             if self.failures >= self.down_alert_after:
@@ -567,10 +598,17 @@ class Engine:
         H = [float(k[2]) for k in closed]
         L = [float(k[3]) for k in closed]
         C = [float(k[4]) for k in closed]
-        atr = self.strategy.precompute(H, L, C)
+        strat = self.strategy
+        if self.trend_ema:
+            from .data import Bar
+            from .variants import FilteredDonchian
+            bars = [Bar(int(k[0]), float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5]), int(k[6]))
+                    for k in closed]
+            strat = FilteredDonchian(self.params, bars, [], trend_ema=self.trend_ema)
+        atr = strat.precompute(H, L, C)
         t = len(closed) - 1
         p = self.st["position"]
-        sig = self.strategy.decide(H, L, C, t, p["side"] if p else 0, atr[t])
+        sig = strat.decide(H, L, C, t, p["side"] if p else 0, atr[t])
         self.st["last_bar"] = int(last[0])
         late = server_time - int(last[6]) > self.max_delay
         self.journal("SIGNAL", bar_open=int(last[0]), close=C[t], action=sig.action, side=sig.side,
