@@ -186,3 +186,44 @@ Karar: Bu sürüme sosyal medya veya haber sinyali eklenmedi. Gerekçeler:
 - **VIP0 komisyonu doğrulanmadı.** Ücret sayfası okunamadı; %0,05 taker varsayıldı. Bot canlıda `commissionRate` ile kontrol ediyor ve varsayımdan yüksekse canlıyı reddediyor.
 - **Çoklu deneme etkisi:** v1 için 6, fikirler için 4 × 6 deneme yapıldı. Adayın üstünlüğü kısmen şans olabilir (Deflated Sharpe uyarısı); ileri test bu yüzden zorunlu.
 - **Canlıda EMA farkı:** v2 canlıda EMA'yı son 1.500 mumdan hesaplıyor, backtest ise 2020'den itibaren. Başlangıç değerinin kalan etkisi (1-2/401)^1500 ≈ %0,06; küçük ama sıfır değil.
+
+## Sonraki iş: order-flow-screener entegrasyonu (planlandı, henüz uygulanmadı)
+**İnceleme tarihi:** 2026-12-02. Depo ve MCP yalnızca okundu; hiçbir şey kurulmadı ya da çalıştırılmadı.
+
+### Proje hakkında bilinenler
+- **Depo:** [zadescoxp/order-flow-screener](https://github.com/zadescoxp/order-flow-screener)
+  - Apache-2.0 lisanslı; TypeScript ile yazılmış Next.js uygulaması, sürüm 2.7.0.
+  - Son commit 2026-12-02; 342 yıldız.
+  - Jest testleri var. CI görülmedi.
+  - 6 açık issue var; hiçbiri veri doğruluğu, geçmiş veri doldurma veya bağlantı kopması hakkında değil.
+- **Ne yapıyor:**
+  - Tarayıcıda çalışıyor; 10 borsanın herkese açık akışını okuyor.
+  - Hesapladıkları: footprint, CVD (spot/perp), defter dengesizliği, absorpsiyon/iceberg sezgileri, likidasyon akışı. Likidasyon ısı haritası gözlem değil, modelle tahmin ediliyor.
+  - Forex için gerçek L2 yok; fiyat kotasyonu vekil olarak kullanılıyor.
+- **Geçmiş veri:**
+  - Herkese açık, zaman damgalı bir geçmiş API'si yok.
+  - Tarayıcı kaydı en fazla 2 saat tutuyor.
+  - MCP geçmişi açıldığı andan itibaren biriktiriyor; en fazla 8 saat.
+  - Bu nedenle bu kaynakla geriye dönük test yapılamaz.
+- **MCP:** [order-flow-mcp](https://github.com/zadescoxp/order-flow-mcp), 17 araç. Yerelde `npx -y github:...` ile çalışıyor.
+  - Bu komut her çalıştırmada depodaki güncel kodu indirip çalıştırıyor. Sürüm sabitlenmeden ve kod okunmadan kurulmamalı.
+  - MCP, Claude'un analiz aracıdır; botun emir yoluna bağlanmayacak.
+
+### Geçmiş veri için bulunan çözüm (doğrulandı)
+Binance'in resmî arşivi USDⓈ-M için günlük olarak şunları yayımlıyor. 2026-11-30 ve 2023-01-01 dosyaları denendi, HTTP 206 döndü.
+
+| Veri seti | İçerik | Kullanılabileceği yer |
+|---|---|---|
+| `aggTrades` | Tüm işlemler; alıcı/satıcı yönüyle | CVD, delta ve footprint geriye dönük birebir hesaplanabilir |
+| `bookDepth` | Belirli aralıklarla ±%1–5 fiyat bantlarındaki derinlik ve nominal | Kaba L2 dengesizliği. Tam defter değil. |
+| `metrics` | 5 dakikalık açık pozisyon, taker long/short oranı, top trader oranları | Pozisyon ve yön oranı göstergeleri |
+
+`bookTicker` dosyası bu tarih için yok (404). Tam derinlikli L2 geçmişi resmî arşivde yok.
+
+### Entegrasyon planı (sırayla, her adım ayrı onay ve test ile)
+1. **Kopyalama yerine kendi hesaplamamız:** Python'da kendi order-flow göstergelerimizi `aggTrades`, `bookDepth` ve `metrics` dosyalarından hesaplamak. Örnekler: kapanmış mumun delta'sı, 24 saatlik CVD eğimi, ±%1 derinlik dengesizliği. Kod kopyalamaya gerek yok; lisans uyumlu olsa da TypeScript.
+2. **Ön kayıtlı test:** v1/v2 ile aynı ön kayıtlı walk-forward protokolü kullanılacak. Göstergeler yalnızca **mevcut girişleri filtreleyebilecek**; kendi başına emir üretemeyecek.
+   - Not: `bookDepth` yalnızca 2023'ten itibaren olabilir; daha eski tarihlerin olup olmadığı denenmedi. Bu yüzden test dönemi kısa kalabilir.
+3. **Canlı veri kaydedici:** Canlıda aynı göstergeler Binance websocket akışlarından hesaplanacak. Her kayıtta `exchange_time` ve `received_at` ayrı tutulacak. Veri gecikirse filtre "bilinmiyor" sayılacak ve giriş yapılmayacak.
+4. **Paper deneyi:** Önce `TFB_STRATEGY=v3` gibi ayrı bir sürümle yalnızca paper modunda çalıştırılacak. Canlı kapı, v2'de olduğu gibi dondurma sonrası ileri teste bağlı olacak.
+5. **Ekip aracının rolü:** Tarayıcıdaki order-flow-screener ve MCP, insanın görsel kontrolü veya Claude ile analiz için kullanılabilir. Bot kararlarının veri kaynağı olmayacak.
