@@ -183,6 +183,21 @@ describe("M5: Mobile PWA Integrity, Swarm UI & Render Healthcheck", () => {
       assert.match(mobRes.headers["content-security-policy"], /script-src 'self' 'sha256-/);
       assert.match(mobRes.text, /id="swarmMobileCard"/);
 
+      const hb = await httpReq(port, "POST", "/api/devices/heartbeat", { deviceId: "pixel-1", name: "Pixel", batteryPct: 80 });
+      assert.equal(hb.status, 200);
+      assert.deepEqual(hb.json.commands, []);
+      const badHb = await httpReq(port, "POST", "/api/devices/heartbeat", { deviceId: "../etc" });
+      assert.equal(badHb.status, 400);
+      const clip = await httpReq(port, "POST", "/api/devices/clipboard", { text: "merhaba", source: "phone" });
+      assert.equal(clip.status, 200);
+      const hb2 = await httpReq(port, "POST", "/api/devices/heartbeat", { deviceId: "pixel-1" });
+      assert.equal(hb2.json.sharedClipboard.text, "merhaba");
+      const ack = await httpReq(port, "POST", "/api/devices/ack", { id: "c1", ok: true });
+      assert.equal(ack.status, 200);
+      const list = await httpReq(port, "GET", "/api/devices");
+      assert.equal(list.json.devices.length, 1);
+      assert.equal(list.json.devices[0].batteryPct, null);
+
       const cleanRes = automation.cleanTempFiles();
       assert.equal(cleanRes.ok, true);
       assert.equal(cleanRes.skipped, true);
