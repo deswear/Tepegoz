@@ -3328,6 +3328,48 @@ function createTraderService({
     return rule;
   }
 
+  async function getFuturesRules(symbol) {
+    const key = "fut:" + symbol;
+    if (rulesCache[key]) return rulesCache[key];
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    let info = null;
+    try {
+      const r = await fetch(FAPI_BASE + "/fapi/v1/exchangeInfo", { signal: ctrl.signal });
+      if (r.ok) info = await r.json();
+    } catch {
+      info = null;
+    } finally {
+      clearTimeout(t);
+    }
+    const s = info && Array.isArray(info.symbols) && info.symbols.find((x) => x.symbol === symbol);
+    if (!s) return null;
+    const filters = s.filters || [];
+    const lot = filters.find((f) => f.filterType === "LOT_SIZE");
+    const mktLot = filters.find((f) => f.filterType === "MARKET_LOT_SIZE");
+    const price = filters.find((f) => f.filterType === "PRICE_FILTER");
+    if (!price || !(Number(price.tickSize) > 0)) return null;
+    const rule = {
+      stepSize: (mktLot && Number(mktLot.stepSize) > 0) ? mktLot.stepSize : ((lot && lot.stepSize) || "1"),
+      minQty: Number((mktLot && mktLot.minQty) || (lot && lot.minQty) || 0),
+      tickSize: price.tickSize,
+    };
+    rulesCache[key] = rule;
+    return rule;
+  }
+
+  async function cancelFuturesStop(symbol, clientAlgoId) {
+    if (!clientAlgoId) return;
+    try {
+      await signedFetch("DELETE", "/fapi/v1/algoOrder", { clientAlgoId }, FAPI_BASE);
+    } catch (err) {
+      // -2011/-2013: stop already triggered, cancelled or never placed.
+      if (!(err && (err.code === -2011 || err.code === -2013))) {
+        console.warn("[RISK] stop iptali dogrulanamadi " + symbol + " " + ((err && err.code) || (err && err.name) || "hata"));
+      }
+    }
+  }
+
   async function refreshWallet() {
     if (isPaperMode()) {
       const fx = Number(wallet.usdtTryRate || 36.5);
@@ -3983,8 +4025,10 @@ function createTraderService({
     const snap = market[symbol];
     const price = snap && snap.price;
     if (!(price > 0)) return { ok: false, code: "price_unavailable", message: "Futures fiyat yok." };
-    const qtyStr = roundStepDown((margin * leverage) / price, rule.stepSize);
-    if (!(Number(qtyStr) > 0)) return { ok: false, code: "max_loss_per_trade", message: "Futures adet alt limitin altinda." };
+    const fut = await getFuturesRules(symbol);
+    if (!fut) return { ok: false, code: "futures_rules", message: symbol + " futures borsa kurallari alinamadi, emir yok." };
+    const qtyStr = roundStepDown((margin * leverage) / price, fut.stepSize);
+    if (!(Number(qtyStr) > 0) || Number(qtyStr) < fut.minQty) return { ok: false, code: "max_loss_per_trade", message: "Futures adet alt limitin altinda." };
     const slot = symbol + ":BUY";
     if (state.orderIntents[slot] && state.orderIntents[slot].status === "inflight") {
       return { ok: false, code: "order_inflight", message: "Ayni alim emri zaten yolda, ikinci emir yok." };
@@ -4008,21 +4052,26 @@ function createTraderService({
       if (!(execQty > 0) || !(avgPrice > 0)) throw new Error("Futures dolum yok.");
       const placed = CoinRiskPlanner.planProtectiveStop(avgPrice, leverage, stopPct);
       if (!placed.ok || !(placed.stopPrice < avgPrice)) throw new Error("Stop likidasyondan once degil.");
-      const stopQty = roundStepDown(execQty, rule.stepSize);
-      const stopId = CoinRiskPlanner.clientOrderId(symbol, "STOP", entryId);
+      const stopQty = roundStepDown(execQty, fut.stepSize);
+      const stopId = CoinRiskPlanner.clientOrderId(symbol, "STOP", entryId + ":" + Date.now());
       try {
-        await signedFetch("POST", "/fapi/v1/order", {
+        // Since 2025-12-09 conditional orders must use the Algo Order API (/fapi/v1/order returns -4120).
+        await signedFetch("POST", "/fapi/v1/algoOrder", {
+          algoType: "CONDITIONAL",
           symbol,
           side: "SELL",
           type: "STOP_MARKET",
           quantity: stopQty,
-          stopPrice: roundPriceUp(placed.stopPrice, rule.tickSize || "0.0001"),
+          triggerPrice: roundPriceUp(placed.stopPrice, fut.tickSize),
           reduceOnly: "true",
           workingType: "MARK_PRICE",
-          newClientOrderId: stopId,
+          clientAlgoId: stopId,
         }, FAPI_BASE);
+        const check = await signedFetch("GET", "/fapi/v1/algoOrder", { clientAlgoId: stopId }, FAPI_BASE);
+        if (!check || check.algoStatus !== "NEW") throw new Error("Stop borsada acik gorunmuyor.");
       } catch (stopErr) {
         console.error("[RISK] stop emri yok, pozisyon kapatiliyor", stopErr.message);
+        await cancelFuturesStop(symbol, stopId);
         await signedFetch("POST", "/fapi/v1/order", {
           symbol,
           side: "SELL",
@@ -4036,7 +4085,7 @@ function createTraderService({
         return { ok: false, code: "stop_failed", message: "Koruyucu stop konulamadi, pozisyon kapatildi." };
       }
       state.orderIntents[slot] = { status: "done", at: Date.now() };
-      return { ok: true, execQty, spentQuote: margin, avgPrice, placed, leverage };
+      return { ok: true, execQty, spentQuote: margin, avgPrice, placed, leverage, stopAlgoId: stopId };
     } catch (err) {
       if (err && err.code) state.orderIntents[slot] = { status: "rejected", at: Date.now(), code: err.code };
       console.error("[RISK] futures alim hatasi", err.message);
@@ -4059,6 +4108,7 @@ function createTraderService({
     let spentQuote;
     let avgPrice;
     let protective = null;
+    let stopAlgoId = null;
     const snap = snapMeta || market[symbol] || (await refreshSymbol(symbol));
     const risk = appliedRisk(symbol);
     const leverage = risk.leverage > 1 && (entryOpts.manual ? risk.trade : true) ? risk.leverage : 1;
@@ -4099,6 +4149,7 @@ function createTraderService({
       spentQuote = futures.spentQuote;
       avgPrice = futures.avgPrice;
       protective = futures.placed;
+      stopAlgoId = futures.stopAlgoId;
     } else {
       const slot = symbol + ":BUY";
       if (state.orderIntents[slot] && state.orderIntents[slot].status === "inflight") {
@@ -4149,6 +4200,7 @@ function createTraderService({
       leverage,
       margin: spentQuote,
       market: risk.market === "futures" && leverage > 1 ? "futures" : "spot",
+      stopAlgoId,
       grid: (snap && snap.grid) || null,
       openedAt: new Date().toISOString(),
       paper: isPaperMode()
@@ -4194,7 +4246,8 @@ function createTraderService({
     } else {
       await refreshWallet();
       if (pos.market === "futures") {
-        const qtyStr = roundStepDown(pos.qty, rule.stepSize);
+        const fut = await getFuturesRules(symbol);
+        const qtyStr = roundStepDown(pos.qty, (fut && fut.stepSize) || rule.stepSize);
         if (!(Number(qtyStr) > 0)) {
           return { ok: false, code: "reduce_only", message: symbol + " futures adedi satilamaz, cuzdan dokunulmadi." };
         }
@@ -4209,6 +4262,7 @@ function createTraderService({
         receivedQuote = Number(order.cumQuote || order.cummulativeQuoteQty || 0);
         execQty = Number(order.executedQty || Number(qtyStr));
         exitPrice = execQty > 0 && receivedQuote > 0 ? receivedQuote / execQty : ((market[symbol] && market[symbol].price) || pos.entryPrice);
+        await cancelFuturesStop(symbol, pos.stopAlgoId);
       } else {
       const balObj = (wallet.raw || []).find((b) => b.asset === rule.baseAsset);
       const freeBase = Number((balObj && balObj.free) || 0);

@@ -91,6 +91,7 @@ describe("trader execution risk guards", () => {
     process.env.BINANCE_API_SECRET = "unit-test-secret";
     const calls = [];
     let failStop = false;
+    const openAlgos = new Set();
     global.fetch = async (url, opts = {}) => {
       const u = String(url);
       calls.push({ url: u, method: opts.method || "GET" });
@@ -98,7 +99,14 @@ describe("trader execution risk guards", () => {
         assert.equal(opts.headers && opts.headers["X-MBX-APIKEY"], "unit-test-key");
       }
       const body = (obj) => ({ ok: true, status: 200, json: async () => obj, text: async () => JSON.stringify(obj) });
-      if (u.includes("/api/v3/exchangeInfo") || u.includes("/fapi/v1/exchangeInfo")) {
+      if (u.includes("/fapi/v1/exchangeInfo")) {
+        return body({ symbols: [{ symbol: "DOGEUSDT", filters: [
+          { filterType: "LOT_SIZE", stepSize: "1", minQty: "1" },
+          { filterType: "MARKET_LOT_SIZE", stepSize: "1", minQty: "1" },
+          { filterType: "PRICE_FILTER", tickSize: "0.00001" },
+        ] }] });
+      }
+      if (u.includes("/api/v3/exchangeInfo")) {
         return body({ symbols: [{ baseAsset: "DOGE", quoteAsset: "USDT", filters: [
           { filterType: "LOT_SIZE", stepSize: "1", minQty: "1" },
           { filterType: "PRICE_FILTER", tickSize: "0.0001" },
@@ -119,13 +127,31 @@ describe("trader execution risk guards", () => {
         return body({ leverage: 3, symbol: "DOGEUSDT" });
       }
       if (u.includes("/fapi/v1/order") && u.includes("STOP_MARKET")) {
-        const stop = Number(new URL(u).searchParams.get("stopPrice"));
+        return { ok: false, status: 400, json: async () => ({ code: -4120, msg: "Order type not supported for this endpoint." }), text: async () => "" };
+      }
+      if (u.includes("/fapi/v1/algoOrder") && opts.method === "POST") {
+        const q = new URL(u).searchParams;
+        const stop = Number(q.get("triggerPrice"));
         const liq = CoinRiskPlanner.liquidationPrice(0.1, 3);
         assert.ok(stop > liq, `stop ${stop} should be above liq ${liq}`);
-        assert.match(u, /reduceOnly=true/);
-        assert.match(u, /workingType=MARK_PRICE/);
+        assert.equal(q.get("algoType"), "CONDITIONAL");
+        assert.equal(q.get("type"), "STOP_MARKET");
+        assert.equal(q.get("reduceOnly"), "true");
+        assert.equal(q.get("workingType"), "MARK_PRICE");
+        assert.match(q.get("triggerPrice"), /^\d+\.\d{5}$/);
         if (failStop) return { ok: false, status: 400, json: async () => ({ code: -2021, msg: "stop rejected" }), text: async () => "" };
-        return body({ orderId: 2, status: "NEW" });
+        openAlgos.add(q.get("clientAlgoId"));
+        return body({ algoId: 2, clientAlgoId: q.get("clientAlgoId"), algoStatus: "NEW" });
+      }
+      if (u.includes("/fapi/v1/algoOrder") && opts.method === "GET") {
+        const id = new URL(u).searchParams.get("clientAlgoId");
+        if (!openAlgos.has(id)) return { ok: false, status: 400, json: async () => ({ code: -2013, msg: "Order does not exist." }), text: async () => "" };
+        return body({ clientAlgoId: id, algoStatus: "NEW" });
+      }
+      if (u.includes("/fapi/v1/algoOrder") && opts.method === "DELETE") {
+        const id = new URL(u).searchParams.get("clientAlgoId");
+        if (!openAlgos.delete(id)) return { ok: false, status: 400, json: async () => ({ code: -2011, msg: "Unknown order sent." }), text: async () => "" };
+        return body({ clientAlgoId: id, code: "200", msg: "success" });
       }
       if (u.includes("/fapi/v1/order") && u.includes("side=BUY")) {
         return body({ executedQty: "1000", cumQuote: "100", orderId: 1 });
@@ -144,7 +170,8 @@ describe("trader execution risk guards", () => {
     assert.equal(flattened.code, "stop_failed");
     assert.equal(trader.getStatus().positions.length, 0);
     const posts = calls.filter((c) => c.method === "POST" && c.url.includes("/fapi/v1/order"));
-    assert.ok(posts.some((c) => c.url.includes("STOP_MARKET")));
+    assert.equal(posts.some((c) => c.url.includes("STOP_MARKET")), false);
+    assert.ok(calls.some((c) => c.method === "POST" && c.url.includes("/fapi/v1/algoOrder")));
     assert.ok(posts.some((c) => c.url.includes("side=SELL") && c.url.includes("type=MARKET")));
 
     failStop = false;
@@ -155,11 +182,17 @@ describe("trader execution risk guards", () => {
     assert.equal(pos.leverage, 3);
     assert.equal(pos.market, "futures");
     assert.ok(pos.stopPrice > pos.liqPrice);
+    assert.ok(calls.some((c) => c.method === "GET" && c.url.includes("/fapi/v1/algoOrder")), "stop must be verified on the exchange");
+    assert.equal(openAlgos.size, 1);
     const entryPosts = calls.filter((c) => c.method === "POST" && c.url.includes("side=BUY")).length;
     const again = await trader.manualBuy("DOGEUSDT", 100);
     assert.equal(again.ok, false);
     const entryPostsAfter = calls.filter((c) => c.method === "POST" && c.url.includes("side=BUY")).length;
     assert.equal(entryPostsAfter, entryPosts);
+
+    const sold = await trader.manualSell("DOGEUSDT");
+    assert.equal(sold.ok, true, sold.message);
+    assert.equal(openAlgos.size, 0, "closing the position must cancel its exchange stop");
   });
 
   it("does not sell the whole wallet when the tracked quantity is empty", async () => {
