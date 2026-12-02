@@ -40,6 +40,7 @@ const { createStaticCache } = require("./src/api/static-cache");
 const { createSecurityGuard } = require("./src/api/security");
 const { createRouter } = require("./src/api/router");
 const { createTraderService } = require("./src/services/trader-service");
+const { createOrderFlowObserver } = require("./src/services/order-flow-observer");
 const { createAgentOps } = require("./src/services/agent-ops");
 const { createSwarmAutopilot } = require("./src/services/swarm-autopilot");
 
@@ -155,6 +156,7 @@ function createApp(options = {}) {
   let brainRef = null;
   let notesService = null;
   let traderService = null;
+  let orderFlowObserver = null;
   let securityGuard = null;
   let staticCache = null;
   let requestHandler = null;
@@ -443,6 +445,7 @@ function createApp(options = {}) {
       case "trader_optimize": return traderService ? await traderService.optimizeParameters(payload) : { ok: false, message: "Kapali." };
       case "trader_walk_forward": return traderService ? await traderService.runWalkForward(payload) : { ok: false, message: "Kapali." };
       case "trader_monte_carlo": return traderService ? await traderService.runMonteCarlo(payload) : { ok: false, message: "Kapali." };
+      case "trader_orderflow": return orderFlowObserver ? await orderFlowObserver.observe(payload.symbol || "BTCUSDT") : { ok: false, message: "Kapali." };
       case "trader_watchdog": return traderService ? await traderService.runWatchdog(payload) : { ok: false, message: "Kapali." };
       case "swarm_tick": return swarmAutopilot ? await swarmAutopilot.runSwarmTick(payload) : { ok: false, message: "Swarm hazir degil." };
       case "swarm_status": return swarmAutopilot ? swarmAutopilot.getSwarmStatus() : { ok: false, message: "Swarm hazir degil." };
@@ -863,6 +866,7 @@ function createApp(options = {}) {
       speechQueue,
       addAutopilotLog,
     });
+    orderFlowObserver = createOrderFlowObserver({ dataDir });
     agentOps = createAgentOps({ addAutopilotLog, eventBus });
     staticCache = createStaticCache(indexFile);
 
@@ -947,6 +951,10 @@ function createApp(options = {}) {
     }, 15000);
     const alarmTimer = setInterval(runAlarmTick, 5000);
     if (traderService) traderService.start();
+    // Opt-in recording for later testing; never feeds trading decisions.
+    if (orderFlowObserver && process.env.ARGUS_ORDERFLOW_RECORD && process.env.NODE_ENV !== "test") {
+      orderFlowObserver.startRecording(process.env.ARGUS_ORDERFLOW_RECORD.split(","), 60000);
+    }
     if (swarmAutopilot && autopilotEnabled && process.env.NODE_ENV !== "test") {
       swarmAutopilot.start();
     }
@@ -1026,6 +1034,7 @@ function createApp(options = {}) {
     recentlyTriggered.clear();
     if (swarmAutopilot) swarmAutopilot.stop();
     if (traderService) traderService.stop();
+    if (orderFlowObserver) orderFlowObserver.stopRecording();
 
     if (typeof eventBus.closeAllClients === "function") {
       eventBus.closeAllClients({ destroy: false });

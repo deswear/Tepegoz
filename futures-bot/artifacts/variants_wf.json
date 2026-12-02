@@ -1,0 +1,291 @@
+{
+  "protocol": "Ideas from the 2026-12-02 research survey, tested under the SAME data, costs, sizing\nand walk-forward protocol as the baseline (see RESEARCH.md).\n\nPre-registered before running (written into this file first):\n  * Only the development + walk-forward period (2020-01 .. 2025-06) is used to judge.\n    The v1 final-test window was already used once; it can NOT validate any new idea.\n  * Each idea gets the same 6-point grid and the same anchored walk-forward selection.\n  * Fixed idea constants (no tuning): EMA 400 h trend filter; funding block at 0.05 %/8h;\n    4h bars use 6/12/24-bar channels (= 24/48/96 hours, same as the 1h grid).\n  * Adoption as a CANDIDATE requires, on combined walk-forward OOS:\n      PF >= baseline PF + 0.10, net return > baseline, >= 50 trades, and net > 0 at 2x costs.\n    A candidate is never allowed live by this test: it needs a forward (post-freeze,\n    never-seen) paper test first, because the historical holdout is used up.\n",
+  "results": {
+    "baseline_1h": {
+      "wf_oos": {
+        "trades": 196,
+        "net_pnl": 3664.08,
+        "net_return_pct": 36.64,
+        "expectancy_per_trade": 21.31,
+        "expectancy_r": 0.224,
+        "profit_factor": 1.296,
+        "win_rate_pct": 19.9,
+        "max_drawdown_pct": 28.45,
+        "fees_paid": 1315.04,
+        "funding_paid": 447.35,
+        "skipped_signals": 0
+      },
+      "wf_oos_2x_cost": {
+        "trades": 197,
+        "net_pnl": 947.77,
+        "net_return_pct": 9.48,
+        "expectancy_per_trade": 8.42,
+        "expectancy_r": 0.091,
+        "profit_factor": 1.118,
+        "win_rate_pct": 18.8,
+        "max_drawdown_pct": 33.96,
+        "fees_paid": 2358.38,
+        "funding_paid": 394.55,
+        "skipped_signals": 0
+      },
+      "params_per_window": [
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        }
+      ],
+      "candidate": false
+    },
+    "trend_filter_ema400h": {
+      "wf_oos": {
+        "trades": 180,
+        "net_pnl": 5166.3,
+        "net_return_pct": 51.66,
+        "expectancy_per_trade": 29.5,
+        "expectancy_r": 0.305,
+        "profit_factor": 1.414,
+        "win_rate_pct": 20.6,
+        "max_drawdown_pct": 25.55,
+        "fees_paid": 1199.81,
+        "funding_paid": 477.94,
+        "skipped_signals": 0
+      },
+      "wf_oos_2x_cost": {
+        "trades": 180,
+        "net_pnl": 2305.15,
+        "net_return_pct": 23.05,
+        "expectancy_per_trade": 15.96,
+        "expectancy_r": 0.167,
+        "profit_factor": 1.227,
+        "win_rate_pct": 19.4,
+        "max_drawdown_pct": 30.29,
+        "fees_paid": 2145.08,
+        "funding_paid": 419.31,
+        "skipped_signals": 0
+      },
+      "params_per_window": [
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        }
+      ],
+      "candidate": true
+    },
+    "long_only": {
+      "wf_oos": {
+        "trades": 156,
+        "net_pnl": 3164.83,
+        "net_return_pct": 31.65,
+        "expectancy_per_trade": 27.96,
+        "expectancy_r": 0.279,
+        "profit_factor": 1.403,
+        "win_rate_pct": 20.5,
+        "max_drawdown_pct": 24.4,
+        "fees_paid": 1077.0,
+        "funding_paid": 527.69,
+        "skipped_signals": 0
+      },
+      "wf_oos_2x_cost": {
+        "trades": 156,
+        "net_pnl": 1220.62,
+        "net_return_pct": 12.21,
+        "expectancy_per_trade": 15.11,
+        "expectancy_r": 0.146,
+        "profit_factor": 1.22,
+        "win_rate_pct": 19.2,
+        "max_drawdown_pct": 29.62,
+        "fees_paid": 1908.67,
+        "funding_paid": 471.87,
+        "skipped_signals": 0
+      },
+      "params_per_window": [
+        {
+          "entry_len": 48,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 48,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 3.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 48,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        }
+      ],
+      "candidate": false
+    },
+    "funding_filter": {
+      "wf_oos": {
+        "trades": 195,
+        "net_pnl": 3788.99,
+        "net_return_pct": 37.89,
+        "expectancy_per_trade": 21.92,
+        "expectancy_r": 0.231,
+        "profit_factor": 1.305,
+        "win_rate_pct": 20.0,
+        "max_drawdown_pct": 27.8,
+        "fees_paid": 1310.16,
+        "funding_paid": 447.35,
+        "skipped_signals": 0
+      },
+      "wf_oos_2x_cost": {
+        "trades": 196,
+        "net_pnl": 1049.78,
+        "net_return_pct": 10.5,
+        "expectancy_per_trade": 8.95,
+        "expectancy_r": 0.096,
+        "profit_factor": 1.126,
+        "win_rate_pct": 18.9,
+        "max_drawdown_pct": 33.34,
+        "fees_paid": 2349.35,
+        "funding_paid": 394.55,
+        "skipped_signals": 0
+      },
+      "params_per_window": [
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        }
+      ],
+      "candidate": false
+    },
+    "timeframe_4h": {
+      "wf_oos": {
+        "trades": 205,
+        "net_pnl": 4039.66,
+        "net_return_pct": 40.4,
+        "expectancy_per_trade": 18.75,
+        "expectancy_r": 0.193,
+        "profit_factor": 1.38,
+        "win_rate_pct": 33.7,
+        "max_drawdown_pct": 15.46,
+        "fees_paid": 750.15,
+        "funding_paid": 225.82,
+        "skipped_signals": 0
+      },
+      "wf_oos_2x_cost": {
+        "trades": 205,
+        "net_pnl": 2318.18,
+        "net_return_pct": 23.18,
+        "expectancy_per_trade": 11.79,
+        "expectancy_r": 0.121,
+        "profit_factor": 1.237,
+        "win_rate_pct": 32.2,
+        "max_drawdown_pct": 17.79,
+        "fees_paid": 1408.24,
+        "funding_paid": 209.7,
+        "skipped_signals": 0
+      },
+      "params_per_window": [
+        {
+          "entry_len": 12,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 12,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 12,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 12,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 12,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        }
+      ],
+      "candidate": false
+    }
+  },
+  "buy_and_hold_wf": {
+    "net_pnl": 46960.65,
+    "net_return_pct": 469.61,
+    "max_drawdown_pct": 32.4,
+    "funding_paid": 7723.9
+  }
+}
