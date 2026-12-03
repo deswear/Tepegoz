@@ -2919,6 +2919,11 @@ function createTraderService({
     return planMemo;
   }
 
+  // Futures entries are sized from the futures wallet only; spot USDT belongs to other strategies.
+  function futuresFreeCash() {
+    return isPaperMode() ? Number(wallet.USDT || 0) : Number(wallet.futuresAvailableUSDT || 0);
+  }
+
   function appliedRisk(symbol) {
     const plan = coinPlans()[symbol];
     if (plan && plan.trade && plan.stopBeforeLiquidation !== false) {
@@ -4677,7 +4682,7 @@ function createTraderService({
             symQuote === "TRY"
               ? wallet.TRY
               : risk.market === "futures"
-              ? Math.max(Number(wallet.USDT || 0), Number(wallet.futuresAvailableUSDT || wallet.futuresUSDT || 0))
+              ? futuresFreeCash()
               : wallet.USDT;
           const minReq = symQuote === "TRY" ? 11 : 5.2;
           if (freeCash < minReq) continue;
@@ -5608,7 +5613,7 @@ function createTraderService({
     const free = sym.endsWith("TRY")
       ? wallet.TRY
       : risk.market === "futures"
-      ? Math.max(Number(wallet.USDT || 0), Number(wallet.futuresAvailableUSDT || wallet.futuresUSDT || 0))
+      ? futuresFreeCash()
       : wallet.USDT;
     const spend = amount ? Math.min(Number(amount), free * 0.98) : free * 0.98;
     return await executeRealBuy(sym, spend, "Manuel Emir");

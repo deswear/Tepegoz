@@ -91,6 +91,7 @@ describe("trader execution risk guards", () => {
     process.env.BINANCE_API_SECRET = "unit-test-secret";
     const calls = [];
     let failStop = false;
+    let futAvail = "1000";
     const openAlgos = new Set();
     global.fetch = async (url, opts = {}) => {
       const u = String(url);
@@ -119,7 +120,7 @@ describe("trader execution risk guards", () => {
         return body(rows);
       }
       if (u.includes("/api/v3/account")) return body({ balances: [{ asset: "USDT", free: "1000", locked: "0" }] });
-      if (u.includes("/fapi/v2/balance")) return body([{ asset: "USDT", availableBalance: "1000", balance: "1000" }]);
+      if (u.includes("/fapi/v2/balance")) return body([{ asset: "USDT", availableBalance: futAvail, balance: futAvail }]);
       if (u.includes("/api/v3/time") || u.includes("/fapi/v1/time")) return body({ serverTime: Date.now() });
       if (u.includes("/fapi/v1/marginType")) return body({ code: 200, msg: "success" });
       if (u.includes("/fapi/v1/leverage")) {
@@ -193,6 +194,13 @@ describe("trader execution risk guards", () => {
     const sold = await trader.manualSell("DOGEUSDT");
     assert.equal(sold.ok, true, sold.message);
     assert.equal(openAlgos.size, 0, "closing the position must cancel its exchange stop");
+
+    // An empty futures wallet must not be topped up by spot USDT (spot belongs to the spot bot).
+    futAvail = "0";
+    calls.length = 0;
+    const noMargin = await trader.manualBuy("DOGEUSDT");
+    assert.equal(noMargin.ok, false);
+    assert.equal(calls.filter((c) => c.method === "POST" && c.url.includes("side=BUY")).length, 0);
   });
 
   it("does not sell the whole wallet when the tracked quantity is empty", async () => {
