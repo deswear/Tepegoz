@@ -3,7 +3,9 @@ const agentReachKb = require("../ai/agent-reach-kb");
 const neonOrchestrator = require("../ai/neon-orchestrator");
 const { DEFAULT_GROK_MODEL, DEFAULT_GEMINI_MODEL, MODEL_NAME_RE } = require("../ai/brain");
 const mobilePwa = require("./mobile-pwa");
-const { injectDemoSandbox } = require("./demo-sandbox");
+const securityShowcase = require("./security-showcase");
+const { createSecurityGuard } = require("./security");
+const { sealSecret, isDpapiAvailable, DPAPI_PREFIX } = require("../core/dpapi-vault");
 
 const BASELINE_SECURITY_HEADERS = Object.freeze({
   "X-Content-Type-Options": "nosniff",
@@ -166,13 +168,14 @@ function sendHtml(res, html, cspHeader) {
 }
 
 // Public demo: only these read-only GET APIs; every write and host-level endpoint is refused.
-const DEMO_READ_ONLY_APIS = new Set([
-  "/api/status",
-  "/api/stream",
-  "/api/security",
-  "/api/twin",
-  "/api/plugins",
-  "/api/architecture",
+// Public demo: only the security showcase page and its endpoints; everything else is refused.
+const DEMO_ALLOWED = new Set([
+  "GET /",
+  "GET /api/status",
+  "GET /api/security",
+  "GET /api/demo/security",
+  "POST /api/demo/pin",
+  "POST /api/demo/injection-check",
 ]);
 
 function isDemoMode() {
@@ -180,11 +183,9 @@ function isDemoMode() {
 }
 
 function isDemoAllowed(method, pathname) {
-  const m = String(method || "GET").toUpperCase();
-  if (m !== "GET" && m !== "HEAD") return false;
-  const p = String(pathname || "/");
-  if (!p.startsWith("/api/")) return true;
-  return DEMO_READ_ONLY_APIS.has(p);
+  let m = String(method || "GET").toUpperCase();
+  if (m === "HEAD") m = "GET";
+  return DEMO_ALLOWED.has(`${m} ${String(pathname || "/")}`);
 }
 
 function sendJson(res, status, data, extraHeaders = {}) {
@@ -306,9 +307,25 @@ function createRouter(deps) {
 
   const mobileCsp = buildHtmlCsp(mobilePwa.MOBILE_APP_HTML);
   let cachedIndexBuf = null;
-  let cachedIndexDemo = null;
-  let cachedIndexOut = null;
   let cachedIndexCsp = null;
+  const showcaseCsp = buildHtmlCsp(securityShowcase.SHOWCASE_HTML);
+  let demoGuard = null;
+  // Separate guard so the showcase PIN never touches the real one; random PIN, 5 tries per minute per IP.
+  function getDemoGuard() {
+    if (!demoGuard) {
+      demoGuard = createSecurityGuard({
+        initialConfig: {
+          pin: String(crypto.randomInt(100000, 1000000)) + crypto.randomBytes(4).toString("hex"),
+          rateLimitMaxFailures: 5,
+          rateLimitWindowMs: 60 * 1000,
+        },
+      });
+    }
+    return demoGuard;
+  }
+  function requireDemo() {
+    if (!isDemoMode()) throw new HttpError(404, "Not Found");
+  }
   // Phone bridge for the mobile PWA: in-memory only, lost on restart by design.
   const phoneDevices = new Map();
   const phoneCommands = [];
@@ -318,6 +335,10 @@ function createRouter(deps) {
   const routes = {
     "/": {
       GET: async (_req, res) => {
+        if (isDemoMode()) {
+          sendHtml(res, securityShowcase.SHOWCASE_HTML, showcaseCsp);
+          return;
+        }
         if (typeof staticCache.getAsset === "function") {
           const asset = await staticCache.getAsset();
           if (!asset) {
@@ -325,14 +346,11 @@ function createRouter(deps) {
             res.end("index.html bulunamadi");
             return;
           }
-          const demo = isDemoMode();
-          if (asset !== cachedIndexBuf || demo !== cachedIndexDemo) {
+          if (asset !== cachedIndexBuf) {
             cachedIndexBuf = asset;
-            cachedIndexDemo = demo;
-            cachedIndexOut = demo ? Buffer.from(injectDemoSandbox(asset.toString("utf8")), "utf8") : asset;
-            cachedIndexCsp = buildHtmlCsp(cachedIndexOut);
+            cachedIndexCsp = buildHtmlCsp(asset);
           }
-          sendHtml(res, cachedIndexOut, cachedIndexCsp);
+          sendHtml(res, asset, cachedIndexCsp);
           return;
         }
         await staticCache.serve(res);
@@ -340,12 +358,6 @@ function createRouter(deps) {
     },
     "/mobile": {
       GET: async (_req, res) => {
-        if (isDemoMode()) {
-          // The phone bridge needs a real PC; the demo sends visitors to the usable panel.
-          res.writeHead(302, { ...BASELINE_SECURITY_HEADERS, Location: "/" });
-          res.end();
-          return;
-        }
         sendHtml(res, mobilePwa.MOBILE_APP_HTML, mobileCsp);
       },
     },
@@ -1056,6 +1068,41 @@ function createRouter(deps) {
           throw new HttpError(400, "Desteklenmeyen aksiyon.", { message: "Desteklenmeyen aksiyon." });
         }
         sendJson(res, 200, await executeAction(action, body));
+      },
+    },
+    "/api/demo/security": {
+      GET: async (_req, res) => {
+        requireDemo();
+        const sample = "demo-" + crypto.randomBytes(8).toString("hex");
+        const sealed = sealSecret(sample);
+        const isSealed = typeof sealed === "string" && sealed.startsWith(DPAPI_PREFIX);
+        sendJson(res, 200, {
+          ok: true,
+          platform: process.platform,
+          dpapiAvailable: isDpapiAvailable(),
+          sealed: isSealed,
+          // Same rule as security.json: only a DPAPI-sealed value may reach the disk.
+          persisted: isSealed ? sealed.slice(0, DPAPI_PREFIX.length + 12) + "…" : null,
+        });
+      },
+    },
+    "/api/demo/pin": {
+      POST: async (req, res) => {
+        requireDemo();
+        const body = await readJsonBody(req);
+        const pin = typeof body?.pin === "string" ? body.pin.slice(0, 32) : "";
+        const result = await getDemoGuard().handleSecurityAction(req, { action: "verify", pin });
+        const { token: _token, ...safeBody } = result.body || {};
+        sendJson(res, result.status, safeBody, result.headers || {});
+      },
+    },
+    "/api/demo/injection-check": {
+      POST: async (req, res) => {
+        requireDemo();
+        const body = await readJsonBody(req);
+        const text = typeof body?.text === "string" ? body.text.slice(0, 2000) : "";
+        const scan = neonOrchestrator.detectPromptInjection(text);
+        sendJson(res, 200, { ok: true, detected: scan.detected, matchCount: scan.patterns.length });
       },
     },
     "/api/security": {
