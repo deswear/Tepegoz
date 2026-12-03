@@ -526,3 +526,14 @@ def test_live_v2_blocked_until_forward_test(monkeypatch, tmp_path, capsys):
          BINANCE_LIVE_API_KEY="k" * 64, BINANCE_LIVE_API_SECRET="s" * 64, **LIMIT_ENV)
     assert cli_main(["run", "--mode", "live", "--env-file", "none"]) == 2
     assert "forward test not done" in capsys.readouterr().out
+
+
+def test_dotenv_later_duplicate_line_wins(monkeypatch, tmp_path):
+    from tfbot.config import load_dotenv
+    for k in ("LIVE_TRADING_ENABLED", "SPOT_BUDGET_USDT"):
+        monkeypatch.delenv(k, raising=False)
+    f = tmp_path / ".env"
+    f.write_text("\ufeffLIVE_TRADING_ENABLED=false\nSPOT_BUDGET_USDT=\n\nLIVE_TRADING_ENABLED=true\nSPOT_BUDGET_USDT=108\n",
+                 encoding="utf-8")
+    load_dotenv(str(f))
+    assert os.environ["LIVE_TRADING_ENABLED"] == "true" and os.environ["SPOT_BUDGET_USDT"] == "108"

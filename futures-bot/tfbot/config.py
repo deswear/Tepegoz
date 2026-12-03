@@ -19,15 +19,19 @@ def load_dotenv(path: str = ".env") -> None:
     """Tiny .env loader; real environment variables take precedence."""
     if not os.path.exists(path):
         return
-    with open(path, encoding="utf-8") as fh:
+    vals = {}
+    with open(path, encoding="utf-8-sig") as fh:
         for line in fh:
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
             k, v = k.strip(), v.strip().strip('"').strip("'")
-            if k and k not in os.environ:
-                os.environ[k] = v
+            if k:
+                vals[k] = v          # a later line for the same name wins (lines appended at the end)
+    for k, v in vals.items():
+        if k not in os.environ:
+            os.environ[k] = v
 
 
 def _f(name: str) -> Optional[float]:
