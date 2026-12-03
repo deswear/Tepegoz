@@ -29,11 +29,11 @@ for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /i "IPv4"') do (
 
 curl.exe -sf --max-time 1 "http://localhost:%ARGUS_PORT%/api/status" >nul 2>&1
 if %ERRORLEVEL%==0 (
-  echo [3/4] ARGUS Trader zaten calisiyor - 11B Adrenalin Testi ve pencereler aciliyor...
-  node src\goliath\er_quantum_plasma_model.js
-  start "" "http://localhost:%ARGUS_PORT%/desktop"
-  start "" "http://localhost:%ARGUS_PORT%/goliath-11d"
-  exit /b 0
+  echo [3/4] Calisan eski ARGUS kapatiliyor, guncel kodla yeniden baslatilacak...
+  powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "Get-NetTCPConnection -LocalPort %ARGUS_PORT% -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+  if exist ".argus.lock" del /f /q ".argus.lock" >nul 2>&1
+  timeout /t 2 /nobreak >nul
 )
 
 echo [3/4] 11B Biyokuantum DNA ^& Adrenalin Refleks Testi calistiriliyor...
