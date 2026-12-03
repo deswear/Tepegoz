@@ -81,7 +81,8 @@ def build_engine(s, ex):
                   StateStore(s.state_dir, s.mode, s.symbol), research.COSTS.total_rate,
                   max_entry_slippage=s.max_entry_slippage, max_signal_delay_ms=s.max_signal_delay_ms,
                   down_alert_after=s.down_alert_after, assumed_taker_fee=research.COSTS.taker_fee,
-                  trend_ema=EMA_LEN_HOURS if strategy_version() == "v2" else None)
+                  trend_ema=EMA_LEN_HOURS if strategy_version() == "v2" else None,
+                  long_only=os.environ.get("TFB_LONG_ONLY", "").strip().lower() == "true")
 
 
 def make_exchange(s):
