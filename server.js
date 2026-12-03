@@ -33,6 +33,7 @@ const defaultSystemMonitor = require("./src/services/system-monitor");
 const defaultSpeechQueue = require("./src/services/speech-queue");
 const defaultAutomation = require("./src/services/automation");
 const { createAiBrain } = require("./src/ai/brain");
+const { createAuditLog } = require("./src/core/audit-log");
 const agentReachKb = require("./src/ai/agent-reach-kb");
 const neonOrchestrator = require("./src/ai/neon-orchestrator");
 const { createNotesService } = require("./src/services/notes-service");
@@ -136,6 +137,7 @@ function createApp(options = {}) {
   const PLUGINS_FILE = path.join(dataDir, "plugins.json");
   const NOTES_FILE = path.join(dataDir, "notes.json");
   const SECURITY_FILE = path.join(dataDir, "security.json");
+  const AUDIT_LOG_FILE = path.join(dataDir, "audit-log.json");
 
   let activePort = initialPort;
   let initialized = false;
@@ -769,6 +771,7 @@ function createApp(options = {}) {
       notesService,
       securityGuard,
       agentOps,
+      auditLog: createAuditLog({ filePath: AUDIT_LOG_FILE, storage }),
       getBrain: () => brainRef,
       getActivePort: () => activePort,
       getAutopilotLog: () => autopilotLog,

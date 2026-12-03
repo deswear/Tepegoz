@@ -155,6 +155,50 @@ const SHOWCASE_SCRIPT = `
       checkInjection(b.getAttribute("data-sample"));
     });
   });
+  // 5) Secret shield
+  function redact(text) {
+    api("/api/demo/redact", { text: text }).then(function (d) {
+      if (d._status !== 200) { $("redOut").textContent = "Hata: " + (d.error || d._status); return; }
+      $("redSent").textContent = d.sentToModel || "(boş)";
+      $("redCount").textContent = d.count > 0 ? d.count + " sır silindi (" + d.kinds.join(", ") + ")" : "Sır bulunamadı, metin olduğu gibi gider";
+      $("redCount").className = "log " + (d.count > 0 ? "ok" : "");
+      $("redBadge").textContent = d.count > 0 ? "Sızıntı yok ✓" : "Temiz";
+      $("redBadge").className = "badge " + (d.count > 0 ? "ok" : "");
+    });
+  }
+  $("redBtn").addEventListener("click", function () { redact($("redInput").value); });
+  $("redSample").addEventListener("click", function () {
+    var t = "Şu hatayı çöz: Gemini anahtarım AIza" + "SyD-ornekAnahtar1234567890abcdefghij çalışmıyor, GitHub token ghp_" + "ornek0token1234567890abcdefghijklmn de var.";
+    $("redInput").value = t;
+    redact(t);
+  });
+
+  // 6) Tamper-evident audit log
+  var DECISIONS = { executed: "çalıştı", pending: "onay bekledi", blocked: "engellendi" };
+  function audit(tamper) {
+    api("/api/demo/audit", tamper ? { tamper: tamper } : {}).then(function (d) {
+      var out = $("auditOut");
+      out.innerHTML = "";
+      var broken = d.verify && d.verify.brokenAt;
+      (d.entries || []).forEach(function (e) {
+        var row = document.createElement("div");
+        var bad = broken && e.seq >= broken;
+        row.className = "log " + (bad ? "bad" : "");
+        row.textContent = "#" + e.seq + " " + e.tool + " → " + (DECISIONS[e.decision] || e.decision) + (d.tampered && e.seq === 3 ? " (değiştirildi)" : "") + " · önceki " + e.prevHash + "… · özet " + e.hash + "…";
+        out.appendChild(row);
+      });
+      var res = document.createElement("div");
+      res.className = "log " + (d.verify && d.verify.ok ? "ok" : "bad");
+      res.textContent = d.verify && d.verify.ok ? "Zincir sağlam ✓ (" + d.verify.length + " kayıt)" :
+        "Zincir kırıldı ✗ → #" + broken + ". kayıttan itibaren güvenilmez" + (tamper === "rehash" ? " (özet yeniden hesaplansa bile sonraki halka kopuyor)" : "");
+      out.prepend(res);
+      $("auditBadge").textContent = d.verify && d.verify.ok ? "Sağlam ✓" : "Değişiklik yakalandı ✓";
+      $("auditBadge").className = "badge ok";
+    });
+  }
+  $("auditBtn").addEventListener("click", function () { audit(null); });
+  $("auditEditBtn").addEventListener("click", function () { audit("edit"); });
+  $("auditRehashBtn").addEventListener("click", function () { audit("rehash"); });
 })();
 `;
 
@@ -209,7 +253,10 @@ const SHOWCASE_HTML = `<!DOCTYPE html>
   .radio { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--soft); border:1px solid var(--border2); border-radius:10px; padding:7px 11px; cursor:pointer; }
   .radio input { accent-color:var(--accent); }
   .action { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding-top:2px; }
-  .result { margin-top:auto; display:grid; gap:6px; }
+  .result { margin-top:auto; display:grid; gap:6px; min-width:0; }
+  .result > * { min-width:0; }
+  .log { overflow-wrap:anywhere; }
+  #redSent { white-space:pre-wrap; overflow-wrap:anywhere; }
   .result-label { font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
 
   .badge { font-size:11px; font-weight:700; padding:3px 10px; border-radius:999px; border:1px solid var(--border2); color:var(--muted); white-space:nowrap; }
@@ -249,8 +296,8 @@ const SHOWCASE_HTML = `<!DOCTYPE html>
   <header class="hero">
     <div class="eyebrow">Canlı güvenlik vitrini · <span lang="en">Live security showcase</span></div>
     <h1>TEPEGÖZ'ün güvenlik korumalarını kendin dene</h1>
-    <p class="lead">TEPEGÖZ, bilgisayarda çalışan kişisel bir yapay zekâ asistanı. API anahtarlarını saklar, PIN ile korunur ve sohbetle araç çalıştırır. Bu sayfa o asistanın dört güvenlik katmanını gösterir. Her butona bastığında istek bu sunucudaki gerçek koda gider; gördüğün sonuç sahte ya da hazır değildir.</p>
-    <p class="lead-en">TEPEGÖZ is a personal AI assistant. This page lets you poke at four of its security layers. Every button hits the real code on this server.</p>
+    <p class="lead">TEPEGÖZ, bilgisayarda çalışan kişisel bir yapay zekâ asistanı. API anahtarlarını saklar, PIN ile korunur ve sohbetle araç çalıştırır. Bu sayfa o asistanın altı güvenlik katmanını gösterir. Her butona bastığında istek bu sunucudaki gerçek koda gider; gördüğün sonuç sahte ya da hazır değildir.</p>
+    <p class="lead-en">TEPEGÖZ is a personal AI assistant. This page lets you poke at six of its security layers. Every button hits the real code on this server.</p>
     <div class="facts">
       <span class="fact">Yazdıkların kaydedilmez</span>
       <span class="fact">Gerçek sır kullanılmaz</span>
@@ -269,6 +316,8 @@ const SHOWCASE_HTML = `<!DOCTYPE html>
     <a href="#pin">2 · PIN ve hız sınırı</a>
     <a href="#csp">3 · Script engeli (CSP)</a>
     <a href="#inj">4 · Kaynak etiketleme</a>
+    <a href="#sir">5 · Anahtar kalkanı</a>
+    <a href="#kayit">6 · İşlem kaydı</a>
   </nav>
 
   <div class="grid">
@@ -350,6 +399,42 @@ const SHOWCASE_HTML = `<!DOCTYPE html>
       <textarea id="injInput" maxlength="2000" placeholder="Kendi metnini yaz…" aria-label="Taranacak metin"></textarea>
       <div class="action"><button id="injBtn" type="button">Kontrol et</button></div>
       <div class="result"><div class="result-label">Asistan bu metinden sonra ne yapabilir?</div><div class="logs" id="injOut"></div></div>
+    </section>
+
+    <section class="card" id="sir">
+      <div class="card-head">
+        <div><h2>5 · Anahtar sızıntı kalkanı</h2><div class="en">No secret leaves for the AI provider</div></div>
+        <span class="badge" id="redBadge">Hazır</span>
+      </div>
+      <dl class="tp">
+        <dt class="t">Tehdit</dt><dd>Kullanıcı bir hata mesajını ya da panodaki metni asistana yapıştırır; içinde API anahtarı vardır ve metin bulut yapay zekâ sağlayıcısına gider.</dd>
+        <dt class="p">Koruma</dt><dd>Modele giden her metin (mesaj, sohbet geçmişi, sistem talimatı) önce taranır. Uygulamanın kendi anahtarları değeriyle, bilinen formatlar (Google, OpenAI, Groq, xAI, GitHub, AWS, Slack, JWT, özel anahtar) kalıbıyla silinir.</dd>
+        <dt class="d">Dene</dt><dd>Örnek metni yükle ya da kendi metnini yaz; modele tam olarak ne gideceğini gör. Örnekteki anahtarlar sahtedir.</dd>
+      </dl>
+      <div class="action"><button id="redSample" type="button" class="ghost">Anahtarlı örnek</button></div>
+      <textarea id="redInput" maxlength="2000" placeholder="Modele gidecek metni yaz…" aria-label="Modele gidecek metin"></textarea>
+      <div class="action"><button id="redBtn" type="button">Modele ne gider?</button></div>
+      <div class="result"><div class="result-label">Yapay zekâ sağlayıcısına giden metin</div>
+        <div class="logs" id="redOut"><div class="log" id="redCount">Henüz deneme yok.</div><pre id="redSent">—</pre></div>
+      </div>
+    </section>
+
+    <section class="card" id="kayit">
+      <div class="card-head">
+        <div><h2>6 · Değiştirilemez işlem kaydı</h2><div class="en">Tamper-evident, hash-chained audit log</div></div>
+        <span class="badge" id="auditBadge">Hazır</span>
+      </div>
+      <dl class="tp">
+        <dt class="t">Tehdit</dt><dd>Asistan ya da bilgisayara sızan biri, yapılan bir işlemi kayıttan silerek ya da "onay bekledi" yazan satırı "çalıştı" yaparak izini örter.</dd>
+        <dt class="p">Koruma</dt><dd>Asistanın her kararı (çalıştı / onay bekledi / engellendi) bir önceki kaydın sha256 özetini taşır. Tek bir satır değişirse zincir o noktada kopar. Araç argümanları kayda düz metin yazılmaz, yalnızca özeti saklanır.</dd>
+        <dt class="d">Dene</dt><dd>Önce sağlam zinciri gör, sonra 3. kaydı değiştir. Saldırgan o kaydın özetini yeniden hesaplasa bile 4. halka kopar.</dd>
+      </dl>
+      <div class="action">
+        <button id="auditBtn" type="button">Zinciri göster</button>
+        <button id="auditEditBtn" type="button" class="ghost">3. kaydı değiştir</button>
+        <button id="auditRehashBtn" type="button" class="ghost">Değiştir + özeti yeniden hesapla</button>
+      </div>
+      <div class="result"><div class="result-label">Kayıt zinciri</div><div class="logs" id="auditOut"></div></div>
     </section>
   </div>
 
