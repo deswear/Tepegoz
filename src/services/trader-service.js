@@ -5493,7 +5493,7 @@ function createTraderService({
 
     return {
       ok: true,
-      title: "ARGUS Kâr",
+      title: "TEPEGÖZ Kâr",
       currency: useUsd ? "USD" : "TRY",
       currencySymbol: useUsd ? "$" : "₺",
       equity,

@@ -1,13 +1,13 @@
 @echo off
 chcp 65001 >nul
-title ARGUS Masaustu Trader — Kar / Zarar (PnL) Komuta Terminali
+title TEPEGOZ Masaustu Trader — Kar / Zarar (PnL) Komuta Terminali
 cd /d "%~dp0"
 
 if exist ".env.bat" call ".env.bat"
 if "%ARGUS_PORT%"=="" set "ARGUS_PORT=4545"
 
 echo ============================================================================
-echo   ARGUS MASAUSTU TRADER - KAR / ZARAR (PnL) UYGULAMASI BASLATILIYOR
+echo   TEPEGOZ MASAUSTU TRADER - KAR / ZARAR (PnL) UYGULAMASI BASLATILIYOR
 echo ============================================================================
 
 :: GitHub uzerinden en guncel surumu otomatik cek (varsa)
@@ -27,7 +27,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
    $sc.TargetPath = '%~f0'; ^
    $sc.WorkingDirectory = '%~dp0'; ^
    $sc.IconLocation = 'shell32.dll,43'; ^
-   $sc.Description = 'ARGUS Masaustu Trader Kar/Zarar (PnL) Komuta Terminali'; ^
+   $sc.Description = 'TEPEGOZ Masaustu Trader Kar/Zarar (PnL) Komuta Terminali'; ^
    $sc.Save()" >nul 2>&1
 
 :: Calisan eski surec yeni cekilen kodu kullanmaz; her baslatmada yeniden baslat.

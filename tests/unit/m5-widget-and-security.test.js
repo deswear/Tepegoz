@@ -51,7 +51,7 @@ function makeTestRouter({ securityGuard, traderService, indexBuf }) {
   });
 }
 
-describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & ARGUS Kar Widget", () => {
+describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & TEPEGÖZ Kar Widget", () => {
   it("dpapi-vault seals and unseals secrets with mock DPAPI runner", () => {
     const fakeRunner = (action, b64) => {
       if (action === "protect") return Buffer.from(`SEALED:${b64}`, "utf8").toString("base64");
@@ -507,7 +507,7 @@ describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & ARGUS K
 
       const snap = traderService.getWidgetSnapshot();
       assert.equal(snap.ok, true);
-      assert.equal(snap.title, "ARGUS Kâr");
+      assert.equal(snap.title, "TEPEGÖZ Kâr");
       assert.equal(snap.currencySymbol, "$");
       assert.ok(snap.equity > 0);
       assert.ok(snap.peakEquity >= snap.equity);
@@ -529,7 +529,7 @@ describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & ARGUS K
         assert.equal(apiRes.status, 200);
         assert.equal(apiRes.headers.get("x-content-type-options"), "nosniff");
         const apiJson = await apiRes.json();
-        assert.equal(apiJson.title, "ARGUS Kâr");
+        assert.equal(apiJson.title, "TEPEGÖZ Kâr");
         assert.equal(apiJson.positions[0].symbol, "BTCUSDT");
 
         const htmlRes = await fetch(`http://127.0.0.1:${port}/widget`);
@@ -538,7 +538,7 @@ describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & ARGUS K
         assert.ok(csp.includes("'sha256-"));
         assert.ok(!csp.includes("script-src 'self' 'unsafe-inline'"));
         const body = await htmlRes.text();
-        assert.ok(body.includes("ARGUS Kâr"));
+        assert.ok(body.includes("TEPEGÖZ Kâr"));
       } finally {
         await new Promise((resolve) => server.close(resolve));
       }

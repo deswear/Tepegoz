@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ARGUS Kâr — Always-on-top floating desktop P&L widget for Argus Trader / Jarvis Asistan.
+"""TEPEGÖZ Kâr — Always-on-top floating desktop P&L widget for Tepegöz Trader / Jarvis Asistan.
 
 Zero external dependencies (Python 3 stdlib only: tkinter, urllib, json).
 Polls http://127.0.0.1:<ARGUS_PORT>/api/trader/widget and renders live equity,
@@ -120,7 +120,7 @@ def format_position_row(pos: dict[str, Any], currency_symbol: str = "$") -> dict
 
 
 def format_widget_view(payload: dict[str, Any]) -> dict[str, Any]:
-    """Normalize raw /api/trader/widget JSON into display-ready lines matching ARGUS Kâr."""
+    """Normalize raw /api/trader/widget JSON into display-ready lines matching TEPEGÖZ Kâr."""
     sym = str(payload.get("currencySymbol") or "$")
     equity = float(payload.get("equity") or 0.0)
     peak = max(float(payload.get("peakEquity") or equity), equity)
@@ -175,7 +175,7 @@ def format_widget_view(payload: dict[str, Any]) -> dict[str, Any]:
     risk_badge = "RİSK KİLİDİ AKTİF" if risk_halt_active else ""
 
     return {
-        "title": str(payload.get("title") or "ARGUS Kâr"),
+        "title": str(payload.get("title") or "TEPEGÖZ Kâr"),
         "equity_line": f"Kasa {sym}{equity:.2f}",
         "peak_line": f"Zirve {sym}{peak:.2f} • Düşüş %{drawdown_pct:.2f}",
         "today_line": f"Bugün: {format_signed_money(today_pnl, sym, 3)}",
@@ -215,7 +215,7 @@ def build_demo_payload() -> dict[str, Any]:
     clock = datetime.now().strftime("%H:%M:%S")
     return {
         "ok": True,
-        "title": "ARGUS Kâr",
+        "title": "TEPEGÖZ Kâr",
         "currencySymbol": "$",
         "equity": 103.99,
         "peakEquity": 105.55,
@@ -247,7 +247,7 @@ def run_gui(url: str, token: str, poll_ms: int, demo: bool = False) -> None:
     import tkinter as tk
 
     root = tk.Tk()
-    root.title("ARGUS Kâr")
+    root.title("TEPEGÖZ Kâr")
     root.overrideredirect(True)
     root.attributes("-topmost", True)
     try:
@@ -288,7 +288,7 @@ def run_gui(url: str, token: str, poll_ms: int, demo: bool = False) -> None:
 
     dot_lbl = tk.Label(bar, text="●", fg=COLORS["green"], bg=COLORS["bar"], font=("Segoe UI", 9))
     dot_lbl.pack(side="left", padx=(0, 6))
-    title_lbl = tk.Label(bar, text="ARGUS Kâr", fg=COLORS["ink"], bg=COLORS["bar"], font=("Segoe UI", 9, "bold"))
+    title_lbl = tk.Label(bar, text="TEPEGÖZ Kâr", fg=COLORS["ink"], bg=COLORS["bar"], font=("Segoe UI", 9, "bold"))
     title_lbl.pack(side="left")
 
     close_btn = tk.Label(bar, text="×", fg=COLORS["muted"], bg=COLORS["bar"], font=("Segoe UI", 11), cursor="hand2")
@@ -413,8 +413,8 @@ def run_gui(url: str, token: str, poll_ms: int, demo: bool = False) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="ARGUS Kâr canlı yüzen masaüstü widget'ı")
-    parser.add_argument("--url", default=DEFAULT_URL, help="Argus /api/trader/widget adresi")
+    parser = argparse.ArgumentParser(description="TEPEGÖZ Kâr canlı yüzen masaüstü widget'ı")
+    parser.add_argument("--url", default=DEFAULT_URL, help="Tepegöz /api/trader/widget adresi")
     parser.add_argument("--token", default=os.getenv("ARGUS_LAN_TOKEN", ""), help="İsteğe bağlı LAN/DPAPI token")
     parser.add_argument("--poll-ms", type=int, default=DEFAULT_POLL_MS, help="Yenileme aralığı (ms)")
     parser.add_argument("--demo", action="store_true", help="Sunucusuz örnek veri ile göster")
