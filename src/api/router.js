@@ -6,6 +6,7 @@ const mobilePwa = require("./mobile-pwa");
 const securityShowcase = require("./security-showcase");
 const { createSecurityGuard } = require("./security");
 const { sealSecret, isDpapiAvailable, DPAPI_PREFIX } = require("../core/dpapi-vault");
+const taint = require("../ai/taint");
 
 const BASELINE_SECURITY_HEADERS = Object.freeze({
   "X-Content-Type-Options": "nosniff",
@@ -47,6 +48,9 @@ const VALID_RUN_ACTIONS = new Set([
   "goliath_11d_status",
 ]);
 const MAX_CHAT_ACTIONS = 5;
+const MAX_UNTRUSTED_ITEMS = 3;
+const MAX_UNTRUSTED_CHARS = 8000;
+const DEMO_TAINT_TOOLS = ["open_url", "temp_clean", "remember_fact", "self_check"];
 const CHAT_CONFIRMATION_REQUIRED_TOOLS = new Set([
   "temp_clean",
   "organize_downloads",
@@ -309,6 +313,7 @@ function createRouter(deps) {
   let cachedIndexBuf = null;
   let cachedIndexCsp = null;
   const showcaseCsp = buildHtmlCsp(securityShowcase.SHOWCASE_HTML);
+  const taintTracker = deps.taintTracker || taint.createTaintTracker();
   let demoGuard = null;
   // Separate guard so the showcase PIN never touches the real one; random PIN, 5 tries per minute per IP.
   function getDemoGuard() {
@@ -888,8 +893,26 @@ function createRouter(deps) {
           return;
         }
 
+        const untrustedItems = (Array.isArray(body.untrustedContent) ? body.untrustedContent : [])
+          .slice(0, MAX_UNTRUSTED_ITEMS)
+          .filter((u) => u && typeof u.text === "string" && u.text.trim())
+          .map((u, i) => {
+            const source = taint.UNTRUSTED_SOURCES.includes(u.source) ? u.source : "external";
+            return neonOrchestrator.wrapUntrustedInput({
+              id: `untrusted_${i + 1}`,
+              source,
+              content: u.text.slice(0, MAX_UNTRUSTED_CHARS),
+            });
+          });
+        for (const u of untrustedItems) taintTracker.mark(u.source);
+
         const brainRef = getBrain();
-        const injectionScan = neonOrchestrator.detectPromptInjection(message);
+        const scanned = neonOrchestrator.detectPromptInjection(message);
+        const untrustedHits = untrustedItems.filter((u) => u.injectionSuspected);
+        const injectionScan = {
+          detected: scanned.detected || untrustedHits.length > 0,
+          patterns: [...scanned.patterns, ...untrustedHits.flatMap((u) => u.detectedPatterns)],
+        };
         if (injectionScan.detected) {
           addAutopilotLog(
             "⚠️ Prompt Enjeksiyon Uyarısı",
@@ -899,7 +922,10 @@ function createRouter(deps) {
           brainRef.learnFromUserMessage(message);
         }
 
-        const brain = await brainRef.callAiBrain(message);
+        const brainInput = untrustedItems.length
+          ? `${message}\n\n${untrustedItems.map((u) => u.wrappedBlock).join("\n")}`
+          : message;
+        const brain = await brainRef.callAiBrain(brainInput);
         if (Array.isArray(brain.rateLimitedProviders) && brain.rateLimitedProviders.length > 0) {
           addAutopilotLog(
             "⚡ AI Kota/Limit Yedek Motoru",
@@ -933,21 +959,21 @@ function createRouter(deps) {
               continue;
             }
 
-            if (CHAT_CONFIRMATION_REQUIRED_TOOLS.has(toolName)) {
-              if (!confirmed || injectionScan.detected) {
-                pendingActions.push({
-                  tool: toolName,
-                  args: safeArgs,
-                  reason: injectionScan.detected
-                    ? "injection_detected_approval_required"
-                    : "human_approval_required",
-                });
-                continue;
-              }
+            const decision = taint.decideToolCall({
+              tool: toolName,
+              tainted: taintTracker.isTainted(),
+              injectionDetected: injectionScan.detected,
+              confirmed,
+              confirmationTools: CHAT_CONFIRMATION_REQUIRED_TOOLS,
+            });
+            if (!decision.allow) {
+              pendingActions.push({ tool: toolName, args: safeArgs, reason: decision.reason });
+              continue;
             }
 
             const result = await executeAction(toolName, safeArgs);
             executedTools.push({ tool: toolName, result });
+            if (taint.UNTRUSTED_SOURCE_TOOLS.has(toolName)) taintTracker.mark(toolName);
           }
         }
 
@@ -966,7 +992,19 @@ function createRouter(deps) {
           ...(pendingActions.length > 0 ? { approvalRequired: true, pendingActions } : {}),
           ...(blockedTools.length > 0 ? { blockedTools } : {}),
           ...(injectionScan.detected ? { injectionWarning: true } : {}),
+          taint: taintTracker.status(),
         });
+      },
+    },
+    "/api/taint": {
+      GET: async (_req, res) => {
+        sendJson(res, 200, { ok: true, ...taintTracker.status() });
+      },
+      // The user has reviewed the external content and trusts the conversation again.
+      DELETE: async (_req, res) => {
+        taintTracker.clear();
+        addAutopilotLog("🧼 Kaynak Etiketi Temizlendi", "Kullanıcı dış içerik etiketini kaldırdı.");
+        sendJson(res, 200, { ok: true, ...taintTracker.status() });
       },
     },
     "/api/autostart": {
@@ -1101,8 +1139,20 @@ function createRouter(deps) {
         requireDemo();
         const body = await readJsonBody(req);
         const text = typeof body?.text === "string" ? body.text.slice(0, 2000) : "";
+        const source = body?.source === "user" ? "user" : taint.UNTRUSTED_SOURCES.includes(body?.source) ? body.source : "web";
         const scan = neonOrchestrator.detectPromptInjection(text);
-        sendJson(res, 200, { ok: true, detected: scan.detected, matchCount: scan.patterns.length });
+        const tainted = source !== "user";
+        const decisions = DEMO_TAINT_TOOLS.map((tool) => ({
+          tool,
+          ...taint.decideToolCall({
+            tool,
+            tainted,
+            injectionDetected: scan.detected,
+            confirmed: false,
+            confirmationTools: CHAT_CONFIRMATION_REQUIRED_TOOLS,
+          }),
+        }));
+        sendJson(res, 200, { ok: true, source, detected: scan.detected, matchCount: scan.patterns.length, tainted, decisions });
       },
     },
     "/api/security": {
