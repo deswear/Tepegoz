@@ -109,3 +109,12 @@ Okunamayan sayfaları ve doğrulanamayan noktaları RAPOR.md ile PR açıklamas�
 ## Bilinen sınırlar
 - Paper modunun sanal hesabı bellekte tutulur; yeniden başlatmada sıfırlanır.
 - Testnet ve live kodu gerçek bir anahtarla bu ortamda denenemedi (aşağıya bakın).
+
+## Spot botu (BTCUSDT, kaldıraçsız)
+Kasa iki eşit parçaya bölünür: fiyat 200 günlük ortalamanın üstündeyken BTC tutan trend parçası ve 3 düşüş gününden sonra alıp ilk yükselişte satan parça. Karar her gün kapanışında (UTC) verilir. Bot yalnızca `SPOT_BUDGET_USDT` kadar USDT'yi ve kendi aldığı BTC'yi kullanır. Ay içinde bütçenin `SPOT_MONTHLY_MAX_LOSS_PCT` (varsayılan 10) kadarı kaybedilirse BTC'yi satar ve ay sonuna kadar bekler. Emir sonucu belirsiz kalırsa durur ve `spot-resume` bekler.
+```powershell
+.\.venv\Scripts\python.exe -m tfbot spot --mode paper          # gerçek fiyat, sanal bakiye
+.\.venv\Scripts\python.exe -m tfbot spot --mode live           # LIVE_TRADING_ENABLED, TFB_ACCEPT_UNVERIFIED ve anahtarlar gerekir
+.\.venv\Scripts\python.exe -m tfbot spot-resume --mode live
+```
+Canlıdan önce parayı futures cüzdanından spot cüzdanına aktarın. API anahtarında yalnızca Spot işlem izni olsun; çekim izni kapalı kalsın.
