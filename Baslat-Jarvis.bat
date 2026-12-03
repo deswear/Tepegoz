@@ -1,5 +1,5 @@
 @echo off
-title ARGUS v8.0 Otomasyon Asistani & Trader
+title TEPEGOZ v8.0 Otomasyon Asistani & Trader
 cd /d "%~dp0"
 if "%ARGUS_PORT%"=="" set "ARGUS_PORT=4545"
 

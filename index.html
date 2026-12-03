@@ -143,7 +143,7 @@
       <div class="brand">
         <div class="pulse-dot"></div>
         <div>
-          <div style="font-size:19px;font-weight:800;color:#fff;">ARGUS / JARVIS — SENİN DİJİTAL İKİZİN</div>
+          <div style="font-size:19px;font-weight:800;color:#fff;">TEPEGÖZ / JARVIS — SENİN DİJİTAL İKİZİN</div>
           <div style="font-size:12px;color:var(--muted);">
             ÇOK DÜŞÜNME • TAM OTOMASYON • Senin Tarzın • Telefondan Çökmeyen Wi-Fi Kontrol
           </div>
@@ -247,7 +247,7 @@
         <span>🪞 DİJİTAL İKİZİN (4 TRAİT AKTİF: PROAKTİF + KODLAR + ROAST + HAFIZA)</span>
         <div class="row">
           <button onclick="toggleRoastMode()" id="roastToggleBtn" style="padding:5px 10px;font-size:11px;">😈 Roast: AÇIK</button>
-          <span class="badge" id="twinNameBadge">ARGUS (Senin İkizin)</span>
+          <span class="badge" id="twinNameBadge">TEPEGÖZ (Senin İkizin)</span>
         </div>
       </h2>
       <div id="proactiveNudgeBox" style="background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);border-radius:10px;padding:10px 12px;font-size:12px;color:#fde68a;display:none;align-items:center;justify-content:space-between;gap:10px;">
@@ -448,10 +448,10 @@
       </div>
     </div>
 
-    <!-- 4.5 Argus Autonomous Trader & Sideways Market Profit Maximization Dashboard -->
+    <!-- 4.5 Tepegöz Autonomous Trader & Sideways Market Profit Maximization Dashboard -->
     <div class="card" style="border-color:rgba(16,185,129,0.5);">
       <h2>
-        <span>📈 ARGUS OTONOM TRADER — YATAY PİYASA (RANGE / GRID / BB) KAR MAKSİMİZASYON MOTORU</span>
+        <span>📈 TEPEGÖZ OTONOM TRADER — YATAY PİYASA (RANGE / GRID / BB) KAR MAKSİMİZASYON MOTORU</span>
         <div class="row">
           <a href="/desktop" style="text-decoration:none;"><button class="green" style="padding:4px 10px;font-size:11px;">🖥️ Masaüstü Kâr/Zarar (PnL) Uygulaması</button></a>
           <span class="badge" id="traderModeBadge">ÖRNEK / PAPER</span>
@@ -703,7 +703,7 @@
         const t = await res.json();
         currentRoastMode = t.roastMode !== false;
         document.getElementById("roastToggleBtn").textContent = currentRoastMode ? "😈 Roast: AÇIK" : "😇 Roast: KAPALI";
-        document.getElementById("twinNameBadge").textContent = t.assistantName || "ARGUS";
+        document.getElementById("twinNameBadge").textContent = t.assistantName || "TEPEGÖZ";
         document.getElementById("twinVibeText").textContent = `Tarz: ${t.vibe} • Hitap: "${t.userNickname}"`;
         const row = document.getElementById("twinPhrasesRow");
         row.innerHTML = (t.catchphrases || []).map(p => `

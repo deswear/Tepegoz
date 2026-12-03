@@ -810,7 +810,7 @@ function createMemoryStore({ baseDir, storage = defaultStorage } = {}) {
     const safeModelName = sanitizeModelTag(modelName, "jarvis-twin:latest");
     const sys = sanitizeModelfileBlock(
       personaPrompt ||
-        `Sen ${twinProfile?.assistantName || "ARGUS"}. Kısa, net, Türkçe ve direkt aksiyon odaklı konuş.`
+        `Sen ${twinProfile?.assistantName || "TEPEGÖZ"}. Kısa, net, Türkçe ve direkt aksiyon odaklı konuş.`
     );
 
     const pairs = [];
@@ -888,7 +888,7 @@ function createMemoryStore({ baseDir, storage = defaultStorage } = {}) {
   function exportTrainingDataset({ twinProfile, personaPrompt, extraPairs = [] } = {}) {
     const sys = String(
       personaPrompt ||
-        `Sen ${twinProfile?.assistantName || "ARGUS"}. Kısa, net, Türkçe ve direkt aksiyon odaklı konuş.`
+        `Sen ${twinProfile?.assistantName || "TEPEGÖZ"}. Kısa, net, Türkçe ve direkt aksiyon odaklı konuş.`
     ).trim();
     const lines = [];
     const seenUsers = new Set();

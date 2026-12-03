@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: argus-trader
+    name: tepegoz
     runtime: node
     # Binance.com blocks US server IPs; Frankfurt is outside the US.
     region: frankfurt

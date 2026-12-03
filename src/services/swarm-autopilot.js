@@ -400,7 +400,7 @@ function createSwarmAutopilot(options = {}) {
     if (timer) return { ok: true, active: true, intervalMs };
     timer = setInterval(() => {
       runSwarmTick().catch((err) => {
-        console.error("[ARGUS Swarm Tick Error]:", err?.message || err);
+        console.error("[TEPEGÖZ Swarm Tick Error]:", err?.message || err);
       });
     }, intervalMs);
     timer.unref?.();

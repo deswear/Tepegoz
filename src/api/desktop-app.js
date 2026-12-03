@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * ARGUS Masaüstü Trader & Kâr/Zarar (PnL) Terminal Uygulaması (`src/api/desktop-app.js`).
+ * TEPEGÖZ Masaüstü Trader & Kâr/Zarar (PnL) Terminal Uygulaması (`src/api/desktop-app.js`).
  *
  * Windows üzerinde `msedge.exe --app=http://localhost:4545/desktop` veya
  * `chrome.exe --app=http://localhost:4545/desktop` ile adres çubuksuz, bağımsız
@@ -15,7 +15,7 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#060a12" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <title>ARGUS Trader — Masaüstü Kâr / Zarar (PnL) & Otonom Komuta Terminali</title>
+  <title>TEPEGÖZ Trader — Masaüstü Kâr / Zarar (PnL) & Otonom Komuta Terminali</title>
   <style>
     :root {
       --bg: #060a12;
@@ -326,7 +326,7 @@ const DESKTOP_APP_HTML = `<!DOCTYPE html>
   <header class="titlebar">
     <div class="brand">
       <span class="brand-dot" id="liveDot"></span>
-      <span>ARGUS TRADER — MASAÜSTÜ KÂR / ZARAR (PnL) KOMUTA TERMİNALİ</span>
+      <span>TEPEGÖZ TRADER — MASAÜSTÜ KÂR / ZARAR (PnL) KOMUTA TERMİNALİ</span>
       <span class="pill green" id="modeBadge">🟢 CANLI BINANCE API BAĞLI</span>
       <span class="pill green" id="autoBadge">Otonom: AKTİF</span>
       <span class="pill green" id="watchdogBadge">🛰️ Watchdog: HEALTHY</span>

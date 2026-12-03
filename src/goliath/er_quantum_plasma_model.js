@@ -483,7 +483,7 @@ class ERQuantumPlasmaModel {
   }
 
   // ==========================================================================
-  // KRİPTO PİYASA VOLATİLİTE ŞOKU & ADRENALİN KALKANI (ARGUS TRADER ENTEGRASYONU)
+  // KRİPTO PİYASA VOLATİLİTE ŞOKU & ADRENALİN KALKANI (TEPEGÖZ TRADER ENTEGRASYONU)
   // ==========================================================================
   // Gerçekçi kripto flash-crash / volatilite şokunda (ATR > %1.8 patlaması ve ani -%12 çöküş + dip tepkisi):
   // - Standart Agresif Bot (Adrenalin Yok): %90 kasa ile şoka girer, geniş stop-loss ve tam kasa yüzünden
@@ -590,7 +590,7 @@ class ERQuantumPlasmaModel {
   }
 
   /**
-   * Canlı Argus Trader Emir Döngüsü (tick) için Fibonacci + Adrenalin Kalkanı
+   * Canlı Tepegöz Trader Emir Döngüsü (tick) için Fibonacci + Adrenalin Kalkanı
    * ATR volatilitesi, BTC 15m/1s ivmesi ve portföy çekilmesine (drawdown) göre
    * kasa kilit oranını (%61.8 1/φ -> %76.4) ve aktif işlem bütçesini (%61.8 -> %23.6 1/φ³) ayarlar.
    */
@@ -706,7 +706,7 @@ if (require.main === module) {
   console.log(`  · Pasif Kontrol     : ${adr.passive.extracted.mean.toFixed(1)}±${adr.passive.extracted.se.toFixed(1)} enerji | Hayatta Kalma: %${(adr.passive.survival.mean * 100).toFixed(1)}`);
   console.log(`  · Nabız (EKG)       : Bazal 72 BPM → Şok Zirvesi ${adr.peakBpm} BPM → Toparlanma ${adr.finalBpm} BPM`);
   console.log('--------------------------------------------------------------------');
-  console.log('  📈 2) ARGUS KRİPTO FLASH-CRASH ADRENALİN + FİBONACCİ KALKANI (10.000 TL)');
+  console.log('  📈 2) TEPEGÖZ KRİPTO FLASH-CRASH ADRENALİN + FİBONACCİ KALKANI (10.000 TL)');
   console.log('--------------------------------------------------------------------');
   console.log(`  · 11B Adrenalin Bot : ${cryptoBt.adrenalineBot.finalEquity} TL (%+${cryptoBt.adrenalineBot.netReturnPct}) | Max Erime (DD): %${cryptoBt.adrenalineBot.maxDrawdownPct}`);
   console.log(`  · Standart Kripto   : ${cryptoBt.standardBot.finalEquity} TL (%${cryptoBt.standardBot.netReturnPct}) | Max Erime (DD): %${cryptoBt.standardBot.maxDrawdownPct}`);

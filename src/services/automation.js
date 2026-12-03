@@ -226,7 +226,7 @@ function setAutoStart(enable, batPath, logFn, opts) {
       fs.mkdirSync(STARTUP_DIR, { recursive: true });
       const content = `@echo off\r\nstart "" /min "${batPath}"\r\n`;
       fs.writeFileSync(STARTUP_CMD_PATH, content, "utf8");
-      if (logFn) logFn("Windows Oto-Başlatma Açıldı", "Bilgisayar açıldığında ARGUS arka planda kendisi başlayacak.");
+      if (logFn) logFn("Windows Oto-Başlatma Açıldı", "Bilgisayar açıldığında TEPEGÖZ arka planda kendisi başlayacak.");
       return { ok: true, enabled: true };
     } else {
       if (fs.existsSync(STARTUP_CMD_PATH)) fs.unlinkSync(STARTUP_CMD_PATH);

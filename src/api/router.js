@@ -562,7 +562,7 @@ function createRouter(deps) {
       GET: async (_req, res) => {
         const procs = await systemMonitor.getTopRamProcesses(false);
         sendJson(res, 200, {
-          version: "ARGUS v6.1 Mikro-Çekirdek",
+          version: "TEPEGÖZ v6.1 Mikro-Çekirdek",
           pid: process.pid,
           nodeVersion: process.version,
           processUptimeSec: Math.round(process.uptime()),
@@ -1305,7 +1305,7 @@ function createRouter(deps) {
         return;
       }
 
-      console.error("[ARGUS Router Error]", err && err.stack ? err.stack : err);
+      console.error("[TEPEGÖZ Router Error]", err && err.stack ? err.stack : err);
       sendJson(res, 500, {
         ok: false,
         error: err && err.message ? err.message : "Internal Server Error",

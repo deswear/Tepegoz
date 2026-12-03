@@ -52,7 +52,7 @@ const DEFAULT_PLUGINS = [
     urls: ["https://www.coingecko.com", "https://polymarket.com"],
     apps: [],
     speakText: "Piyasa ekranlari aciliyor dostum.",
-    createdBy: "ARGUS Oto-Kurulum",
+    createdBy: "TEPEGÖZ Oto-Kurulum",
   },
   {
     id: "plug_chill",
@@ -61,7 +61,7 @@ const DEFAULT_PLUGINS = [
     urls: ["https://www.youtube.com/results?search_query=turkce+chill+mix"],
     apps: [],
     speakText: "Muzik aciliyor, arkana yaslan.",
-    createdBy: "ARGUS Oto-Kurulum",
+    createdBy: "TEPEGÖZ Oto-Kurulum",
   },
 ];
 
@@ -172,7 +172,7 @@ function createApp(options = {}) {
     autopilotLog.unshift(entry);
     autopilotLog = autopilotLog.slice(0, 30);
     storage.writeJsonQueued(AUTOPILOT_LOG_FILE, autopilotLog).catch((err) => {
-      console.error("[ARGUS] autopilot-log write failed:", err.message);
+      console.error("[TEPEGÖZ] autopilot-log write failed:", err.message);
     });
     eventBus.broadcast("autopilot_log", { entry, logs: autopilotLog.slice(0, 6) });
   }
@@ -234,7 +234,7 @@ function createApp(options = {}) {
 
   async function createCustomSkill(
     { name, icon = "⚡", urls = [], apps = [], speakText = "" },
-    createdBy = "ARGUS AI"
+    createdBy = "TEPEGÖZ AI"
   ) {
     const safeUrls = (Array.isArray(urls) ? urls : [])
       .filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()))
@@ -355,7 +355,7 @@ function createApp(options = {}) {
         return { ok, message: ok ? `${payload.app} açıldı.` : "Bilinmeyen uygulama." };
       }
       case "speak": {
-        speechQueue.enqueueSpeech(payload.text || "Argus tam otomasyon aktif.");
+        speechQueue.enqueueSpeech(payload.text || "Tepegöz tam otomasyon aktif.");
         return { ok: true, message: "Ses kuyruğuna eklendi." };
       }
       case "temp_clean":
@@ -386,7 +386,7 @@ function createApp(options = {}) {
         return { ok: true, message: `Saat ${alm.time} için günlük alarm kuruldu.` };
       }
       case "create_custom_skill": {
-        const created = await createCustomSkill(payload, "ARGUS Kendi Ekledi");
+        const created = await createCustomSkill(payload, "TEPEGÖZ Kendi Ekledi");
         return { ok: true, message: `"${created.icon} ${created.name}" butonu eklendi!`, plugin: created };
       }
       case "self_check": {
@@ -426,7 +426,7 @@ function createApp(options = {}) {
       case "capture_clipboard":
         return await notesService.captureClipboard();
       case "save_note": {
-        const n = await notesService.addNote(payload.text, "ARGUS Not");
+        const n = await notesService.addNote(payload.text, "TEPEGÖZ Not");
         return n
           ? { ok: true, message: `Not kasasına kaydedildi: "${n.text}"`, note: n }
           : { ok: false, message: "Boş not." };
@@ -756,7 +756,7 @@ function createApp(options = {}) {
     if (msg) {
       proactiveAlerts.unshift({ id: `pro_${now}`, time: new Date().toLocaleTimeString("tr-TR"), message: msg });
       proactiveAlerts = proactiveAlerts.slice(0, 8);
-      addAutopilotLog("ARGUS Proaktif Dürtme", msg);
+      addAutopilotLog("TEPEGÖZ Proaktif Dürtme", msg);
       eventBus.broadcast("proactive_nudge", proactiveAlerts[0]);
     }
   }
@@ -812,7 +812,7 @@ function createApp(options = {}) {
     }
     if (changed) {
       storage.writeJsonQueued(ALARMS_FILE, alarms).catch((err) => {
-        console.error("[ARGUS] alarm write failed:", err.message);
+        console.error("[TEPEGÖZ] alarm write failed:", err.message);
       });
     }
   }
@@ -974,7 +974,7 @@ function createApp(options = {}) {
       const lock = storage.acquireInstanceLock(lockPath, targetPort);
       if (!lock.acquired) {
         const err = new Error(
-          `[ARGUS] Zaten çalışan bir örnek var (PID: ${lock.existingPid}, Port: ${lock.existingPort ?? "?"}). Çift yazma önlendi.`
+          `[TEPEGÖZ] Zaten çalışan bir örnek var (PID: ${lock.existingPid}, Port: ${lock.existingPort ?? "?"}). Çift yazma önlendi.`
         );
         err.code = "EINSTANCE_LOCKED";
         err.lock = lock;
@@ -1084,10 +1084,10 @@ async function startServer(options = {}) {
 
 if (require.main === module) {
   process.on("uncaughtException", (err) => {
-    console.error("[ARGUS Guard uncaughtException]", err.message);
+    console.error("[TEPEGÖZ Guard uncaughtException]", err.message);
   });
   process.on("unhandledRejection", (reason) => {
-    console.error("[ARGUS Guard unhandledRejection]", reason);
+    console.error("[TEPEGÖZ Guard unhandledRejection]", reason);
   });
 
   let activeApp = null;
@@ -1096,7 +1096,7 @@ if (require.main === module) {
   const gracefulShutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`[ARGUS] ${signal} alındı, temiz kapatılıyor...`);
+    console.log(`[TEPEGÖZ] ${signal} alındı, temiz kapatılıyor...`);
     const forceTimer = setTimeout(() => process.exit(1), 5000);
     forceTimer.unref?.();
     try {
@@ -1105,7 +1105,7 @@ if (require.main === module) {
       }
       process.exit(0);
     } catch (err) {
-      console.error("[ARGUS] Kapatma hatası:", err);
+      console.error("[TEPEGÖZ] Kapatma hatası:", err);
       process.exit(1);
     }
   };
@@ -1128,7 +1128,7 @@ if (require.main === module) {
       console.log(
         isLoopbackHost
           ? `ARGUS v8.0 GERCEK BINANCE OTONOM TRADER aktif (${boundHost}): http://localhost:${port} (LAN icin ARGUS_LAN=1 veya ARGUS_HOST=0.0.0.0)`
-          : `ARGUS v8.0 GERCEK BINANCE OTONOM TRADER aktif (${boundHost}): http://localhost:${port} | Mobil Wi-Fi: http://${tel.lanIp}:${port}`
+          : `TEPEGÖZ v8.0 GERCEK BINANCE OTONOM TRADER aktif (${boundHost}): http://localhost:${port} | Mobil Wi-Fi: http://${tel.lanIp}:${port}`
       );
     })
     .catch((err) => {
@@ -1136,7 +1136,7 @@ if (require.main === module) {
         console.log(err.message);
         process.exit(0);
       }
-      console.error("[ARGUS] Başlatma hatası:", err);
+      console.error("[TEPEGÖZ] Başlatma hatası:", err);
       process.exit(1);
     });
 }

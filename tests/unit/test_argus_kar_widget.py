@@ -13,11 +13,11 @@ assert spec.loader is not None
 spec.loader.exec_module(widget)
 
 
-class TestArgusKarWidget(unittest.TestCase):
+class TestTepegözKarWidget(unittest.TestCase):
     def test_format_widget_view_matches_snapshot(self):
         payload = widget.build_demo_payload()
         view = widget.format_widget_view(payload)
-        self.assertEqual(view["title"], "ARGUS Kâr")
+        self.assertEqual(view["title"], "TEPEGÖZ Kâr")
         self.assertEqual(view["equity_line"], "Kasa $103.99")
         self.assertEqual(view["peak_line"], "Zirve $105.55 • Düşüş %1.48")
         self.assertEqual(view["today_line"], "Bugün: +$0.288")
