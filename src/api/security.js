@@ -1,5 +1,5 @@
 const crypto = require("crypto");
-const { sealSecret, unsealSecret } = require("../core/dpapi-vault");
+const { DPAPI_PREFIX, sealSecret, unsealSecret } = require("../core/dpapi-vault");
 
 const LOCAL_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const MUTATING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
@@ -24,6 +24,11 @@ function safeEqualUtf8(a, b) {
   const bufB = Buffer.from(b, "utf8");
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function sealedOrUndefined(secret) {
+  const sealed = sealSecret(secret);
+  return typeof sealed === "string" && sealed.startsWith(DPAPI_PREFIX) ? sealed : undefined;
 }
 
 function isLocalRequest(req) {
@@ -95,8 +100,24 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
   const MAX_INTRUSION_ALERTS = 50;
   const intrusionAlerts = [];
 
+  const envProxyHops = Number.parseInt(process.env.ARGUS_TRUST_PROXY || "", 10);
+  const configProxyHops = Number.parseInt(initialConfig.trustProxyHops, 10);
+  const TRUST_PROXY_HOPS = Math.min(
+    5,
+    Math.max(0, Number.isFinite(configProxyHops) ? configProxyHops : Number.isFinite(envProxyHops) ? envProxyHops : 0)
+  );
+
   function clientKey(req) {
-    return String(req?.socket?.remoteAddress || "unknown");
+    const socketAddr = String(req?.socket?.remoteAddress || "unknown");
+    if (TRUST_PROXY_HOPS < 1) return socketAddr;
+    // Only entries appended by our own proxies are trusted; the client can forge the left side.
+    const raw = req?.headers?.["x-forwarded-for"];
+    const hops = (Array.isArray(raw) ? raw.join(",") : String(raw || ""))
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean);
+    const candidate = hops.length >= TRUST_PROXY_HOPS ? hops[hops.length - TRUST_PROXY_HOPS] : "";
+    return candidate && candidate.length <= 64 ? candidate : socketAddr;
   }
 
   function recordIntrusionAlert(req, pathname, reason) {
@@ -271,7 +292,8 @@ function createSecurityGuard({ securityFile, storage, initialConfig = {} } = {})
         pinHash: state.pinHash,
         pinSalt: state.pinSalt,
         requireLocalhostAuth: state.requireLocalhostAuth,
-        tokenSecret: sealSecret(state.tokenSecret),
+        // Without DPAPI the secret is never written in plaintext; tokens then reset on restart.
+        tokenSecret: sealedOrUndefined(state.tokenSecret),
       });
     }
   }
