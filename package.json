@@ -10,9 +10,6 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test \"tests/unit/*.test.js\"",
-    "coin-plan": "node scripts/coin-risk-plan.js",
-    "backtest": "node scripts/real-backtest.js",
-    "trend-paper": "node scripts/trend-paper.js",
     "check": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);if(e.isDirectory()&&e.name!=='node_modules'&&e.name!=='.git')walk(p);else if(e.isFile()&&e.name.endsWith('.js')){const r=cp.spawnSync(process.execPath,['--check',p],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1);}}}walk('.');\""
   }
 }

@@ -18,7 +18,7 @@
  *   1. Sohbet & Sesli Komut (Web Speech Recognition mikrofon desteği + şifreli tetikleyiciler HEPSİ, BASKIN, GECE, TEMİZLİK, KAÇIŞ)
  *   2. Neon / Hydrogen Dilim + Çoklu Ajan Swarm Orkestratörü & Haftalık Rapor + Tek Çıkış Kapısı (One Door Out) Onayı
  *   3. Agent-Reach Çoklu Platform Okuma (GitHub, V2EX, Web Jina/Exa) & OSINT Tarayıcı
- *   4. Telefon Köprüsü, Ortak Pano & Paper Trader Kontrolü
+ *   4. Telefon Köprüsü & Ortak Pano
  */
 
 const MANIFEST_JSON = JSON.stringify(
@@ -589,7 +589,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
       </div>
     </section>
 
-    <!-- SEKME 4: TELEFON KÖPRÜSÜ, ORTAK PANO & TRADER -->
+    <!-- SEKME 4: TELEFON KÖPRÜSÜ & ORTAK PANO -->
     <section class="tab-pane" id="pane-bridge">
       <div class="card">
         <div class="card-title">
@@ -597,7 +597,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <span class="pill" id="bridgeStatusPill">Dinleniyor</span>
         </div>
         <div class="input-bar">
-          <input type="text" id="deviceNameInput" placeholder="Telefon Adı" value="Berkehan Mobil" />
+          <input type="text" id="deviceNameInput" placeholder="Telefon Adı" value="Telefonum" />
         </div>
         <div class="chip-row">
           <button type="button" class="chip green" id="btnSendHeartbeat">💓 Şimdi Senkronla</button>
@@ -610,14 +610,6 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <button type="button" class="btn" id="btnPushClip">📋 Gönder</button>
         </div>
         <div class="mono-out" id="bridgeLogOut">Telefon kalp atışı (heartbeat) aktif — PC'den gelen komutlar otomatik yürütülür.</div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">
-          <span>📈 Tepegöz Trader Özeti</span>
-          <button type="button" class="pill" id="btnRefreshTrader" style="cursor:pointer;">🔄 Yenile</button>
-        </div>
-        <div class="mono-out" id="traderMobileOut">Yükleniyor...</div>
       </div>
     </section>
   </main>
@@ -637,7 +629,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
     </button>
     <button type="button" class="nav-btn" data-tab="bridge">
       <span class="nav-icon">📱</span>
-      <span>Köprü/Trader</span>
+      <span>Köprü</span>
     </button>
   </nav>
 
@@ -809,7 +801,6 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           const tab = btn.getAttribute("data-tab");
           document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
           document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + tab));
-          if (tab === "bridge") loadTraderSummary();
           if (tab === "neon") loadSwarmHistory();
         });
       });
@@ -1191,16 +1182,16 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
               humanApproved: Boolean(chk && chk.checked),
               workOrder: {
                 job: "mobile_quick_swarm_audit",
-                inputs: ["market_snapshot.json", "risk_snapshot.json"],
+                inputs: ["system_snapshot.json", "risk_snapshot.json"],
               },
               slices: [
                 {
-                  id: "slice_market",
+                  id: "slice_system",
                   provider: "hydrogen",
-                  files: ["market_snapshot.json"],
-                  tools: ["trader_status"],
-                  mockResult: "Piyasa denetimi temiz",
-                  traces: [{ value: "1", source: "market_snapshot.json", metric: "health" }],
+                  files: ["system_snapshot.json"],
+                  tools: ["phone_status"],
+                  mockResult: "Sistem denetimi temiz",
+                  traces: [{ value: "1", source: "system_snapshot.json", metric: "health" }],
                 },
                 {
                   id: "slice_risk",
@@ -1419,15 +1410,6 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           }
         });
       }
-
-      async function loadTraderSummary() {
-        const { ok, data } = await apiFetch("/api/trader");
-        if (!ok) return;
-        const outEl = document.getElementById("traderMobileOut");
-        if (outEl) outEl.textContent = data.summary || JSON.stringify(data.wallet || {}, null, 2);
-      }
-      const btnRefreshTraderEl = document.getElementById("btnRefreshTrader");
-      if (btnRefreshTraderEl) btnRefreshTraderEl.addEventListener("click", loadTraderSummary);
 
       async function pollStatus() {
         const { ok, status, data } = await apiFetch("/api/status");

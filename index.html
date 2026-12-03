@@ -11,8 +11,8 @@
       --panel-2: #131c2e;
       --border: #1e2c44;
       --accent: #38bdf8;
-      --green: #10b981;
-      --amber: #f59e0b;
+      --green: #38bdf8;
+      --amber: #38bdf8;
       --red: #ef4444;
       --text: #e2e8f0;
       --muted: #94a3b8;
@@ -39,7 +39,7 @@
     .clock-time { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; color: #fff; }
     .clock-date { font-size: 12px; color: var(--muted); }
     .ai-brain-panel {
-      background: linear-gradient(135deg, rgba(56,189,248,0.12), rgba(16,185,129,0.08));
+      background: var(--panel);
       border: 1px solid rgba(56,189,248,0.45);
       border-radius: 16px; padding: 16px 18px; display: grid; gap: 12px;
     }
@@ -47,31 +47,31 @@
       background: rgba(7,11,18,0.85); border: 1px solid var(--border); border-radius: 12px;
       padding: 12px; max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
     }
-    .msg { padding: 10px 13px; border-radius: 10px; font-size: 13px; line-height: 1.5; max-width: 90%; }
+    .msg { padding: 10px 13px; border-radius: 10px; font-size: 13px; line-height: 1.5; max-width: 90%; white-space: pre-line; }
     .msg.user { background: #172a45; color: #fff; align-self: flex-end; border: 1px solid rgba(56,189,248,0.35); }
-    .msg.ai { background: #0c1718; color: #e2e8f0; align-self: flex-start; border: 1px solid rgba(16,185,129,0.35); }
+    .msg.ai { background: #0f1724; color: #e2e8f0; align-self: flex-start; border: 1px solid rgba(56,189,248,0.35); }
     .tool-tag {
       display: inline-block; margin-top: 6px; margin-right: 6px; padding: 3px 8px; border-radius: 6px;
-      font-size: 11px; font-weight: 600; background: rgba(16,185,129,0.18); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4);
+      font-size: 11px; font-weight: 600; background: rgba(56,189,248,0.18); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.4);
     }
     .ai-settings {
       background: rgba(7,11,18,0.88); border: 1px dashed var(--border); border-radius: 10px;
       padding: 12px; display: none; gap: 10px;
     }
     .mobile-banner {
-      background: rgba(245,158,11,0.10); border: 1px solid rgba(245,158,11,0.35);
+      background: rgba(56,189,248,0.10); border: 1px solid rgba(56,189,248,0.35);
       border-radius: 14px; padding: 14px 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
     }
     .autopilot-banner {
-      background: linear-gradient(135deg, rgba(16,185,129,0.10), rgba(14,21,34,0.9));
-      border: 1px solid rgba(16,185,129,0.35);
+      background: linear-gradient(135deg, rgba(56,189,248,0.10), rgba(14,21,34,0.9));
+      border: 1px solid rgba(56,189,248,0.35);
       border-radius: 16px; padding: 16px 18px; display: grid; gap: 12px;
     }
     .auto-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
     .auto-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .pill {
       font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px;
-      background: rgba(16,185,129,0.15); border: 1px solid rgba(16,185,129,0.4); color: #6ee7b7;
+      background: rgba(56,189,248,0.15); border: 1px solid rgba(56,189,248,0.4); color: #7dd3fc;
     }
     .chip {
       font-size: 11px; padding: 5px 10px; border-radius: 999px; cursor: pointer;
@@ -104,8 +104,8 @@
     }
     button:hover { border-color: var(--accent); background: #18253b; }
     button.primary { background: var(--accent); color: #05111c; border-color: var(--accent); }
-    button.green { background: rgba(16,185,129,0.16); border-color: rgba(16,185,129,0.45); color: #6ee7b7; }
-    button.amber { background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.45); color: #fcd34d; }
+    button.green { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.45); color: #7dd3fc; }
+    button.amber { background: var(--panel-2); border-color: var(--border); color: var(--text); }
     button.danger { background: rgba(239,68,68,0.15); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; }
     input, select {
@@ -158,7 +158,7 @@
     <!-- Mobile / Phone Crash-Free LAN Bridge -->
     <div class="mobile-banner">
       <div>
-        <div style="font-size:13px;font-weight:700;color:#fcd34d;">📱 Telefondan Çökmeden Bağlan (Aynı Wi-Fi Üzerinden)</div>
+        <div style="font-size:13px;font-weight:700;color:#bae6fd;">📱 Telefondan Çökmeden Bağlan (Aynı Wi-Fi Üzerinden)</div>
         <div style="font-size:12px;color:#cbd5e1;margin-top:2px;">
           Telefon tarayıcından direkt aç: <strong id="lanUrlText" style="color:#fff;">http://...</strong> (Hafif arayüz, bağlantı kopunca çökmez)
         </div>
@@ -212,9 +212,7 @@
       </div>
 
       <div class="chat-box" id="chatBox">
-        <div class="msg ai">
-          Selam dostum! ÇOK DÜŞÜNMEDEN direkt konuya giriyorum — artık senin dijital ikizin gibiyim. Sıfır nutuk, TAM OTOMASYON! Ne lazımsa söyle, anında halledelim.
-        </div>
+        <div class="msg ai">Selam dostum! ÇOK DÜŞÜNMEDEN direkt konuya giriyorum — artık senin dijital ikizin gibiyim. Sıfır nutuk, TAM OTOMASYON! Ne lazımsa söyle, anında halledelim.</div>
       </div>
 
       <div class="row" style="align-items:center;">
@@ -233,16 +231,16 @@
 
       <div class="row" style="align-items:center;">
         <span style="font-size:11px;color:var(--muted);">Tek-Kelime Kodlar:</span>
-        <span class="chip" style="border-color:rgba(245,158,11,0.5);color:#fcd34d;" onclick="sendAiChat('GECE')">🌙 GECE</span>
-        <span class="chip" style="border-color:rgba(245,158,11,0.5);color:#fcd34d;" onclick="sendAiChat('BASKIN')">⚡ BASKIN</span>
-        <span class="chip" style="border-color:rgba(245,158,11,0.5);color:#fcd34d;" onclick="sendAiChat('TEMİZLİK')">🧹 TEMİZLİK</span>
+        <span class="chip" style="border-color:rgba(56,189,248,0.5);color:#bae6fd;" onclick="sendAiChat('GECE')">🌙 GECE</span>
+        <span class="chip" style="border-color:rgba(56,189,248,0.5);color:#bae6fd;" onclick="sendAiChat('BASKIN')">⚡ BASKIN</span>
+        <span class="chip" style="border-color:rgba(56,189,248,0.5);color:#bae6fd;" onclick="sendAiChat('TEMİZLİK')">🧹 TEMİZLİK</span>
         <span class="chip" style="border-color:rgba(239,68,68,0.5);color:#fca5a5;" onclick="sendAiChat('KAÇIŞ')">🔒 KAÇIŞ</span>
         <span class="chip" onclick="sendAiChat('Bilgisayarımın durumuna bak, bana dobra bir roast at ve gaz ver dostum')">😈 Gaz Ver / Roast At</span>
       </div>
     </div>
 
     <!-- Digital Twin (Clone) Style Memory + 4 Traits Card -->
-    <div class="card" style="border-color:rgba(16,185,129,0.4);">
+    <div class="card" style="border-color:rgba(56,189,248,0.4);">
       <h2>
         <span>🪞 DİJİTAL İKİZİN (4 TRAİT AKTİF: PROAKTİF + KODLAR + ROAST + HAFIZA)</span>
         <div class="row">
@@ -250,7 +248,7 @@
           <span class="badge" id="twinNameBadge">TEPEGÖZ (Senin İkizin)</span>
         </div>
       </h2>
-      <div id="proactiveNudgeBox" style="background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);border-radius:10px;padding:10px 12px;font-size:12px;color:#fde68a;display:none;align-items:center;justify-content:space-between;gap:10px;">
+      <div id="proactiveNudgeBox" style="background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);border-radius:10px;padding:10px 12px;font-size:12px;color:#bae6fd;display:none;align-items:center;justify-content:space-between;gap:10px;">
         <span id="proactiveNudgeText"></span>
         <button onclick="fetchProactive(true)" style="padding:4px 9px;font-size:11px;">Yenile</button>
       </div>
@@ -261,7 +259,7 @@
         <input type="text" id="newTwinPhrase" placeholder='Söz öğret (ör. "Füze gibi ol")' style="flex:1;min-width:180px;" onkeydown="if(event.key==='Enter')addTwinPhrase()" />
         <button class="green" onclick="addTwinPhrase()">+ Söz Öğret</button>
       </div>
-      <div style="font-size:11px;color:#6ee7b7;margin-top:4px;">🧠 Kişisel Hafıza Kasası (Senin Hakkında Bildikleri):</div>
+      <div style="font-size:11px;color:#7dd3fc;margin-top:4px;">🧠 Kişisel Hafıza Kasası (Senin Hakkında Bildikleri):</div>
       <div class="row" id="twinFactsRow"></div>
       <div class="row">
         <input type="text" id="newTwinFact" placeholder='Kendinle ilgili kalıcı bilgi ekle (ör. "Sabah kahvesiz çalışmam", "Hedefim X")' style="flex:1;min-width:200px;" onkeydown="if(event.key==='Enter')addTwinFact()" />
@@ -445,92 +443,6 @@
           <button class="primary" onclick="addManualNote()">Kaydet</button>
         </div>
         <div class="alarm-list" id="notesListBox"></div>
-      </div>
-    </div>
-
-    <!-- 4.5 Tepegöz Autonomous Trader & Sideways Market Profit Maximization Dashboard -->
-    <div class="card" style="border-color:rgba(16,185,129,0.5);">
-      <h2>
-        <span>📈 TEPEGÖZ OTONOM TRADER — YATAY PİYASA (RANGE / GRID / BB) KAR MAKSİMİZASYON MOTORU</span>
-        <div class="row">
-          <a href="/desktop" style="text-decoration:none;"><button class="green" style="padding:4px 10px;font-size:11px;">🖥️ Masaüstü Kâr/Zarar (PnL) Uygulaması</button></a>
-          <span class="badge" id="traderModeBadge">ÖRNEK / PAPER</span>
-          <span class="pill" id="traderAutoBadge">Otonom: AKTİF</span>
-          <button onclick="loadTraderDashboard()" style="padding:4px 10px;font-size:11px;">Yenile</button>
-        </div>
-      </h2>
-
-      <div class="stat-row">
-        <div class="stat">
-          <div class="stat-label">Cüzdan (TRY / USDT)</div>
-          <div class="stat-val" id="traderWalletStat">TRY 5000 / $250</div>
-        </div>
-        <div class="stat">
-          <div class="stat-label">Skor &amp; Net Kâr/Zarar</div>
-          <div class="stat-val" id="traderScoreStat">0K / 0Z (0.00)</div>
-        </div>
-        <div class="stat">
-          <div class="stat-label">Piyasa Rejimi (ADX / BB Genişliği)</div>
-          <div class="stat-val" id="traderRegimeStat">YATAY_RANGE</div>
-        </div>
-      </div>
-
-      <div class="row" style="align-items:center;">
-        <select id="traderStrategySelect" style="flex:1;min-width:210px;">
-          <option value="agresif">🔥 Agresif Turbo Kar (Compound Scalp &amp; %86-%95 Bileşik Kasa)</option>
-          <option value="auto">🤖 Otomatik Rejim Algılayıcı (Yatayda BB/Grid • Trendde Momentum)</option>
-          <option value="range_scalp">🎯 Yatay Kanal BB + StochRSI Mean-Reversion Scalp</option>
-          <option value="grid">🕸️ Dinamik 5-Kademe Bollinger / ATR Grid</option>
-          <option value="trend">🚀 ADX + EMA Trend Takip</option>
-        </select>
-        <button class="primary" onclick="changeTraderStrategy()">Strateji Uygula</button>
-        <button class="amber" onclick="runTraderBacktest()">🧪 Yatay Piyasa Backtest &amp; Kar Simülasyonu</button>
-        <button class="green" onclick="runTraderPortfolioBacktest()">🎯 Canlı Fırsat Tarayıcı &amp; Çoklu-Coin Portföy Simülatörü</button>
-        <button class="primary" onclick="runTraderTournament()">🏆 Strateji Turnuvası &amp; Otonom Parametre Optimizatörü</button>
-        <button class="green" onclick="runTraderWalkForward()">🔬 Walk-Forward Doğrulama &amp; VWAP/Pivot</button>
-        <button class="amber" onclick="runTraderMonteCarlo()">🎲 Monte Carlo &amp; Kelly Risk Stres Testi</button>
-        <button class="green" onclick="runTraderFastForward()">⚡ Hızlı Kazanç Üret (+18 Mum Otonom Al-Sat)</button>
-        <button class="primary" onclick="runTraderWatchdog()">🛰️ 7/24 Sürekli Takip &amp; Watchdog</button>
-        <button onclick="toggleTraderAuto()" id="traderToggleBtn">Otonom Aç/Kapat</button>
-        <button class="danger" onclick="resetTraderPaper()">Örnek Kasayı Sıfırla</button>
-      </div>
-
-      <div class="row" style="align-items:center;">
-        <input type="text" id="traderSymbolInput" placeholder="Sembol (ör. DOGETRY, XRPTRY, SOLUSDT)" value="DOGETRY" style="width:170px;" />
-        <input type="number" id="traderAmountInput" placeholder="Tutar (TRY/USDT)" value="100" style="width:140px;" />
-        <button class="green" onclick="manualTraderBuy()">Manuel Al</button>
-        <button class="danger" onclick="manualTraderSell()">Manuel Sat</button>
-        <button onclick="addTraderWatchSymbol()">+ Radara Ekle</button>
-      </div>
-
-      <div id="traderWatchdogBox" style="display:none;background:rgba(16,185,129,0.09);border:1px solid rgba(16,185,129,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
-      <div id="traderBacktestBox" style="display:none;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.4);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
-      <div id="traderPortfolioBox" style="display:none;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
-      <div id="traderTournamentBox" style="display:none;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
-      <div id="traderWalkForwardBox" style="display:none;background:rgba(139,92,246,0.12);border:1px solid rgba(139,92,246,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
-      <div id="traderMonteCarloBox" style="display:none;background:rgba(236,72,153,0.12);border:1px solid rgba(236,72,153,0.45);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
-      <div id="traderJournalBox" style="display:none;background:rgba(14,165,233,0.09);border:1px solid rgba(14,165,233,0.38);border-radius:10px;padding:10px 12px;font-size:12px;color:#e2e8f0;"></div>
-
-      <div style="overflow-x:auto;">
-        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
-          <thead>
-            <tr style="border-bottom:1px solid var(--border);color:var(--muted);">
-              <th style="padding:6px;">Parite</th>
-              <th style="padding:6px;">Fiyat</th>
-              <th style="padding:6px;">Fırsat &amp; Konflüans</th>
-              <th style="padding:6px;">Rejim / Strateji</th>
-              <th style="padding:6px;">ADX</th>
-              <th style="padding:6px;">RSI / StochK</th>
-              <th style="padding:6px;">Order Flow &amp; MACD</th>
-              <th style="padding:6px;">BB %B &amp; Bantlar</th>
-              <th style="padding:6px;">ATR%</th>
-              <th style="padding:6px;">Grid Al / Sat</th>
-              <th style="padding:6px;">VWAP &amp; Pivot S/R</th>
-              <th style="padding:6px;">Sinyal</th>
-            </tr>
-          </thead>
-          <tbody id="traderRadarTableBody"></tbody>
-        </table>
       </div>
     </div>
 
@@ -908,9 +820,9 @@
       const pending = Array.isArray(extras.pendingActions) ? extras.pendingActions : [];
       if (pending.length > 0) {
         const pBox = document.createElement("div");
-        pBox.style.cssText = "margin-top:8px;padding:8px;border:1px solid rgba(250,204,21,.45);border-radius:8px;background:rgba(250,204,21,.08);";
+        pBox.style.cssText = "margin-top:8px;padding:8px;border:1px solid rgba(56,189,248,.45);border-radius:8px;background:rgba(56,189,248,.08);";
         const title = document.createElement("div");
-        title.style.cssText = "font-size:11px;font-weight:700;color:#fde047;margin-bottom:6px;";
+        title.style.cssText = "font-size:11px;font-weight:700;color:#7dd3fc;margin-bottom:6px;";
         title.textContent = extras.injectionWarning
           ? "⚠️ Güvenlik Uyarısı: Şüpheli istem algılandı — aşağıdaki işlemler insan onayı olmadan çalıştırılmaz:"
           : "🔒 İnsan Onayı Gereken İşlemler (One Door Out):";
@@ -930,7 +842,7 @@
           const approveBtn = document.createElement("button");
           approveBtn.type = "button";
           approveBtn.textContent = "✅ Onayla";
-          approveBtn.style.cssText = "padding:3px 8px;border-radius:6px;border:1px solid #22c55e;background:rgba(34,197,94,.2);color:#bbf7d0;cursor:pointer;font-size:11px;";
+          approveBtn.style.cssText = "padding:3px 8px;border-radius:6px;border:1px solid #38bdf8;background:rgba(56,189,248,.2);color:#e0f2fe;cursor:pointer;font-size:11px;";
 
           const cancelBtn = document.createElement("button");
           cancelBtn.type = "button";
@@ -1061,7 +973,7 @@
         const logBox = document.getElementById("autopilotLogBox");
         logBox.innerHTML = (data.autopilotLog || []).slice(0, 6).map(item => `
           <div class="log-entry">
-            <div style="font-weight:700;color:#6ee7b7;">⚡ ${item.time} — ${item.title}</div>
+            <div style="font-weight:700;color:#7dd3fc;">⚡ ${item.time} — ${item.title}</div>
             <div style="color:#94a3b8;margin-top:2px;">${item.detail}</div>
           </div>
         `).join("");
@@ -1336,398 +1248,6 @@
     }
     loadArchitecture();
 
-    let currentTraderEnabled = true;
-    let indexAutoWarmupDone = false;
-    async function runTraderFastForward(steps = 18, silent = false) {
-      try {
-        const res = await fetch("/api/trader", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "fast_forward", steps })
-        });
-        const data = await res.json();
-        if (!silent && data.message) showToast(data.message);
-        await loadTraderDashboard();
-      } catch {}
-    }
-
-    async function loadTraderDashboard() {
-      try {
-        const res = await fetch("/api/trader");
-        if (!res.ok) return;
-        const t = await res.json();
-        if (
-          t.paperMode &&
-          !indexAutoWarmupDone &&
-          (!t.stats || (t.stats.wins || 0) === 0)
-        ) {
-          indexAutoWarmupDone = true;
-          await runTraderFastForward(24, true);
-          return;
-        }
-        currentTraderEnabled = Boolean(t.enabled);
-        document.getElementById("traderModeBadge").textContent = t.paperMode ? "ÖRNEK / PAPER MOD" : "CANLI BINANCE";
-        document.getElementById("traderAutoBadge").textContent = "Otonom: " + (t.enabled ? "AKTİF" : "DURAKLATILDI");
-        document.getElementById("traderWalletStat").textContent =
-          `TRY ${(t.wallet?.TRY || 0).toFixed(2)} / $${(t.wallet?.USDT || 0).toFixed(2)}`;
-        const st = t.stats || { wins: 0, losses: 0, netPnl: 0 };
-        document.getElementById("traderScoreStat").textContent =
-          `${st.wins}K / ${st.losses}Z (${st.netPnl >= 0 ? "+" : ""}${st.netPnl})`;
-        const reg = t.regimeSummary || {};
-        document.getElementById("traderRegimeStat").textContent =
-          `${reg.dominantRegime || "YATAY_RANGE"} (ADX:${reg.avgAdx || 15} | BB%:${reg.avgBandwidthPct || 1.2})`;
-        const sel = document.getElementById("traderStrategySelect");
-        if (sel && t.strategyMode) sel.value = t.strategyMode;
-
-        const tbody = document.getElementById("traderRadarTableBody");
-        if (tbody) {
-          tbody.innerHTML = (t.market || []).map(m => {
-            const bbText = m.bb
-              ? `%B:${m.bb.percentB} (${m.bb.lower} / ${m.bb.middle} / ${m.bb.upper} | BW:%${m.bb.bandwidthPct})`
-              : "-";
-            const gridText = m.grid ? `Al≤${m.grid.buyZoneMax} / Sat≥${m.grid.sellZoneMin}` : "-";
-            const vwapText = (m.vwap !== undefined && m.pivots)
-              ? `VWAP:${m.vwap} (${m.vwapDistPct >= 0 ? "+" : ""}${m.vwapDistPct}%) | P:${m.pivots.pivot} [S1:${m.pivots.s1} / R1:${m.pivots.r1}]`
-              : "-";
-            const flow = m.orderFlow || {};
-            const macd = m.macd || {};
-            const mtf = m.mtf || {};
-            const div = m.divergence || {};
-            const divBadge = div.bullishDivergence ? " 🟢PozUyum" : div.bearishDivergence ? " 🔴NegUyum" : "";
-            const mtfBadge = mtf.htfTrend ? ` | 15m:${mtf.htfTrend}` : "";
-            const flowText = m.orderFlow
-              ? `Alıcı:%${flow.buyPressurePct}${flow.absorptionDetected ? " 🛡️Emilim" : ""} | MACD:${macd.risingHist ? "▲" : "▼"}${macd.histogram ?? 0}${mtfBadge}${divBadge}`
-              : "-";
-            const oppScore = m.opportunityScore ?? "-";
-            const confCount = m.confluenceCount ?? 0;
-            const oppColor = oppScore >= 75 ? "#6ee7b7" : oppScore >= 55 ? "#fcd34d" : "#94a3b8";
-            return `<tr style="border-bottom:1px solid rgba(30,44,68,0.6);">
-              <td style="padding:6px;font-weight:700;color:#fff;">${m.symbol}</td>
-              <td style="padding:6px;">${m.price ?? "-"}</td>
-              <td style="padding:6px;font-weight:700;color:${oppColor};">🎯 ${oppScore}/100 <span style="font-size:10px;color:#94a3b8;">(${confCount} teyit)</span></td>
-              <td style="padding:6px;"><span class="badge">${m.regime || "YATAY_RANGE"} • ${m.activeStrategy || "auto"}</span></td>
-              <td style="padding:6px;">${m.adx ?? "-"}</td>
-              <td style="padding:6px;">${m.rsi ?? "-"} / ${m.stochK ?? "-"}</td>
-              <td style="padding:6px;font-size:11px;">${flowText}</td>
-              <td style="padding:6px;font-size:11px;">${bbText}</td>
-              <td style="padding:6px;">%${m.atrPct ?? "-"}</td>
-              <td style="padding:6px;font-size:11px;">${gridText}</td>
-              <td style="padding:6px;font-size:11px;">${vwapText}</td>
-              <td style="padding:6px;font-weight:700;color:${String(m.signal || "").startsWith("AL_") ? "#6ee7b7" : "#cbd5e1"};">${m.signal || "BEKLE"}</td>
-            </tr>`;
-          }).join("");
-        }
-
-        if (t.lastBacktest) renderBacktestBox(t.lastBacktest);
-        if (t.lastPortfolioBacktest) renderPortfolioBox(t.lastPortfolioBacktest);
-        if (t.lastTournament) renderTournamentBox(t.lastTournament);
-        if (t.lastWalkForward) renderWalkForwardBox(t.lastWalkForward);
-        if (t.lastMonteCarlo) renderMonteCarloBox(t.lastMonteCarlo);
-        if (t.watchdog && (t.watchdog.cyclesRun > 0 || (t.watchdogLogs && t.watchdogLogs.length > 0))) {
-          renderWatchdogBox(t.watchdog, t.watchdogLogs, t.equityHistory);
-        }
-        renderLiveJournalBox(t.liveJournalMetrics, t.closedTrades, t.positions);
-      } catch {}
-    }
-
-    function renderWatchdogBox(wd, logs, eqHist) {
-      const box = document.getElementById("traderWatchdogBox");
-      if (!box || !wd) return;
-      box.style.display = "block";
-      const logList = Array.isArray(logs) ? logs : [];
-      const eqList = Array.isArray(eqHist) ? eqHist : [];
-      const lastEq = eqList.length ? eqList[eqList.length - 1] : null;
-      const healthColor = wd.healthStatus === "HEALTHY" ? "#6ee7b7" : "#fcd34d";
-      const recentLogsHtml = logList.slice(0, 3).map(l =>
-        `<code>[#${l.cycle} ${l.time}]</code> ${l.dominantRegime} • Alıcı:%${l.avgBuyPressurePct} • Lider:<strong>${l.topSymbol || "-"}</strong> (${l.topScore}/100, ${l.topConfluence} teyit) • <em>${l.adaptationAction}</em>`
-      ).join("<br/>");
-      box.innerHTML =
-        `<strong>🛰️ 7/24 Sürekli Takip &amp; Otonom Watchdog Telemetrisi (Döngü: #${wd.cyclesRun || 0} • Canlı SSE Stream):</strong><br/>` +
-        `• <strong>Sistem Sağlığı:</strong> <strong style="color:${healthColor};">${wd.healthStatus || "HEALTHY"}</strong> | <strong>Zirve Özsermaye:</strong> <code>${wd.sessionPeakEquity || "-"}</code> | <strong>Canlı Çekilme (DD):</strong> <code>%${wd.liveDrawdownPct || 0}</code> | <strong>Günlük %3 Zarar Kalkanı:</strong> <strong style="color:#6ee7b7;">%${wd.dailyLossRemainingPct ?? 100} Sağlam</strong>` +
-        (lastEq ? ` | <strong>Anlık Özsermaye:</strong> <code>${lastEq.equity}</code>` : "") + `<br/>` +
-        (wd.activeAlert ? `• <strong>⚠️ Aktif Risk Uyarısı:</strong> <span style="color:#fca5a5;">${wd.activeAlert}</span><br/>` : "") +
-        (recentLogsHtml ? `<div style="margin-top:4px;padding-top:4px;border-top:1px solid rgba(16,185,129,0.25);">${recentLogsHtml}</div>` : "");
-    }
-
-    async function runTraderWatchdog() {
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "watchdog", autoAdapt: true })
-      });
-      const data = await res.json();
-      renderWatchdogBox(data.watchdog, data.watchdogLogs, data.equityHistory);
-      showToast(data.message || "7/24 Watchdog denetimi tamamlandı");
-      loadTraderDashboard();
-    }
-
-    function renderLiveJournalBox(jm, closedTrades, openPositions) {
-      const box = document.getElementById("traderJournalBox");
-      if (!box) return;
-      const trades = Array.isArray(closedTrades) ? closedTrades : [];
-      const openPos = Array.isArray(openPositions) ? openPositions : [];
-      if (trades.length === 0 && openPos.length === 0) {
-        box.style.display = "none";
-        return;
-      }
-      box.style.display = "block";
-      const m = jm || {};
-      const openHtml = openPos.length > 0
-        ? `• <strong>Açık Pozisyon &amp; Akıllı Başabaş/Kâr Kalkanı:</strong> ` +
-          openPos.map(p => `${p.symbol} @ ${p.entryPrice} (Stop: <code>${p.stopPrice}</code>${p.breakevenLocked ? " 🛡️Başabaş Kilitli" : ""} | TP: <code>${p.tpPrice ? Number(p.tpPrice).toFixed(4) : "-"}</code>)`).join(" • ") + `<br/>`
-        : "";
-      const recentHtml = trades.slice(0, 4).map(tr =>
-        `<code>${tr.symbol}</code> ${tr.pnl >= 0 ? "+" : ""}${tr.pnl} ${tr.quoteAsset || ""} (${tr.pnlPct >= 0 ? "+" : ""}%${tr.pnlPct} • ${tr.exitReason})`
-      ).join(" | ");
-      box.innerHTML =
-        `<strong>📓 Canlı İşlem Günlüğü (Trade Journal) &amp; Akıllı Pozisyon Koruması:</strong><br/>` +
-        openHtml +
-        `• <strong>Canlı İstatistik (${m.totalTrades || 0} Kapalı İşlem):</strong> Kazanma: <strong>%${m.winRatePct || 0}</strong> (${m.wins || 0}K / ${m.losses || 0}Z) | Profit Factor: <strong>${m.profitFactor || 0}</strong> | Payoff Ratio: <strong>${m.payoffRatio || 0}</strong> | İşlem Başı Beklenti: <strong>${(m.expectancyPerTrade || 0) >= 0 ? "+" : ""}${m.expectancyPerTrade || 0}</strong> | Sharpe: <strong>${m.sharpeProxy || 0}</strong><br/>` +
-        (recentHtml ? `• <strong>Son Kapanan İşlemler:</strong> ${recentHtml}` : "");
-    }
-
-    function renderMonteCarloBox(mc) {
-      const box = document.getElementById("traderMonteCarloBox");
-      if (!box || !mc) return;
-      box.style.display = "block";
-      const dist = mc.distribution || {};
-      const dd = mc.drawdownRisk || {};
-      const kelly = mc.kelly || {};
-      const base = mc.baseSimulation || {};
-      box.innerHTML =
-        `<strong>🎲 Monte Carlo &amp; Kelly Risk Stres Simülasyonu (${mc.symbol} • ${mc.iterations} Patika x ${mc.tradesPerPath} İşlem • Kayma:${mc.slippageBps}bps • Mod:${mc.strategyMode}):</strong><br/>` +
-        `• <strong>Stres Derecesi:</strong> <strong style="color:${mc.stressPassed ? "#6ee7b7" : "#fca5a5"};">${mc.stressGrade}</strong> | <strong>Kârlı Patika Oranı:</strong> <strong>%${dd.profitablePathsPct}</strong> | <strong>Baz Simülasyon:</strong> Net ${base.netPnl >= 0 ? "+" : ""}${base.netPnl} (%${base.netPnlPct}, PF:${base.profitFactor}, Payoff:${base.payoffRatio})<br/>` +
-        `• <strong>Getiri Dağılımı (Yüzdelik Dilimler):</strong> En Kötü %5 (P05): <code>%${dist.p05ReturnPct}</code> (${dist.p05Capital}) | Medyan (P50): <strong style="color:#6ee7b7;">${dist.p50ReturnPct >= 0 ? "+" : ""}%${dist.p50ReturnPct}</strong> (${dist.p50Capital}) | En İyi %5 (P95): <strong style="color:#38bdf8;">+%${dist.p95ReturnPct}</strong> (${dist.p95Capital})<br/>` +
-        `• <strong>Çekilme (Drawdown) &amp; Kuyruk Riski:</strong> Medyan MaxDD: <code>%${dd.medianMaxDdPct}</code> | P95 MaxDD (Güven Sınırı): <code>%${dd.p95MaxDdPct}</code> | Günlük %${mc.dailyLossLimitPct} Zarar Kilidi Tetiklenme: <code>%${dd.killSwitchTriggerRatePct}</code><br/>` +
-        `• <strong>Matematiksel Kelly Kasa Boyutlandırma:</strong> Full-Kelly: <code>%${Math.round((kelly.fullKellyFraction || 0) * 100)}</code> | Kurumsal Half-Kelly: <strong style="color:#fcd34d;">%${Math.round((kelly.halfKellyFraction || 0) * 100)}</strong> | Quarter-Kelly: <code>%${Math.round((kelly.quarterKellyFraction || 0) * 100)}</code> | Önerilen Güvenli Marjin: <strong>%${Math.round((kelly.recommendedMarginFraction || 0.35) * 100)}</strong>`;
-    }
-
-    async function runTraderMonteCarlo() {
-      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
-      const strategyMode = document.getElementById("traderStrategySelect").value || "agresif";
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "monte_carlo", symbol, strategyMode, bars: 160, iterations: 150 })
-      });
-      const data = await res.json();
-      renderMonteCarloBox(data);
-      showToast(data.message || "Monte Carlo & Kelly stres testi tamamlandı");
-      loadTraderDashboard();
-    }
-
-    function renderBacktestBox(bt) {
-      const box = document.getElementById("traderBacktestBox");
-      if (!box || !bt) return;
-      box.style.display = "block";
-      const base = bt.baselineComparison || {};
-      const aggr = bt.agresifComparison || {};
-      const jm = bt.journalMetrics || {};
-      const aggrLine = aggr.netPnl !== undefined
-        ? `• <strong>🔥 Agresif Turbo Kar (Compound Scalp %86-%95 Kasa):</strong> Net Kâr: <strong style="color:#38bdf8;">+${aggr.netPnl} (%${aggr.netPnlPct})</strong> | Kazanma: <strong>%${aggr.winRatePct}</strong> (${aggr.wins}K / ${aggr.losses}Z, MaxDD: %${aggr.maxDrawdownPct}) | Standart Moda Göre Ekstra: <strong style="color:#6ee7b7;">+${aggr.extraProfitOverStandardPnl} (+%${aggr.extraProfitOverStandardPct})</strong><br/>`
-        : "";
-      const journalLine = jm.totalTrades !== undefined
-        ? `• <strong>Günlük / Risk Metrikleri:</strong> PF: <strong>${jm.profitFactor}</strong> | Payoff: <strong>${jm.payoffRatio}</strong> | İşlem Başı Beklenti: <strong>${jm.expectancyPerTrade >= 0 ? "+" : ""}${jm.expectancyPerTrade}</strong> | Sharpe Proxy: <strong>${jm.sharpeProxy}</strong> | Max Seri: ${jm.maxConsecutiveWins}K / ${jm.maxConsecutiveLosses}Z<br/>`
-        : "";
-      box.innerHTML =
-        `<strong>🧪 Yatay Piyasa Backtest Sonucu (${bt.symbol} • ${bt.candlesCount} Mum • Strateji: ${bt.strategyMode}):</strong><br/>` +
-        `• <strong>Seçili Motor (${bt.strategyMode}):</strong> Net Kâr: <strong style="color:#6ee7b7;">${bt.netPnl >= 0 ? "+" : ""}${bt.netPnl} (%${bt.netPnlPct})</strong> | Kazanma Oranı: <strong>%${bt.winRatePct}</strong> (${bt.wins}K / ${bt.losses}Z, Toplam: ${bt.totalTrades} işlem, MaxDD: %${bt.maxDrawdownPct})<br/>` +
-        journalLine +
-        aggrLine +
-        `• <strong>Eski Baseline Strateji:</strong> Net Kâr: ${base.netPnl >= 0 ? "+" : ""}${base.netPnl} (%${base.netPnlPct}) | Kazanma Oranı: %${base.winRatePct} (${base.wins}K / ${base.losses}Z)<br/>` +
-        `• <strong>Yatay Piyasa Ekstra Kâr Üstünlüğü (Komisyon Sonrası Net):</strong> <strong style="color:#fcd34d;">+${base.outperformancePnl} (+%${base.outperformancePct})</strong>`;
-    }
-
-    function renderPortfolioBox(pb) {
-      const box = document.getElementById("traderPortfolioBox");
-      if (!box || !pb) return;
-      box.style.display = "block";
-      const cmp = pb.singleCoinComparison || {};
-      const topRanks = (pb.topOpportunities || []).slice(0, 5).map(o => `${o.rank}. ${o.symbol} (${o.opportunityScore}/100 • ${o.signal})`).join(" | ");
-      const coinBreakdown = (pb.perCoinStats || []).map(c => `${c.symbol}: ${c.netPnl >= 0 ? "+" : ""}${c.netPnl} (${c.wins}K/${c.losses}Z)`).join(" • ");
-      box.innerHTML =
-        `<strong>🎯 Canlı Fırsat Tarayıcı &amp; Çoklu-Coin Portföy Rotasyon Simülasyonu (${(pb.symbols || []).join(", ")} • ${pb.candlesCount} Mum • Mod: ${pb.strategyMode}):</strong><br/>` +
-        `• <strong>Çoklu-Coin Bileşik Rotasyon Net Kâr:</strong> <strong style="color:#6ee7b7;">${pb.netPnl >= 0 ? "+" : ""}${pb.netPnl} (%${pb.netPnlPct})</strong> | Kazanma: <strong>%${pb.winRatePct}</strong> (${pb.wins}K / ${pb.losses}Z, Toplam: ${pb.totalTrades} işlem, MaxDD: %${pb.maxDrawdownPct})<br/>` +
-        `• <strong>Tek Coin (${cmp.symbol || "DOGETRY"}) Karşılaştırması:</strong> Tek Coin Net: +${cmp.netPnl || 0} (%${cmp.netPnlPct || 0}) | <strong>Portföy Rotasyon Ekstra Kâr Üstünlüğü:</strong> <strong style="color:#38bdf8;">+${cmp.portfolioExtraPnl || 0} (+%${cmp.portfolioExtraPct || 0})</strong><br/>` +
-        `• <strong>Canlı Fırsat Sıralaması (0–100):</strong> ${topRanks || "-"}<br/>` +
-        `• <strong>Parite Bazlı Kâr Dağılımı:</strong> ${coinBreakdown || "-"}`;
-    }
-
-    function renderTournamentBox(tr) {
-      const box = document.getElementById("traderTournamentBox");
-      if (!box || !tr) return;
-      box.style.display = "block";
-      const rec = tr.recommendedConfig || {};
-      const opt = tr.optimization || {};
-      const boardLines = (tr.leaderboard || []).map(e =>
-        `#${e.rank} <strong>${e.label}</strong>: <strong style="color:${e.netPnl > 0 ? '#6ee7b7' : '#cbd5e1'};">${e.netPnl >= 0 ? '+' : ''}${e.netPnl} (%${e.netPnlPct})</strong> • Kazanma: %${e.winRatePct} (${e.wins}K/${e.losses}Z, ${e.totalTrades} işlem, PF:${e.profitFactor}, MaxDD:%${e.maxDrawdownPct})`
-      ).join("<br/>");
-      box.innerHTML =
-        `<strong>🏆 Strateji Turnuvası &amp; Otonom Parametre Optimizatörü (${tr.symbol} • ${tr.candlesCount} Mum • ${opt.testedCombinations || 27} Grid Kombinasyonu):</strong><br/>` +
-        `• <strong>Genel Şampiyon:</strong> <strong style="color:#fcd34d;">${String(tr.winnerMode || "").toUpperCase()} (+${tr.winnerNetPnl} / %${tr.winnerNetPnlPct})</strong> | <strong>En İyi Tek-Coin Modu:</strong> <strong style="color:#6ee7b7;">${String(tr.bestSingleMode || "").toUpperCase()} (+${tr.bestSingleNetPnl} / %${tr.bestSingleNetPnlPct})</strong><br/>` +
-        `• <strong>Otonom Optimizatör Önerisi:</strong> Mod: <code>${rec.strategyMode}</code> | Giriş %B≤<code>${rec.aggrEntryMaxPercentB}</code> | İzSüren: <code>%${rec.trailActivationPct}/%${rec.trailDistancePct}</code> | TP: <code>%${rec.takeProfitPct}</code> | SL: <code>%${rec.stopLossPct}</code> | Bileşik Kasa: <code>%${Math.round((rec.cashFraction || 0.9) * 100)}</code> ` +
-        `<button type="button" class="green" data-action="apply-tournament-config" data-strategy="${escHtml(rec.strategyMode || 'agresif')}" data-tp="${escHtml(rec.takeProfitPct || 1.65)}" data-sl="${escHtml(rec.stopLossPct || 0.72)}" style="padding:3px 9px;font-size:11px;margin-left:6px;">⚡ Şampiyon Ayarı Otonom Motora Uygula</button><br/>` +
-        `<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(245,158,11,0.25);">${boardLines}</div>`;
-    }
-
-    function renderWalkForwardBox(wf) {
-      const box = document.getElementById("traderWalkForwardBox");
-      if (!box || !wf) return;
-      box.style.display = "block";
-      const isRes = wf.inSample || {};
-      const oos = wf.outOfSample || {};
-      const baseOos = wf.baselineOutOfSample || {};
-      const jm = oos.journalMetrics || {};
-      const vp = wf.vwapAndPivots || {};
-      const regimes = (wf.regimesDetected || []).join(" → ");
-      box.innerHTML =
-        `<strong>🔬 Çoklu-Rejim Walk-Forward Doğrulama &amp; VWAP/Pivot (${wf.symbol} • ${wf.candlesCount} Mum | IS:${wf.inSampleBars} / OOS:${wf.outOfSampleBars} • Mod:${wf.strategyMode}):</strong><br/>` +
-        `• <strong>Rejim Geçişi:</strong> <code>${regimes || "-"}</code> | <strong>Durum:</strong> <strong style="color:${wf.walkForwardPassed ? "#6ee7b7" : "#fca5a5"};">${wf.walkForwardPassed ? "BAŞARILI ✅" : "RİSKLİ ⚠️"}</strong> (Overfit Skoru: <strong>${wf.overfitScore}</strong>)<br/>` +
-        `• <strong>In-Sample Optimizasyon:</strong> Net: ${isRes.netPnl >= 0 ? "+" : ""}${isRes.netPnl} (%${isRes.netPnlPct}) | Kazanma: %${isRes.winRatePct} (${isRes.wins}K/${isRes.losses}Z, MaxDD:%${isRes.maxDrawdownPct})<br/>` +
-        `• <strong>Out-of-Sample (Görülmeyen Veri):</strong> Net: <strong style="color:#6ee7b7;">${oos.netPnl >= 0 ? "+" : ""}${oos.netPnl} (%${oos.netPnlPct})</strong> | Kazanma: %${oos.winRatePct} (${oos.wins}K/${oos.losses}Z, PF:${jm.profitFactor ?? oos.profitFactor}, Payoff:${jm.payoffRatio ?? 0}, Beklenti:${jm.expectancyPerTrade ?? 0}, Sharpe:${jm.sharpeProxy ?? 0}, MaxDD:%${oos.maxDrawdownPct})<br/>` +
-        `• <strong>Baseline OOS vs Üstünlük:</strong> Baseline Net: ${baseOos.netPnl >= 0 ? "+" : ""}${baseOos.netPnl} (%${baseOos.netPnlPct}) | Ekstra OOS Üstünlük: <strong style="color:#fcd34d;">+${wf.outperformanceOosPnl} (+%${wf.outperformanceOosPct})</strong><br/>` +
-        `• <strong>VWAP &amp; Klasik Pivotlar:</strong> VWAP: <code>${vp.vwap}</code> (%${vp.vwapDistPct}) | Pivot: <code>${vp.pivot}</code> | Destekler: S1=<code>${vp.s1}</code>, S2=<code>${vp.s2}</code> | Dirençler: R1=<code>${vp.r1}</code>, R2=<code>${vp.r2}</code>`;
-    }
-
-    async function runTraderWalkForward() {
-      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
-      const strategyMode = document.getElementById("traderStrategySelect").value || "agresif";
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "walk_forward", symbol, strategyMode, bars: 160 })
-      });
-      const data = await res.json();
-      renderWalkForwardBox(data);
-      showToast(data.message || "Walk-Forward doğrulama tamamlandı");
-      loadTraderDashboard();
-    }
-
-    async function applyTournamentRecommendedConfig(strategyMode, takeProfitPct, stopLossPct) {
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "set_strategy", strategyMode, takeProfitPct, stopLossPct })
-      });
-      const data = await res.json();
-      showToast(data.message || "Şampiyon strateji uygulandı!");
-      loadTraderDashboard();
-    }
-
-    async function runTraderTournament() {
-      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "tournament", symbol, bars: 120, autoApply: true })
-      });
-      const data = await res.json();
-      renderTournamentBox(data);
-      showToast(data.message || "Strateji turnuvası ve optimizasyon tamamlandı");
-      loadTraderDashboard();
-    }
-
-    async function changeTraderStrategy() {
-      const strategyMode = document.getElementById("traderStrategySelect").value;
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "set_strategy", strategyMode })
-      });
-      const data = await res.json();
-      showToast(data.message || "Strateji güncellendi");
-      loadTraderDashboard();
-    }
-
-    async function runTraderBacktest() {
-      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
-      const strategyMode = document.getElementById("traderStrategySelect").value || "auto";
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "backtest", symbol, strategyMode, regime: "sideways" })
-      });
-      const data = await res.json();
-      renderBacktestBox(data);
-      showToast(data.message || "Backtest tamamlandı");
-      loadTraderDashboard();
-    }
-
-    async function runTraderPortfolioBacktest() {
-      const strategyMode = document.getElementById("traderStrategySelect").value || "agresif";
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "portfolio_backtest", strategyMode, bars: 120 })
-      });
-      const data = await res.json();
-      renderPortfolioBox(data);
-      showToast(data.message || "Çoklu-coin portföy simülasyonu tamamlandı");
-      loadTraderDashboard();
-    }
-
-    async function toggleTraderAuto() {
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "toggle", enabled: !currentTraderEnabled })
-      });
-      const data = await res.json();
-      showToast(data.message || "Otonom durum değişti");
-      loadTraderDashboard();
-    }
-
-    async function resetTraderPaper() {
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reset_paper" })
-      });
-      const data = await res.json();
-      showToast(data.message || "Örnek kasa sıfırlandı");
-      loadTraderDashboard();
-    }
-
-    async function manualTraderBuy() {
-      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
-      const amount = Number(document.getElementById("traderAmountInput").value) || 100;
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "buy", symbol, amount })
-      });
-      const data = await res.json();
-      showToast(data.message || "Alım tamam");
-      loadTraderDashboard();
-    }
-
-    async function manualTraderSell() {
-      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "sell", symbol })
-      });
-      const data = await res.json();
-      showToast(data.message || "Satış tamam");
-      loadTraderDashboard();
-    }
-
-    async function addTraderWatchSymbol() {
-      const symbol = document.getElementById("traderSymbolInput").value.trim() || "DOGETRY";
-      const res = await fetch("/api/trader", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "add", symbol })
-      });
-      const data = await res.json();
-      showToast(data.message || "Radara eklendi");
-      loadTraderDashboard();
-    }
-
-    loadTraderDashboard();
-    setInterval(() => { if (!document.hidden && !isEcoSleeping) loadTraderDashboard(); }, 20000);
-
     // Zero-CPU Eco Mode: auto-sleep duplicate/background tabs & connect lightweight SSE only in active tab
     (function initEcoAndSse() {
       let es = null;
@@ -1750,7 +1270,6 @@
           } catch {}
         });
         es.addEventListener("autopilot_log", () => { if (!document.hidden) fetchStatus(); });
-        es.addEventListener("trader_telemetry", () => { if (!document.hidden && !isEcoSleeping) loadTraderDashboard(); });
         es.addEventListener("alarms_updated", () => loadAlarms());
         es.addEventListener("plugins_updated", () => loadPlugins());
         es.addEventListener("notes_updated", () => loadNotes());
@@ -1857,16 +1376,16 @@
               providerPolicy: "round_robin",
               workOrder: {
                 job: "quick_ui_telemetry_audit",
-                inputs: ["market_snapshot.json", "risk_snapshot.json"],
+                inputs: ["system_snapshot.json", "risk_snapshot.json"],
               },
               slices: [
                 {
-                  id: "slice_market",
+                  id: "slice_system",
                   provider: "hydrogen",
-                  files: ["market_snapshot.json"],
-                  tools: ["trader_status"],
-                  mockResult: "Piyasa denetimi temiz",
-                  traces: [{ value: "1", source: "market_snapshot.json", metric: "health" }],
+                  files: ["system_snapshot.json"],
+                  tools: ["phone_status"],
+                  mockResult: "Sistem denetimi temiz",
+                  traces: [{ value: "1", source: "system_snapshot.json", metric: "health" }],
                 },
                 {
                   id: "slice_risk",
@@ -1952,13 +1471,6 @@
           break;
         case "delete-task":
           delTask(Number(actionEl.dataset.id));
-          break;
-        case "apply-tournament-config":
-          applyTournamentRecommendedConfig(
-            actionEl.dataset.strategy || "agresif",
-            Number(actionEl.dataset.tp) || 1.65,
-            Number(actionEl.dataset.sl) || 0.72
-          );
           break;
         default:
           break;

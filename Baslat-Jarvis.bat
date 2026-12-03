@@ -1,5 +1,5 @@
 @echo off
-title TEPEGOZ v8.0 Otomasyon Asistani & Trader
+title TEPEGOZ v8.0 Otomasyon Asistani
 cd /d "%~dp0"
 if "%ARGUS_PORT%"=="" set "ARGUS_PORT=4545"
 
@@ -8,10 +8,10 @@ if %ERRORLEVEL%==0 (
   git pull >nul 2>&1
 )
 
-curl.exe -sf --max-time 1 "http://localhost:%ARGUS_PORT%/desktop" >nul 2>&1
+curl.exe -sf --max-time 1 "http://localhost:%ARGUS_PORT%/api/status" >nul 2>&1
 if %ERRORLEVEL%==0 (
-  echo ARGUS zaten calisiyor - http://localhost:%ARGUS_PORT%/desktop - masaustu ekrani aciliyor...
-  call "%~dp0Baslat-Masaustu-Trader.bat"
+  echo TEPEGOZ zaten calisiyor - panel aciliyor...
+  start "" "http://localhost:%ARGUS_PORT%/"
   exit /b 0
 )
 
@@ -21,4 +21,4 @@ if exist ".argus.lock" del /f /q ".argus.lock" >nul 2>&1
 
 start "" /b node server.js
 timeout /t 2 /nobreak >nul
-call "%~dp0Baslat-Masaustu-Trader.bat"
+start "" "http://localhost:%ARGUS_PORT%/"

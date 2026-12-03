@@ -92,7 +92,7 @@ const MODEL_TIERS = Object.freeze({
 
 /**
  * İşçi (Hydrogen) dilimlerinin kullanmasına izin verilen SALT-OKUNUR araçlar.
- * Hiçbir işçi dilim e-posta gönderemez, ödeme/trade yapamaz, dosya silemez veya sistem ayarını değiştiremez.
+ * Hiçbir işçi dilim e-posta gönderemez, ödeme yapamaz, dosya silemez veya sistem ayarını değiştiremez.
  */
 const READ_ONLY_WORKER_TOOLS = Object.freeze(
   new Set([
@@ -103,15 +103,6 @@ const READ_ONLY_WORKER_TOOLS = Object.freeze(
     "legal_analyze_contract",
     "legal_deadline",
     "phone_status",
-    "trader_status",
-    "trader_backtest",
-    "trader_opportunities",
-    "trader_portfolio_backtest",
-    "trader_tournament",
-    "trader_optimize",
-    "trader_walk_forward",
-    "trader_monte_carlo",
-    "trader_watchdog",
     "ops_check_url",
   ])
 );
@@ -122,10 +113,6 @@ const READ_ONLY_WORKER_TOOLS = Object.freeze(
  */
 const MUTATING_OR_OUTBOUND_TOOLS = Object.freeze(
   new Set([
-    "trader_buy",
-    "trader_sell",
-    "trader_toggle",
-    "trader_reset_paper",
     "ops_run_command",
     "temp_clean",
     "organize_downloads",

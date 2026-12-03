@@ -12,10 +12,7 @@ const vm = require("node:vm");
 const dpapiVault = require("../../src/core/dpapi-vault");
 const { createSecurityGuard } = require("../../src/api/security");
 const { createRouter, buildHtmlCsp } = require("../../src/api/router");
-const { WIDGET_HTML } = require("../../src/api/widget-view");
-const { DESKTOP_APP_HTML } = require("../../src/api/desktop-app");
 const { MOBILE_APP_HTML } = require("../../src/api/mobile-pwa");
-const { createTraderService } = require("../../src/services/trader-service");
 const storage = require("../../src/core/storage");
 
 function mockReq(overrides = {}) {
@@ -28,7 +25,7 @@ function mockReq(overrides = {}) {
   };
 }
 
-function makeTestRouter({ securityGuard, traderService, indexBuf }) {
+function makeTestRouter({ securityGuard, indexBuf }) {
   return createRouter({
     staticCache: {
       getAsset: async () => indexBuf || Buffer.from("<html><script>console.log(1)</script></html>"),
@@ -40,7 +37,6 @@ function makeTestRouter({ securityGuard, traderService, indexBuf }) {
     speechQueue: { enqueueSpeech: () => {} },
     notesService: { listNotes: () => [], getNotes: () => [] },
     securityGuard,
-    traderService,
     getBrain: () => null,
     getActivePort: () => 0,
     getAutopilotLog: () => [],
@@ -51,7 +47,7 @@ function makeTestRouter({ securityGuard, traderService, indexBuf }) {
   });
 }
 
-describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & TEPEGÖZ Kar Widget", () => {
+describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP", () => {
   it("dpapi-vault seals and unseals secrets with mock DPAPI runner", () => {
     const fakeRunner = (action, b64) => {
       if (action === "protect") return Buffer.from(`SEALED:${b64}`, "utf8").toString("base64");
@@ -70,16 +66,16 @@ describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & TEPEGÖ
     assert.equal(unsealed, "super-secret-api-key");
 
     const cfg = dpapiVault.sealConfigSecrets(
-      { grokApiKey: "xai-test-123", binanceApiSecret: "bin-sec-456", provider: "grok" },
+      { grokApiKey: "xai-test-123", groqApiKey: "gsk-test-456", provider: "grok" },
       dpapiVault.SECRET_CONFIG_FIELDS,
       fakeRunner
     );
     assert.ok(cfg.grokApiKey.startsWith(dpapiVault.DPAPI_PREFIX));
-    assert.ok(cfg.binanceApiSecret.startsWith(dpapiVault.DPAPI_PREFIX));
+    assert.ok(cfg.groqApiKey.startsWith(dpapiVault.DPAPI_PREFIX));
     assert.equal(cfg.provider, "grok");
     const restored = dpapiVault.unsealConfigSecrets(cfg, dpapiVault.SECRET_CONFIG_FIELDS, fakeRunner);
     assert.equal(restored.grokApiKey, "xai-test-123");
-    assert.equal(restored.binanceApiSecret, "bin-sec-456");
+    assert.equal(restored.groqApiKey, "gsk-test-456");
   });
 
   it("security guard enforces per-IP rate limiting (429 + Retry-After) on repeated failed auth attempts", async () => {
@@ -105,7 +101,7 @@ describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & TEPEGÖ
 
     const apiBlocked = guard.authorizeRequest(
       mockReq({ method: "GET", socket: { remoteAddress: "10.0.0.99" } }),
-      "/api/trader/widget"
+      "/api/notes"
     );
     assert.equal(apiBlocked.ok, false);
     assert.equal(apiBlocked.status, 429);
@@ -331,24 +327,12 @@ describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & TEPEGÖ
     }
   });
 
-  it("strict CSP computes sha256 hashes without unsafe-inline in script-src for /widget", () => {
-    const csp = buildHtmlCsp(WIDGET_HTML);
-    const scriptDirective = csp.split(";").map((s) => s.trim()).find((s) => s.startsWith("script-src "));
-    assert.ok(scriptDirective, "script-src directive missing");
-    assert.ok(scriptDirective.includes("'sha256-"), "expected sha256 script hash");
-    assert.ok(!scriptDirective.includes("'unsafe-inline'"), "script-src must not allow unsafe-inline");
-    assert.ok(csp.includes("object-src 'none'"));
-    assert.ok(csp.includes("frame-ancestors 'none'"));
-  });
-
-  it("eliminates all dynamic inline onclick/on* handlers inside JS scripts in index.html & desktop-app.js and produces valid CSP hashes for /, /desktop, /widget, /mobile", async () => {
+  it("eliminates all dynamic inline onclick/on* handlers inside JS scripts in index.html and produces valid CSP hashes for / and /mobile", async () => {
     const indexPath = path.resolve(__dirname, "../../index.html");
     const indexHtml = fs.readFileSync(indexPath, "utf8");
 
     const views = [
       { route: "/", name: "index.html", html: indexHtml, requireDelegation: true },
-      { route: "/desktop", name: "desktop-app.js", html: DESKTOP_APP_HTML, requireDelegation: true },
-      { route: "/widget", name: "widget-view.js", html: WIDGET_HTML, requireDelegation: false },
       { route: "/mobile", name: "mobile-pwa.js", html: MOBILE_APP_HTML, requireDelegation: false },
     ];
 
@@ -423,7 +407,7 @@ describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & TEPEGÖ
       }
     }
 
-    // Verify all migrated dynamic actions are wired in index.html & desktop-app.js
+    // Verify all migrated dynamic actions are wired in index.html
     for (const action of [
       "send-ai-chat",
       "remove-twin-phrase",
@@ -435,17 +419,11 @@ describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & TEPEGÖ
       "delete-note",
       "toggle-task",
       "delete-task",
-      "apply-tournament-config",
     ]) {
       assert.ok(indexHtml.includes(`data-action="${action}"`), `index.html missing data-action="${action}"`);
       assert.ok(indexHtml.includes(`case "${action}":`), `index.html delegated handler missing case "${action}"`);
     }
-    for (const action of ["close-position", "quick-buy"]) {
-      assert.ok(DESKTOP_APP_HTML.includes(`data-action="${action}"`), `desktop-app.js missing data-action="${action}"`);
-      assert.ok(DESKTOP_APP_HTML.includes(`"${action}"`), `desktop-app.js delegated handler missing "${action}"`);
-    }
-
-    // Verify HTTP router serves matching strict SHA-256 CSP headers on all 4 views
+    // Verify HTTP router serves matching strict SHA-256 CSP headers on all views
     const server = http.createServer(
       makeTestRouter({
         securityGuard: createSecurityGuard(),
@@ -463,87 +441,6 @@ describe("M5 — DPAPI Vault, IP Auth Rate Limiter, Strict SHA-256 CSP & TEPEGÖ
       }
     } finally {
       await new Promise((resolve) => server.close(resolve));
-    }
-  });
-
-  it("trader-service getWidgetSnapshot and router /api/trader/widget & /widget serve live P&L metrics", async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "argus-widget-test-"));
-    try {
-      const stateFile = path.join(tmpDir, "live-trader-state.json");
-      const todayIso = new Date().toISOString();
-      fs.writeFileSync(
-        stateFile,
-        JSON.stringify({
-          enabled: true,
-          strategyMode: "auto",
-          quoteAsset: "USDT",
-          peakEquity: 105.55,
-          paperCash: { TRY: 0, USDT: 60 },
-          positions: {
-            BTCUSDT: {
-              symbol: "BTCUSDT",
-              side: "SHORT",
-              leverage: 8,
-              entryPrice: 68500,
-              markPrice: 68000,
-              margin: 43.5,
-              qty: 0.005,
-            },
-          },
-          closedTrades: [
-            { symbol: "ETHUSDT", pnl: -0.193, closedAt: todayIso },
-          ],
-          stats: { wins: 0, losses: 1, netPnl: -0.193 },
-        })
-      );
-
-      const traderService = createTraderService({
-        dataDir: tmpDir,
-        storage,
-        eventBus: { broadcast: () => {} },
-        speechQueue: { enqueueSpeech: () => {} },
-        addAutopilotLog: () => {},
-      });
-
-      const snap = traderService.getWidgetSnapshot();
-      assert.equal(snap.ok, true);
-      assert.equal(snap.title, "TEPEGÖZ Kâr");
-      assert.equal(snap.currencySymbol, "$");
-      assert.ok(snap.equity > 0);
-      assert.ok(snap.peakEquity >= snap.equity);
-      assert.equal(snap.closedCount, 1);
-      assert.equal(snap.winningCount, 0);
-      assert.equal(snap.positions.length, 1);
-      assert.equal(snap.positions[0].badge, "S8x");
-
-      const handler = makeTestRouter({
-        securityGuard: createSecurityGuard(),
-        traderService,
-      });
-
-      const server = http.createServer(handler);
-      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const { port } = server.address();
-      try {
-        const apiRes = await fetch(`http://127.0.0.1:${port}/api/trader/widget`);
-        assert.equal(apiRes.status, 200);
-        assert.equal(apiRes.headers.get("x-content-type-options"), "nosniff");
-        const apiJson = await apiRes.json();
-        assert.equal(apiJson.title, "TEPEGÖZ Kâr");
-        assert.equal(apiJson.positions[0].symbol, "BTCUSDT");
-
-        const htmlRes = await fetch(`http://127.0.0.1:${port}/widget`);
-        assert.equal(htmlRes.status, 200);
-        const csp = htmlRes.headers.get("content-security-policy") || "";
-        assert.ok(csp.includes("'sha256-"));
-        assert.ok(!csp.includes("script-src 'self' 'unsafe-inline'"));
-        const body = await htmlRes.text();
-        assert.ok(body.includes("TEPEGÖZ Kâr"));
-      } finally {
-        await new Promise((resolve) => server.close(resolve));
-      }
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

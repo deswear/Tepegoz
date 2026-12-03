@@ -2,7 +2,6 @@ services:
   - type: web
     name: tepegoz
     runtime: node
-    # Binance.com blocks US server IPs; Frankfurt is outside the US.
     region: frankfurt
     plan: free
     buildCommand: echo "zero-dependency app, no build"
@@ -29,7 +28,3 @@ services:
         value: "0"
       - key: ARGUS_NO_AUTOSTART
         value: "1"
-      - key: BINANCE_API_KEY
-        sync: false
-      - key: BINANCE_API_SECRET
-        sync: false

@@ -21,7 +21,7 @@ chat-history.json
 notes.json
 security.json
 
-# Trader state & personal assistant memory (never commit)
+# Personal assistant memory (never commit)
 live-trader-state.json
 trader-portfolio.json
 learned-facts.json

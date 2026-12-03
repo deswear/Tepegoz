@@ -3,8 +3,7 @@ const agentReachKb = require("../ai/agent-reach-kb");
 const neonOrchestrator = require("../ai/neon-orchestrator");
 const { DEFAULT_GROK_MODEL, DEFAULT_GEMINI_MODEL, MODEL_NAME_RE } = require("../ai/brain");
 const mobilePwa = require("./mobile-pwa");
-const desktopApp = require("./desktop-app");
-const widgetView = require("./widget-view");
+const { injectDemoSandbox } = require("./demo-sandbox");
 
 const BASELINE_SECURITY_HEADERS = Object.freeze({
   "X-Content-Type-Options": "nosniff",
@@ -41,36 +40,12 @@ const VALID_RUN_ACTIONS = new Set([
   "agent_reach_read",
   "agent_reach_search",
   "run_weekly_report",
-  "trader_status",
-  "trader_buy",
-  "trader_sell",
-  "trader_toggle",
-  "trader_add_coin",
-  "trader_reset_paper",
-  "trader_set_strategy",
-  "trader_backtest",
-  "trader_opportunities",
-  "trader_portfolio_backtest",
-  "trader_tournament",
-  "trader_optimize",
-  "trader_walk_forward",
-  "trader_monte_carlo",
-  "trader_watchdog",
-  "trader_orderflow",
-  "swarm_tick",
-  "swarm_status",
   "ops_run_command",
   "ops_check_url",
-  "goliath_adrenaline_test",
   "goliath_11d_status",
 ]);
 const MAX_CHAT_ACTIONS = 5;
 const CHAT_CONFIRMATION_REQUIRED_TOOLS = new Set([
-  "trader_buy",
-  "trader_sell",
-  "trader_toggle",
-  "trader_add_coin",
-  "trader_set_strategy",
   "temp_clean",
   "organize_downloads",
   "lock_screen",
@@ -95,19 +70,6 @@ const CHAT_ALLOWED_TOOLS = new Set([
   "agent_reach_read",
   "agent_reach_search",
   "run_weekly_report",
-  "trader_status",
-  "trader_backtest",
-  "trader_opportunities",
-  "trader_portfolio_backtest",
-  "trader_tournament",
-  "trader_optimize",
-  "trader_walk_forward",
-  "trader_monte_carlo",
-  "trader_watchdog",
-  "trader_orderflow",
-  "swarm_tick",
-  "swarm_status",
-  "goliath_adrenaline_test",
   "goliath_11d_status",
   ...CHAT_CONFIRMATION_REQUIRED_TOOLS,
 ]);
@@ -211,15 +173,7 @@ const DEMO_READ_ONLY_APIS = new Set([
   "/api/twin",
   "/api/plugins",
   "/api/architecture",
-  "/api/swarm/status",
 ]);
-// Trading screens are not part of the public demo.
-const DEMO_HIDDEN_PAGES = new Set(["/desktop", "/widget", "/mobile"]);
-const DEMO_TRADER_BLOCK_RE = /<!-- 4\.5 Tepegöz Autonomous Trader[\s\S]*?(?=<!-- 5\. System Architecture)/;
-
-function stripTraderForDemo(buf) {
-  return Buffer.from(buf.toString("utf8").replace(DEMO_TRADER_BLOCK_RE, ""), "utf8");
-}
 
 function isDemoMode() {
   return process.env.ARGUS_DEMO_MODE === "1";
@@ -229,7 +183,6 @@ function isDemoAllowed(method, pathname) {
   const m = String(method || "GET").toUpperCase();
   if (m !== "GET" && m !== "HEAD") return false;
   const p = String(pathname || "/");
-  if (DEMO_HIDDEN_PAGES.has(p)) return false;
   if (!p.startsWith("/api/")) return true;
   return DEMO_READ_ONLY_APIS.has(p);
 }
@@ -331,9 +284,7 @@ function createRouter(deps) {
     speechQueue,
     notesService,
     securityGuard,
-    traderService,
     agentOps,
-    swarmAutopilot,
     getBrain,
     getActivePort,
     getAutopilotLog,
@@ -354,12 +305,10 @@ function createRouter(deps) {
   } = deps;
 
   const mobileCsp = buildHtmlCsp(mobilePwa.MOBILE_APP_HTML);
-  const widgetCsp = buildHtmlCsp(widgetView.WIDGET_HTML);
-  const desktopCsp = buildHtmlCsp(desktopApp.DESKTOP_APP_HTML);
   let cachedIndexBuf = null;
+  let cachedIndexDemo = null;
+  let cachedIndexOut = null;
   let cachedIndexCsp = null;
-  let cachedDemoIndexBuf = null;
-  let cachedDemoIndexCsp = null;
   // Phone bridge for the mobile PWA: in-memory only, lost on restart by design.
   const phoneDevices = new Map();
   const phoneCommands = [];
@@ -376,14 +325,14 @@ function createRouter(deps) {
             res.end("index.html bulunamadi");
             return;
           }
-          if (asset !== cachedIndexBuf) {
+          const demo = isDemoMode();
+          if (asset !== cachedIndexBuf || demo !== cachedIndexDemo) {
             cachedIndexBuf = asset;
-            cachedIndexCsp = buildHtmlCsp(asset);
-            cachedDemoIndexBuf = stripTraderForDemo(asset);
-            cachedDemoIndexCsp = buildHtmlCsp(cachedDemoIndexBuf);
+            cachedIndexDemo = demo;
+            cachedIndexOut = demo ? Buffer.from(injectDemoSandbox(asset.toString("utf8")), "utf8") : asset;
+            cachedIndexCsp = buildHtmlCsp(cachedIndexOut);
           }
-          if (isDemoMode()) sendHtml(res, cachedDemoIndexBuf, cachedDemoIndexCsp);
-          else sendHtml(res, asset, cachedIndexCsp);
+          sendHtml(res, cachedIndexOut, cachedIndexCsp);
           return;
         }
         await staticCache.serve(res);
@@ -391,17 +340,13 @@ function createRouter(deps) {
     },
     "/mobile": {
       GET: async (_req, res) => {
+        if (isDemoMode()) {
+          // The phone bridge needs a real PC; the demo sends visitors to the usable panel.
+          res.writeHead(302, { ...BASELINE_SECURITY_HEADERS, Location: "/" });
+          res.end();
+          return;
+        }
         sendHtml(res, mobilePwa.MOBILE_APP_HTML, mobileCsp);
-      },
-    },
-    "/widget": {
-      GET: async (_req, res) => {
-        sendHtml(res, widgetView.WIDGET_HTML, widgetCsp);
-      },
-    },
-    "/desktop": {
-      GET: async (_req, res) => {
-        sendHtml(res, desktopApp.DESKTOP_APP_HTML, desktopCsp);
       },
     },
     "/goliath-11d": {
@@ -418,15 +363,6 @@ function createRouter(deps) {
         const path = require("path");
         const html = fs.readFileSync(path.join(__dirname, "../goliath/goliath-v4.0.html"), "utf8");
         sendHtml(res, html);
-      },
-    },
-    "/api/goliath/adrenaline": {
-      GET: async (_req, res) => {
-        sendJson(res, 200, await executeAction("goliath_adrenaline_test", {}));
-      },
-      POST: async (req, res) => {
-        const body = await readJsonBody(req);
-        sendJson(res, 200, await executeAction("goliath_adrenaline_test", body));
       },
     },
     "/manifest.json": {
@@ -612,8 +548,6 @@ function createRouter(deps) {
             "src/services/system-monitor.js (Hızlı Tasklist & EmptyWorkingSet)",
             "src/services/speech-queue.js (FIFO Ses Sentezleme Kuyruğu)",
             "src/services/automation.js (Windows & Dosya Otomasyonu)",
-            "src/services/trader-service.js (Binance Spot & Paper Trader)",
-            "src/services/swarm-autopilot.js (4-Ajanlı Otonom Sürü & Öz-İyileştirme Döngüsü)",
             "src/services/agent-ops.js (Güvenli Sistem & Endpoint Denetimi)",
             "src/ai/brain.js (Çoklu AI & Dijital İkiz Beyni)",
           ],
@@ -633,14 +567,6 @@ function createRouter(deps) {
         const twin = brain.getTwinProfile();
         const providerHealth =
           typeof brain.getProviderHealth === "function" ? brain.getProviderHealth() : null;
-        const traderStatus =
-          traderService && typeof traderService.getStatus === "function"
-            ? traderService.getStatus()
-            : null;
-        const swarmStatus =
-          swarmAutopilot && typeof swarmAutopilot.getSwarmStatus === "function"
-            ? swarmAutopilot.getSwarmStatus()
-            : null;
         sendJson(res, 200, {
           ok: true,
           ...tel,
@@ -661,49 +587,9 @@ function createRouter(deps) {
               ? `xAI Grok (${aiCfg.grokModel || DEFAULT_GROK_MODEL})`
               : "Bulut AI (Hızlı)",
           aiProviderHealth: providerHealth,
-          swarmStatus,
           twinName: twin.assistantName,
-          trader: traderStatus
-            ? {
-                paperMode: traderStatus.paperMode,
-                sampleData: traderStatus.sampleData,
-                credSource: traderStatus.credSource,
-                hasApiKeys: traderStatus.hasApiKeys,
-                credWarning: traderStatus.credWarning,
-                enabled: traderStatus.enabled,
-                strategyMode: traderStatus.strategyMode,
-                regimeSummary: traderStatus.regimeSummary,
-                summary: traderStatus.summary,
-              }
-            : null,
           serverTime: new Date().toISOString(),
         });
-      },
-    },
-    "/api/swarm/status": {
-      GET: async (_req, res) => {
-        if (!swarmAutopilot || typeof swarmAutopilot.getSwarmStatus !== "function") {
-          throw new HttpError(503, "Swarm otopilot hazır değil.");
-        }
-        sendJson(res, 200, swarmAutopilot.getSwarmStatus());
-      },
-    },
-    "/api/swarm/tick": {
-      POST: async (req, res) => {
-        if (!swarmAutopilot || typeof swarmAutopilot.runSwarmTick !== "function") {
-          throw new HttpError(503, "Swarm otopilot hazır değil.");
-        }
-        const body = await readJsonBody(req);
-        if (body.action === "start") {
-          sendJson(res, 200, swarmAutopilot.start(body.intervalMs));
-          return;
-        }
-        if (body.action === "stop") {
-          sendJson(res, 200, swarmAutopilot.stop());
-          return;
-        }
-        const report = await swarmAutopilot.runSwarmTick(body);
-        sendJson(res, 200, report);
       },
     },
     "/api/devices": {
@@ -755,72 +641,6 @@ function createRouter(deps) {
           await notesService.addNote(text, "Telefon");
         }
         sendJson(res, 200, { ok: true, sharedClipboard });
-      },
-    },
-    "/api/trader": {
-      GET: async (_req, res) => {
-        if (!traderService || typeof traderService.getStatus !== "function") {
-          throw new HttpError(503, "Trader servisi hazır değil.");
-        }
-        if (
-          typeof traderService.isPaperMode === "function" &&
-          !traderService.isPaperMode() &&
-          typeof traderService.ensureWalletSynced === "function"
-        ) {
-          await traderService.ensureWalletSynced(8000);
-        }
-        sendJson(res, 200, traderService.getStatus());
-      },
-      POST: async (req, res) => {
-        if (!traderService) {
-          throw new HttpError(503, "Trader servisi hazır değil.");
-        }
-        const body = await readJsonBody(req);
-        const action = typeof body.action === "string" ? body.action.trim() : "";
-        let result;
-        if (action === "buy") result = await traderService.manualBuy(body.symbol, body.amount);
-        else if (action === "sell") result = await traderService.manualSell(body.symbol);
-        else if (action === "toggle") result = traderService.setAutoTrade(body.enabled);
-        else if (action === "add") result = await traderService.addSymbol(body.symbol);
-        else if (action === "reset_paper") result = traderService.resetPaperAccount(body.startingCashTry);
-        else if (action === "set_strategy" || action === "strategy") result = traderService.setStrategyMode(body.strategyMode || body.mode, body);
-        else if (action === "backtest") result = await traderService.backtestSymbol(body.symbol, body);
-        else if (action === "opportunities" || action === "scan_opportunities") result = traderService.rankOpportunities(body);
-        else if (action === "portfolio_backtest") result = await traderService.runPortfolioBacktest(body);
-        else if (action === "tournament") result = await traderService.runTournament(body);
-        else if (action === "optimize") result = await traderService.optimizeParameters(body);
-        else if (action === "walk_forward") result = await traderService.runWalkForward(body);
-        else if (action === "monte_carlo") result = await traderService.runMonteCarlo(body);
-        else if (action === "watchdog") result = await traderService.runWatchdog(body);
-        else if (action === "fast_forward" || action === "tick") result = await traderService.runFastForward(body);
-        else if (action === "realize_profit" || action === "realize") result = await traderService.realizeProfit(body);
-        else if (action === "enable_live" || action === "live") result = await traderService.enableLiveMode(body);
-        else if (action === "report") result = { ok: true, message: traderService.getFormattedReport(), sampleData: traderService.isPaperMode() };
-        else throw new HttpError(400, "Geçersiz trader action (buy|sell|toggle|add|reset_paper|set_strategy|backtest|opportunities|portfolio_backtest|tournament|optimize|walk_forward|monte_carlo|watchdog|fast_forward|realize_profit|enable_live|report).");
-        sendJson(res, 200, result);
-      },
-    },
-    "/api/trader/widget": {
-      GET: async (_req, res) => {
-        if (!traderService || typeof traderService.getWidgetSnapshot !== "function") {
-          throw new HttpError(503, "Trader widget servisi hazır değil.");
-        }
-        sendJson(res, 200, traderService.getWidgetSnapshot());
-      },
-    },
-    "/api/trader/status": {
-      GET: async (_req, res) => {
-        if (!traderService || typeof traderService.getStatus !== "function") {
-          throw new HttpError(503, "Trader servisi hazır değil.");
-        }
-        if (
-          typeof traderService.isPaperMode === "function" &&
-          !traderService.isPaperMode() &&
-          typeof traderService.ensureWalletSynced === "function"
-        ) {
-          await traderService.ensureWalletSynced(8000);
-        }
-        sendJson(res, 200, traderService.getStatus());
       },
     },
     "/api/ops/health": {
@@ -976,16 +796,11 @@ function createRouter(deps) {
         const cfg = brain.getAiConfig();
         const providerHealth =
           typeof brain.getProviderHealth === "function" ? brain.getProviderHealth() : {};
-        const traderDiag =
-          traderService && typeof traderService.getCredDiagnostics === "function"
-            ? traderService.getCredDiagnostics()
-            : null;
         sendJson(res, 200, {
           provider: cfg.provider,
           hasGrokKey: Boolean(cfg.grokApiKey),
           hasGeminiKey: Boolean(cfg.geminiApiKey),
           hasGroqKey: Boolean(cfg.groqApiKey),
-          hasBinanceKeys: Boolean(traderDiag ? traderDiag.hasApiKeys : cfg.binanceApiKey && cfg.binanceApiSecret),
           grokModel: cfg.grokModel || DEFAULT_GROK_MODEL,
           geminiModel: cfg.geminiModel || DEFAULT_GEMINI_MODEL,
           groqModel: cfg.groqModel || "qwen/qwen3.8-27b",
@@ -1020,10 +835,6 @@ function createRouter(deps) {
         const updated = brain.updateAiConfig(body);
         const providerHealth =
           typeof brain.getProviderHealth === "function" ? brain.getProviderHealth() : {};
-        const traderDiag =
-          traderService && typeof traderService.getCredDiagnostics === "function"
-            ? traderService.getCredDiagnostics()
-            : null;
         addAutopilotLog(
           "AI & Karakter Güncellendi",
           `Motor: ${updated.provider} • Tarz: ${updated.personaStyle}`
@@ -1035,7 +846,6 @@ function createRouter(deps) {
           hasGrokKey: Boolean(updated.grokApiKey),
           hasGeminiKey: Boolean(updated.geminiApiKey),
           hasGroqKey: Boolean(updated.groqApiKey),
-          hasBinanceKeys: Boolean(traderDiag ? traderDiag.hasApiKeys : updated.binanceApiKey && updated.binanceApiSecret),
           grokModel: updated.grokModel || DEFAULT_GROK_MODEL,
           geminiModel: updated.geminiModel || DEFAULT_GEMINI_MODEL,
           groqModel: updated.groqModel || "qwen/qwen3.8-27b",
@@ -1292,11 +1102,6 @@ function createRouter(deps) {
         return;
       }
 
-      if (isDemoMode() && DEMO_HIDDEN_PAGES.has(pathname)) {
-        res.writeHead(302, { ...BASELINE_SECURITY_HEADERS, Location: "/" });
-        res.end();
-        return;
-      }
       if (isDemoMode() && !isDemoAllowed(req.method, pathname)) {
         sendJson(res, 403, { ok: false, demo: true, error: "Demo modu: salt okunur, bu işlem kapalı." });
         return;
