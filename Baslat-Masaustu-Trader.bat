@@ -30,18 +30,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
    $sc.Description = 'ARGUS Masaustu Trader Kar/Zarar (PnL) Komuta Terminali'; ^
    $sc.Save()" >nul 2>&1
 
-:: Eger eski bir sunucu calisiyorsa ve /desktop rotasini desteklemiyorsa yeniden baslat
-curl.exe -sf --max-time 1 "http://localhost:%ARGUS_PORT%/desktop" >nul 2>&1
-if %ERRORLEVEL% NEQ 0 (
-  echo [1/3] Eski veya kapali sunucu yenileniyor ^(Port: %ARGUS_PORT%^)...
+:: Calisan eski surec yeni cekilen kodu kullanmaz; her baslatmada yeniden baslat.
+echo [1/3] Sunucu guncel kodla yeniden baslatiliyor ^(Port: %ARGUS_PORT%^)...
   powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "Get-NetTCPConnection -LocalPort %ARGUS_PORT% -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }" >nul 2>&1
-  if exist ".argus.lock" del /f /q ".argus.lock" >nul 2>&1
-  start "" /b node server.js
-  timeout /t 2 /nobreak >nul
-) else (
-  echo [1/3] ARGUS Trader arka plan motoru aktif.
-)
+    "Get-NetTCPConnection -LocalPort %ARGUS_PORT% -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+if exist ".argus.lock" del /f /q ".argus.lock" >nul 2>&1
+start "" /b node server.js
+timeout /t 3 /nobreak >nul
 
 echo [2/3] Canli otonom kazanc dongusu hazirlaniyor...
 curl.exe -s -X POST "http://localhost:%ARGUS_PORT%/api/trader" -H "Origin: http://localhost:%ARGUS_PORT%" -H "Content-Type: application/json" -d "{\"action\":\"fast_forward\",\"steps\":24}" >nul 2>&1

@@ -39,6 +39,7 @@ notepad .env        # risk sınırlarını ve anahtarları SİZ doldurun
 ### Strateji sürümleri
 - `TFB_STRATEGY=v1` (varsayılan): dondurulmuş Donchian stratejisi. Canlı kapısı kapalı (bkz. RAPOR.md).
 - `TFB_STRATEGY=v2`: EMA-400h trend filtreli aday. Canlıya açılması için 2026-12-01 sonrası en az 6 aylık veriyle tek seferlik ileri test gerekir (bkz. RESEARCH.md). O zamana kadar paper modunda çalıştırın.
+  - Sahip, kanıt olmadan canlı çalıştırmayı bilerek seçerse: `.env` içine `TFB_ACCEPT_UNVERIFIED=true` yazar. Yalnızca `MAX_RISK_PER_TRADE_PCT` en fazla 1 ise çalışır; bot her açılışta uyarı yazar. Satırı silmek kapıyı yeniden kapatır.
 ```powershell
 .\.venv\Scripts\python.exe -m tfbot variants       # fikirlerin walk-forward karşılaştırması
 .\.venv\Scripts\python.exe -m tfbot forward-eval   # v2 ileri testi (2027-06-01'den önce reddedilir)

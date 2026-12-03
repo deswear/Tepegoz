@@ -406,6 +406,20 @@ def test_live_refused_without_enable_flag_and_by_research_gate(monkeypatch, tmp_
     assert "LIVE_TRADING_ENABLED" in out and "research gate" in out
 
 
+def test_unverified_override_is_explicit_and_capped(monkeypatch, tmp_path):
+    from argparse import Namespace
+    from tfbot.cli import preflight
+    from tfbot.config import from_env
+    base = dict(LIVE_TRADING_ENABLED="true", BINANCE_LIVE_API_KEY="k" * 64, BINANCE_LIVE_API_SECRET="s" * 64)
+    _env(monkeypatch, tmp_path, **base, **LIMIT_ENV)
+    assert any(e.startswith("research gate") for e in preflight(from_env("live"), Namespace(mode="live")))
+    _env(monkeypatch, tmp_path, TFB_ACCEPT_UNVERIFIED="true", **base, **LIMIT_ENV)
+    assert preflight(from_env("live"), Namespace(mode="live")) == []
+    _env(monkeypatch, tmp_path, TFB_ACCEPT_UNVERIFIED="true", **base, **dict(LIMIT_ENV, MAX_RISK_PER_TRADE_PCT="2"))
+    errs = preflight(from_env("live"), Namespace(mode="live"))
+    assert any("MAX_RISK_PER_TRADE_PCT <= 1" in e for e in errs)
+
+
 def test_env_mode_live_alone_does_not_start_live(monkeypatch, tmp_path, capsys):
     _env(monkeypatch, tmp_path, TFB_MODE="live", LIVE_TRADING_ENABLED="true", **LIMIT_ENV)
     # without --mode live the CLI falls back to paper; status must not touch live state

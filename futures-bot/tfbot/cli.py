@@ -114,8 +114,16 @@ def preflight(s, args) -> list[str]:
             ok, reasons, _ = candidate_gate(s.artifacts_dir, s.symbol, s.interval)
         else:
             ok, reasons, _ = research.live_gate(s.artifacts_dir, s.symbol, s.interval)
-        if not ok:
+        accept = os.environ.get("TFB_ACCEPT_UNVERIFIED", "").strip().lower() == "true"
+        if not ok and accept and s.limits is not None and s.limits.risk_per_trade <= 0.01:
+            # The owner's explicit choice: the strategy has no out-of-sample proof yet.
+            msg = "research gate NOT passed, running live by TFB_ACCEPT_UNVERIFIED=true: " + "; ".join(reasons)
+            logging.warning(msg)
+            print("UYARI: " + msg)
+        elif not ok:
             errs.extend("research gate: " + r for r in reasons)
+            if accept:
+                errs.append("TFB_ACCEPT_UNVERIFIED requires MAX_RISK_PER_TRADE_PCT <= 1")
     return errs
 
 
