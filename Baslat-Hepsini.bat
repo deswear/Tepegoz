@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
-title ARGUS Trader + Agent-Reach + Gemini 4 Neon (PC & Telefon)
+title TEPEGOZ Trader + Agent-Reach + Gemini 4 Neon (PC & Telefon)
 cd /d "%~dp0"
 
 echo ============================================================================
-echo   ARGUS TRADER v6.1 - OTOMATIK GUNCELLEME VE CANLI BASLATMA
+echo   TEPEGOZ TRADER v6.1 - OTOMATIK GUNCELLEME VE CANLI BASLATMA
 echo ============================================================================
 
 where git >nul 2>&1
@@ -29,7 +29,7 @@ for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /i "IPv4"') do (
 
 curl.exe -sf --max-time 1 "http://localhost:%ARGUS_PORT%/api/status" >nul 2>&1
 if %ERRORLEVEL%==0 (
-  echo [3/4] Calisan eski ARGUS kapatiliyor, guncel kodla yeniden baslatilacak...
+  echo [3/4] Calisan eski TEPEGOZ kapatiliyor, guncel kodla yeniden baslatilacak...
   powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "Get-NetTCPConnection -LocalPort %ARGUS_PORT% -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }" >nul 2>&1
   if exist ".argus.lock" del /f /q ".argus.lock" >nul 2>&1

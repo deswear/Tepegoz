@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title ARGUS Kar Canli Widget
+title TEPEGOZ Kar Canli Widget
 cd /d "%~dp0"
 
 if exist ".env.bat" call ".env.bat"

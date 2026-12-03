@@ -30,7 +30,7 @@ function quarantineFile(filePath, ts) {
     fs.unlinkSync(filePath);
   }
   stats.totalQuarantines++;
-  console.error(`[ARGUS Storage] Corrupt JSON quarantined: ${filePath} -> ${corruptPath}`);
+  console.error(`[TEPEGÖZ Storage] Corrupt JSON quarantined: ${filePath} -> ${corruptPath}`);
   return corruptPath;
 }
 
@@ -44,7 +44,7 @@ function readJson(filePath, fallbackValue) {
   try {
     if (fs.statSync(target).isDirectory()) {
       stats.totalErrors++;
-      console.error(`[ARGUS Storage] Target is a directory, not a JSON file: ${target}`);
+      console.error(`[TEPEGÖZ Storage] Target is a directory, not a JSON file: ${target}`);
       return resolveFallback(fallbackValue);
     }
   } catch (statErr) {
@@ -52,7 +52,7 @@ function readJson(filePath, fallbackValue) {
       return resolveFallback(fallbackValue);
     }
     stats.totalErrors++;
-    console.error(`[ARGUS Storage] Failed to stat ${target}:`, statErr.message);
+    console.error(`[TEPEGÖZ Storage] Failed to stat ${target}:`, statErr.message);
     return resolveFallback(fallbackValue);
   }
 
@@ -65,7 +65,7 @@ function readJson(filePath, fallbackValue) {
       quarantineFile(target, ts);
     } catch (qErr) {
       stats.totalErrors++;
-      console.error(`[ARGUS Storage] Failed to quarantine ${target}:`, qErr.message);
+      console.error(`[TEPEGÖZ Storage] Failed to quarantine ${target}:`, qErr.message);
     }
 
     const bakPath = `${target}.bak`;
@@ -83,10 +83,10 @@ function readJson(filePath, fallbackValue) {
           } catch {
             // ignore
           }
-          console.warn(`[ARGUS Storage] Recovered in-memory from ${bakPath}, disk restore failed: ${restoreErr.message}`);
+          console.warn(`[TEPEGÖZ Storage] Recovered in-memory from ${bakPath}, disk restore failed: ${restoreErr.message}`);
         }
         stats.totalRecoveries++;
-        console.warn(`[ARGUS Storage] Recovered ${target} from ${bakPath}`);
+        console.warn(`[TEPEGÖZ Storage] Recovered ${target} from ${bakPath}`);
         return recovered;
       } catch {
         try {

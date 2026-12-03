@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * ARGUS Mobil Uygulama (PWA — Progressive Web App) Modülü (`src/api/mobile-pwa.js`).
+ * TEPEGÖZ Mobil Uygulama (PWA — Progressive Web App) Modülü (`src/api/mobile-pwa.js`).
  *
  * Sıfır bağımlılıkla çalışan tam donanımlı mobil uygulama arayüzü (`/mobile`),
  * Web App Manifest (`/manifest.json`), çevrimdışı önbellek destekli Service Worker (`/sw.js`)
@@ -23,8 +23,8 @@
 
 const MANIFEST_JSON = JSON.stringify(
   {
-    name: "ARGUS Asistan — Mobil AI & Komuta Merkezi",
-    short_name: "ARGUS AI",
+    name: "TEPEGÖZ Asistan — Mobil AI & Komuta Merkezi",
+    short_name: "TEPEGÖZ AI",
     description: "Gemini 4 Neon/Hydrogen & Swarm Orkestratörü, Agent-Reach, OSINT ve PC-Telefon Köprüsü",
     start_url: "/mobile",
     scope: "/",
@@ -111,11 +111,11 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
   <meta name="theme-color" content="#060a12" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="ARGUS AI" />
+  <meta name="apple-mobile-web-app-title" content="TEPEGÖZ AI" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <title>ARGUS AI — Mobil Komuta Merkezi</title>
+  <title>TEPEGÖZ AI — Mobil Komuta Merkezi</title>
   <style>
     :root {
       --bg: #060a12;
@@ -457,9 +457,9 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
   <header>
     <div class="header-top">
       <div class="brand">
-        <img src="/icon.svg" alt="ARGUS" />
+        <img src="/icon.svg" alt="TEPEGÖZ" />
         <div>
-          <div class="brand-title">ARGUS MOBİL</div>
+          <div class="brand-title">TEPEGÖZ MOBİL</div>
           <div class="brand-sub">
             <span class="dot" id="connDot"></span>
             <span id="connLabel">Canlı Köprü Aktif</span>
@@ -503,11 +503,11 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
 
       <div class="card" style="flex:1;">
         <div class="card-title">
-          <span>💬 ARGUS Dijital İkiz Sohbet</span>
+          <span>💬 TEPEGÖZ Dijital İkiz Sohbet</span>
           <button type="button" class="pill" id="btnVoiceToggle" style="cursor:pointer;">🔊 Ses: Açık</button>
         </div>
         <div class="chat-box" id="chatHistoryBox">
-          <div class="bubble ai">Selam dostum! ARGUS Mobil Komuta Merkezi hazır. Sesli emir verebilir, Neon/Hydrogen haftalık rapor çıkarabilir, Çoklu Ajan Swarm koşusu başlatabilir veya Agent-Reach ile interneti tarayabilirsin.</div>
+          <div class="bubble ai">Selam dostum! TEPEGÖZ Mobil Komuta Merkezi hazır. Sesli emir verebilir, Neon/Hydrogen haftalık rapor çıkarabilir, Çoklu Ajan Swarm koşusu başlatabilir veya Agent-Reach ile interneti tarayabilirsin.</div>
         </div>
         <div class="input-bar">
           <button type="button" class="btn secondary" id="btnMic" title="Sesli Konuş">🎤</button>
@@ -614,7 +614,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
 
       <div class="card">
         <div class="card-title">
-          <span>📈 Argus Trader Özeti</span>
+          <span>📈 Tepegöz Trader Özeti</span>
           <button type="button" class="pill" id="btnRefreshTrader" style="cursor:pointer;">🔄 Yenile</button>
         </div>
         <div class="mono-out" id="traderMobileOut">Yükleniyor...</div>
@@ -959,7 +959,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           appendBubble("ai", data.error || "İstek başarısız oldu.", "Hata");
           return;
         }
-        appendBubble("ai", data.reply || "Tamamlandı.", data.providerUsed || "ARGUS");
+        appendBubble("ai", data.reply || "Tamamlandı.", data.providerUsed || "TEPEGÖZ");
         if (Array.isArray(data.pendingActions) && data.pendingActions.length > 0) {
           appendPendingActions(document.getElementById("chatHistoryBox"), data.pendingActions, Boolean(data.injectionWarning));
         }
@@ -1311,7 +1311,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
 
       async function sendPhoneHeartbeat() {
         const nameEl = document.getElementById("deviceNameInput");
-        const name = ((nameEl && nameEl.value) || "ARGUS Mobil").trim();
+        const name = ((nameEl && nameEl.value) || "TEPEGÖZ Mobil").trim();
         localStorage.setItem("argus_mobile_device_name", name);
         const bat = await getBatteryInfo();
         const batPillEl = document.getElementById("batPill");

@@ -203,6 +203,37 @@ function sendHtml(res, html, cspHeader) {
   res.end(buf);
 }
 
+// Public demo: only these read-only GET APIs; every write and host-level endpoint is refused.
+const DEMO_READ_ONLY_APIS = new Set([
+  "/api/status",
+  "/api/stream",
+  "/api/security",
+  "/api/twin",
+  "/api/plugins",
+  "/api/architecture",
+  "/api/swarm/status",
+]);
+// Trading screens are not part of the public demo.
+const DEMO_HIDDEN_PAGES = new Set(["/desktop", "/widget", "/mobile"]);
+const DEMO_TRADER_BLOCK_RE = /<!-- 4\.5 Tepegöz Autonomous Trader[\s\S]*?(?=<!-- 5\. System Architecture)/;
+
+function stripTraderForDemo(buf) {
+  return Buffer.from(buf.toString("utf8").replace(DEMO_TRADER_BLOCK_RE, ""), "utf8");
+}
+
+function isDemoMode() {
+  return process.env.ARGUS_DEMO_MODE === "1";
+}
+
+function isDemoAllowed(method, pathname) {
+  const m = String(method || "GET").toUpperCase();
+  if (m !== "GET" && m !== "HEAD") return false;
+  const p = String(pathname || "/");
+  if (DEMO_HIDDEN_PAGES.has(p)) return false;
+  if (!p.startsWith("/api/")) return true;
+  return DEMO_READ_ONLY_APIS.has(p);
+}
+
 function sendJson(res, status, data, extraHeaders = {}) {
   if (res.writableEnded || res.destroyed) return;
   res.writeHead(status, {
@@ -327,6 +358,8 @@ function createRouter(deps) {
   const desktopCsp = buildHtmlCsp(desktopApp.DESKTOP_APP_HTML);
   let cachedIndexBuf = null;
   let cachedIndexCsp = null;
+  let cachedDemoIndexBuf = null;
+  let cachedDemoIndexCsp = null;
   // Phone bridge for the mobile PWA: in-memory only, lost on restart by design.
   const phoneDevices = new Map();
   const phoneCommands = [];
@@ -346,8 +379,11 @@ function createRouter(deps) {
           if (asset !== cachedIndexBuf) {
             cachedIndexBuf = asset;
             cachedIndexCsp = buildHtmlCsp(asset);
+            cachedDemoIndexBuf = stripTraderForDemo(asset);
+            cachedDemoIndexCsp = buildHtmlCsp(cachedDemoIndexBuf);
           }
-          sendHtml(res, asset, cachedIndexCsp);
+          if (isDemoMode()) sendHtml(res, cachedDemoIndexBuf, cachedDemoIndexCsp);
+          else sendHtml(res, asset, cachedIndexCsp);
           return;
         }
         await staticCache.serve(res);
@@ -562,7 +598,7 @@ function createRouter(deps) {
       GET: async (_req, res) => {
         const procs = await systemMonitor.getTopRamProcesses(false);
         sendJson(res, 200, {
-          version: "ARGUS v6.1 Mikro-Çekirdek",
+          version: "TEPEGÖZ v6.1 Mikro-Çekirdek",
           pid: process.pid,
           nodeVersion: process.version,
           processUptimeSec: Math.round(process.uptime()),
@@ -1256,6 +1292,16 @@ function createRouter(deps) {
         return;
       }
 
+      if (isDemoMode() && DEMO_HIDDEN_PAGES.has(pathname)) {
+        res.writeHead(302, { ...BASELINE_SECURITY_HEADERS, Location: "/" });
+        res.end();
+        return;
+      }
+      if (isDemoMode() && !isDemoAllowed(req.method, pathname)) {
+        sendJson(res, 403, { ok: false, demo: true, error: "Demo modu: salt okunur, bu işlem kapalı." });
+        return;
+      }
+
       if (securityGuard) {
         const auth = securityGuard.authorizeRequest(req, pathname);
         if (!auth.ok) {
@@ -1305,7 +1351,7 @@ function createRouter(deps) {
         return;
       }
 
-      console.error("[ARGUS Router Error]", err && err.stack ? err.stack : err);
+      console.error("[TEPEGÖZ Router Error]", err && err.stack ? err.stack : err);
       sendJson(res, 500, {
         ok: false,
         error: err && err.message ? err.message : "Internal Server Error",
@@ -1315,6 +1361,7 @@ function createRouter(deps) {
 }
 
 module.exports = {
+  isDemoAllowed,
   createRouter,
   readJsonBody,
   sendJson,

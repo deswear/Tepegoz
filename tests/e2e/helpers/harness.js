@@ -789,7 +789,7 @@ async function startIsolatedServer(options = {}) {
     function extractServerPortFromStdout(stdoutText) {
       if (!stdoutText) return null;
       const lineUrlRe = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d+)/gi;
-      const bindLineRe = /listening|running|calisiyor|çalışıyor|ARGUS|Mikro/i;
+      const bindLineRe = /listening|running|calisiyor|çalışıyor|ARGUS|TEPEG|Mikro/i;
       const lines = stdoutText.split(/\r?\n/);
       let preferredPort = null;
       let latestPort = null;

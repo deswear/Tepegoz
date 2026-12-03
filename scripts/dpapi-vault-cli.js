@@ -2,7 +2,7 @@
 "use strict";
 
 /**
- * ARGUS DPAPI Vault CLI — Zero-dependency secret sealing & status auditor.
+ * TEPEGÖZ DPAPI Vault CLI — Zero-dependency secret sealing & status auditor.
  *
  * Usage:
  *   node scripts/dpapi-vault-cli.js status [--data-dir <dir>] [--json]
@@ -271,7 +271,7 @@ function sealVault({ dataDir, runner, storage = defaultStorage } = {}) {
 
 function formatReport(report) {
   const lines = [];
-  lines.push(`ARGUS DPAPI Vault (${report.command})`);
+  lines.push(`TEPEGÖZ DPAPI Vault (${report.command})`);
   lines.push(`DPAPI available: ${report.dpapiAvailable ? "yes" : "no"}`);
   for (const entry of report.files) {
     const meta = entry.exists

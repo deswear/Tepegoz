@@ -185,7 +185,7 @@ describe("M5: Autonomous Swarm Orchestrator & Self-Healing 4-Agent Loop", () => 
 
   it("exposes GET /api/swarm/status, POST /api/swarm/tick, GET /api/status.swarmStatus, and deterministic chat swarm trigger", async () => {
     const indexFile = path.join(tmpDir, "index.html");
-    fs.writeFileSync(indexFile, "<html><body>ARGUS</body></html>", "utf8");
+    fs.writeFileSync(indexFile, "<html><body>TEPEGÖZ</body></html>", "utf8");
 
     const app = createApp({
       baseDir: tmpDir,

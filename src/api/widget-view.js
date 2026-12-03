@@ -5,7 +5,7 @@ const WIDGET_HTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>ARGUS Kâr</title>
+<title>TEPEGÖZ Kâr</title>
 <style>
   :root {
     --bg: #0f141b;
@@ -135,7 +135,7 @@ const WIDGET_HTML = `<!DOCTYPE html>
   <div class="bar">
     <div class="brand">
       <span class="dot" id="dot"></span>
-      <span>ARGUS Kâr</span>
+      <span>TEPEGÖZ Kâr</span>
     </div>
     <div class="actions">
       <button class="btn" id="btnRefresh" type="button" title="Yenile">↻</button>

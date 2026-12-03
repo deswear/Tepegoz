@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: argus-trader
+    name: tepegoz
     runtime: node
     # Binance.com blocks US server IPs; Frankfurt is outside the US.
     region: frankfurt
@@ -17,6 +17,9 @@ services:
         value: "1"
       # Per-IP rate limit uses the X-Forwarded-For entry added by Render's proxy.
       - key: ARGUS_TRUST_PROXY
+        value: "1"
+      # Public demo: read-only, every write/host endpoint returns 403.
+      - key: ARGUS_DEMO_MODE
         value: "1"
       - key: ARGUS_DISABLE_SIDE_EFFECTS
         value: "1"

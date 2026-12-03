@@ -2,7 +2,7 @@
   "name": "argus-asistan",
   "version": "6.1.0",
   "private": true,
-  "description": "ARGUS v6.1 - Zero-dependency autonomous personal assistant and thermal/performance micro-kernel",
+  "description": "TEPEGÖZ v6.1 - Zero-dependency autonomous personal assistant and thermal/performance micro-kernel",
   "main": "server.js",
   "engines": {
     "node": ">=22.0.0"
