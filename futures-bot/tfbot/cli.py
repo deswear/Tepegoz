@@ -81,7 +81,8 @@ def build_engine(s, ex):
                   StateStore(s.state_dir, s.mode, s.symbol), research.COSTS.total_rate,
                   max_entry_slippage=s.max_entry_slippage, max_signal_delay_ms=s.max_signal_delay_ms,
                   down_alert_after=s.down_alert_after, assumed_taker_fee=research.COSTS.taker_fee,
-                  trend_ema=EMA_LEN_HOURS if strategy_version() == "v2" else None)
+                  trend_ema=EMA_LEN_HOURS if strategy_version() == "v2" else None,
+                  long_only=os.environ.get("TFB_LONG_ONLY", "").strip().lower() == "true")
 
 
 def make_exchange(s):
@@ -264,10 +265,68 @@ def cmd_forward(s, args):
     return 0
 
 
+def spot_preflight(mode: str, args) -> list[str]:
+    errs = []
+    budget = float(os.environ.get("SPOT_BUDGET_USDT", "0") or 0)
+    if budget <= 0:
+        errs.append("SPOT_BUDGET_USDT must be set (USDT the bot may use)")
+    if mode == "live":
+        if args.mode != "live":
+            errs.append("live mode must be selected explicitly with --mode live")
+        if os.environ.get("LIVE_TRADING_ENABLED", "").strip().lower() != "true":
+            errs.append("LIVE_TRADING_ENABLED is not true")
+        if os.environ.get("TFB_ACCEPT_UNVERIFIED", "").strip().lower() != "true":
+            errs.append("TFB_ACCEPT_UNVERIFIED is not true (this rule has no out-of-sample proof)")
+        if not (os.environ.get("BINANCE_LIVE_API_KEY") and os.environ.get("BINANCE_LIVE_API_SECRET")):
+            errs.append("BINANCE_LIVE_API_KEY / BINANCE_LIVE_API_SECRET not set")
+    return errs
+
+
+def cmd_spot(args):
+    from . import spot
+    mode = args.mode or "paper"
+    if mode == "testnet":
+        print("spot: use --mode paper or --mode live")
+        return 2
+    state_dir = os.environ.get("TFB_STATE_DIR", "state")
+    os.makedirs(state_dir, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                        handlers=[logging.FileHandler(os.path.join(state_dir, f"spot_{mode}.log"), encoding="utf-8"),
+                                  logging.StreamHandler()])
+    path = os.path.join(state_dir, f"spot_{mode}.json")
+    if args.command == "spot-resume":
+        if os.path.exists(path):
+            st = json.load(open(path, encoding="utf-8"))
+            st["halted"], st["pending"] = False, None
+            json.dump(st, open(path, "w", encoding="utf-8"), indent=1)
+        print("spot bot resumed")
+        return 0
+    errs = spot_preflight(mode, args)
+    if errs:
+        print("REFUSING TO START:\n  - " + "\n  - ".join(errs))
+        return 2
+    budget = float(os.environ["SPOT_BUDGET_USDT"])
+    loss = float(os.environ.get("SPOT_MONTHLY_MAX_LOSS_PCT", "10") or 10)
+    if mode == "live":
+        ex = spot.SpotAPI(spot.LIVE_URL, os.environ["BINANCE_LIVE_API_KEY"], os.environ["BINANCE_LIVE_API_SECRET"])
+        ex.time_offset = ex.server_time() - int(time.time() * 1000)
+        if not os.path.exists(path) and ex.balances().get("USDT", 0.0) < budget:
+            print("REFUSING TO START: spot wallet has less free USDT than SPOT_BUDGET_USDT (transfer from futures first)")
+            return 2
+        print("UYARI: spot bot CANLI, dogrulanmamis kural, butce %.2f USDT" % budget)
+    else:
+        ex = spot.PaperSpot(spot.SpotAPI(os.environ.get("TFB_SPOT_DATA_URL", spot.PUBLIC_URL)), budget)
+    bot = spot.SpotBot(ex, path, budget, loss)
+    if mode == "paper":
+        ex.bal = {"USDT": bot.st["cash"], "BTC": bot.st["btc"]}
+    spot.run_loop(bot, once=args.once)
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="tfbot")
     ap.add_argument("command", choices=["backtest", "check", "run", "halt-entries", "resume-entries",
-                                        "close-all", "status", "testnet-drill", "variants", "forward-eval"])
+                                        "close-all", "status", "testnet-drill", "variants", "forward-eval", "spot", "spot-resume"])
     ap.add_argument("--mode", choices=["paper", "testnet", "live"], default=None)
     ap.add_argument("--once", action="store_true", help="run a single cycle")
     ap.add_argument("--now", action="store_true", help="close-all: execute immediately from this process")
@@ -277,6 +336,8 @@ def main(argv=None):
     ap.add_argument("--data-end", default=None, help="forward-eval: first day after the last full month (YYYY-MM-01)")
     args = ap.parse_args(argv)
     load_dotenv(args.env_file)
+    if args.command in ("spot", "spot-resume"):
+        return cmd_spot(args)
     mode = "backtest" if args.command in ("backtest", "variants", "forward-eval") else (args.mode or ("paper" if os.environ.get("TFB_MODE", "paper") == "live" else None))
     s = from_env(mode)
     setup_logging(s)

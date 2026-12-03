@@ -89,12 +89,13 @@ class Engine:
                  down_alert_after: int = 3, clock: Callable[[], int] = lambda: int(time.time() * 1000),
                  sleep: Callable[[float], None] = time.sleep, query_retries: int = 3,
                  assumed_taker_fee: float = 0.0005, require_isolated: bool = True,
-                 trend_ema: Optional[int] = None):
+                 trend_ema: Optional[int] = None, long_only: bool = False):
         self.ex, self.mode, self.symbol, self.interval = ex, mode, symbol, interval
         self.ims = INTERVAL_MS[interval]
         self.strategy = DonchianStrategy(params)
         self.params = params
         self.trend_ema = trend_ema            # v2 candidate: EMA trend filter on entries
+        self.long_only = long_only            # spot-like: never open shorts
         self.kline_limit = 1500 if trend_ema else 1000
         self.limits = limits
         self.store = store
@@ -599,12 +600,12 @@ class Engine:
         L = [float(k[3]) for k in closed]
         C = [float(k[4]) for k in closed]
         strat = self.strategy
-        if self.trend_ema:
+        if self.trend_ema or self.long_only:
             from .data import Bar
             from .variants import FilteredDonchian
             bars = [Bar(int(k[0]), float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5]), int(k[6]))
                     for k in closed]
-            strat = FilteredDonchian(self.params, bars, [], trend_ema=self.trend_ema)
+            strat = FilteredDonchian(self.params, bars, [], trend_ema=self.trend_ema, long_only=self.long_only)
         atr = strat.precompute(H, L, C)
         t = len(closed) - 1
         p = self.st["position"]

@@ -164,3 +164,15 @@ def test_buy_and_hold_reference():
     bars = mk([100.0] * 10 + [200.0] * 10)
     r = buy_and_hold(bars, [], CostModel(0, 0, 0, False), 0, 20 * H, 1000)
     assert r["net_return_pct"] == pytest.approx(100.0)
+
+
+def test_three_down_enters_long_after_three_lower_closes_and_exits_on_up_close():
+    from tfbot.strategy import StrategyParams, ThreeDownStrategy
+    s = ThreeDownStrategy(StrategyParams(entry_len=3, stop_atr_mult=2.0))
+    c = [100, 101, 100, 99, 98]
+    sig = s.decide(c, c, c, 4, 0, 1.0)
+    assert sig.action == "ENTER" and sig.side == 1 and sig.stop_distance == 2.0
+    assert s.decide(c + [97], c + [97], c + [97], 5, 1, 1.0).action == "NONE"
+    assert s.decide(c + [99], c + [99], c + [99], 5, 1, 1.0).action == "EXIT"
+    up = [100, 99, 100, 99, 98]
+    assert s.decide(up, up, up, 4, 0, 1.0).action == "NONE"

@@ -95,3 +95,22 @@ class DonchianStrategy:
         if c < ll:
             return Signal("ENTER", -1, atr, dist, f"close {c:.2f} < {p.entry_len}-bar low {ll:.2f}; ATR {atr:.2f}")
         return Signal("NONE", reason="no breakout")
+
+
+class ThreeDownStrategy(DonchianStrategy):
+    """v3, long only: buy after 3 lower closes in a row, exit at the first higher close.
+    Protective stop as in v1 (stop_atr_mult * ATR)."""
+
+    def decide(self, highs, lows, closes, t, position_side, atr):
+        if t < 4 or atr is None or atr <= 0:
+            return Signal("NONE", reason="warmup")
+        c = closes
+        if position_side > 0:
+            if c[t] > c[t - 1]:
+                return Signal("EXIT", 1, atr, reason=f"close {c[t]:.2f} > previous {c[t - 1]:.2f}")
+            return Signal("NONE", reason="hold long")
+        if position_side < 0:
+            return Signal("EXIT", -1, atr, reason="v3 is long only")
+        if c[t] < c[t - 1] < c[t - 2] < c[t - 3]:
+            return Signal("ENTER", 1, atr, self.p.stop_atr_mult * atr, f"3 lower closes; ATR {atr:.2f}")
+        return Signal("NONE", reason="no 3-down pattern")

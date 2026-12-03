@@ -510,6 +510,17 @@ def test_v2_trend_filter_blocks_breakout_against_ema(tmp_path):
     assert w2.ex.pos_amt < 0
 
 
+def test_long_only_never_opens_a_short(tmp_path):
+    rows = series(0, [50_000.0] * 60 + [49_000.0])     # plain downside breakout: v1 would short
+    w = World(tmp_path, rows)
+    w.eng.long_only = True
+    w.eng.step()
+    assert w.ex.pos_amt == 0
+    w2 = World(tmp_path / "b", series(0, [50_000.0] * 60 + [49_000.0]))
+    w2.eng.step()
+    assert w2.ex.pos_amt < 0
+
+
 def test_live_v2_blocked_until_forward_test(monkeypatch, tmp_path, capsys):
     _env(monkeypatch, tmp_path, TFB_STRATEGY="v2", LIVE_TRADING_ENABLED="true",
          BINANCE_LIVE_API_KEY="k" * 64, BINANCE_LIVE_API_SECRET="s" * 64, **LIMIT_ENV)
