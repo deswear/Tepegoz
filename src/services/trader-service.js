@@ -9,7 +9,10 @@ const goliath11DModel = new ERQuantumPlasmaModel({ cube_L: 3.0, magnetic_B: 1.0,
 const API_BASES = ["https://api.binance.com", "https://api1.binance.com"];
 const FAPI_BASE = "https://fapi.binance.com";
 const BUNDLED_PLAN_FILE = path.join(__dirname, "coin-risk-plans.json");
-const USDT_PAIRS = ["SOLUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "PAXGUSDT"];
+const USDT_PAIRS = [
+  "SOLUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "PAXGUSDT",
+  "ETHUSDT", "BNBUSDT", "LINKUSDT", "AVAXUSDT", "LTCUSDT", "DOTUSDT", "TRXUSDT", "BCHUSDT", "SUIUSDT",
+];
 const TRY_PAIRS = ["DOGETRY", "XRPTRY", "TRXTRY", "ADATRY", "SOLTRY"];
 // 2026-11-24 düzeltmesi: Kör RSI dip alımları trend karşıtı çalışıp zarar ettirdiği için kapatıldı;
 // yerine piyasa rejimi (ADX + Bollinger + Keltner + ATR + EMA Eğimi) filtreli yatay kanal / grid stratejisi devrede.
@@ -32,6 +35,15 @@ const SAMPLE_BASE_PRICES = {
   DOGEUSDT: 0.14,
   ADAUSDT: 0.55,
   PAXGUSDT: 2650,
+  ETHUSDT: 3200,
+  BNBUSDT: 600,
+  LINKUSDT: 15,
+  AVAXUSDT: 30,
+  LTCUSDT: 85,
+  DOTUSDT: 6,
+  TRXUSDT: 0.25,
+  BCHUSDT: 450,
+  SUIUSDT: 3,
   DOGETRY: 4.85,
   XRPTRY: 22.4,
   TRXTRY: 8.1,

@@ -211,7 +211,7 @@ describe("CoinRiskPlanner risk limits", () => {
 
   it("ships automatic buys off because every coin lost on real klines, keeping the 1x 0.85/1.35 exit", () => {
     const symbols = USDT_PAIRS.concat(TRY_PAIRS);
-    assert.equal(symbols.length, 10);
+    assert.equal(symbols.length, 19);
     for (const symbol of symbols) {
       const coin = shippedPlans.coins[symbol];
       assert.ok(coin, symbol);

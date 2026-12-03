@@ -33,7 +33,7 @@ describe("owner-enabled futures plans", () => {
       main([], { ARGUS_DATA_DIR: dir });
       const trader = createTraderService({ dataDir: dir, storage, eventBus: { broadcast() {} }, speechQueue: null,
         addAutopilotLog() {} });
-      assert.equal(trader.getStatus().tradableCoins, 5);
+      assert.equal(trader.getStatus().tradableCoins, 14);
       main(["--off"], { ARGUS_DATA_DIR: dir });
       assert.equal(fs.existsSync(path.join(dir, "coin-risk-plans.json")), false);
     } finally {
