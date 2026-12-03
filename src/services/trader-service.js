@@ -3027,6 +3027,7 @@ function createTraderService({
   const DPAPI_PREFIX = dpapiVault.DPAPI_PREFIX || "dpapi:v1:";
   const unsealFn = typeof unsealSecretOpt === "function" ? unsealSecretOpt : dpapiVault.unsealSecret;
   const paperSimContext = new AsyncLocalStorage();
+  let memoryCreds = null;
 
   function isLiveTradingDisabled() {
     return String(process.env.ARGUS_LIVE_TRADING ?? "").trim() === "0";
@@ -3116,6 +3117,9 @@ function createTraderService({
       return { key: envRes.key, secret: envRes.secret, source: "env", credError: null };
     }
     if (envRes.error) lastError = envRes.error;
+    if (memoryCreds && memoryCreds.key && memoryCreds.secret) {
+      return { key: memoryCreds.key, secret: memoryCreds.secret, source: "memory", credError: null };
+    }
 
     const candidates = [];
     const seenPaths = new Set();
@@ -5927,9 +5931,17 @@ function createTraderService({
             existing = JSON.parse(fs.readFileSync(targetCfgFile, "utf8").replace(/^\uFEFF/, ""));
           }
         } catch {}
-        existing.binanceApiKey = sealFn(k);
-        existing.binanceApiSecret = sealFn(s);
-        fs.writeFileSync(targetCfgFile, JSON.stringify(existing, null, 2), "utf8");
+        const sealedKey = sealFn(k);
+        const sealedSecret = sealFn(s);
+        if (String(sealedKey).startsWith(DPAPI_PREFIX) && String(sealedSecret).startsWith(DPAPI_PREFIX)) {
+          existing.binanceApiKey = sealedKey;
+          existing.binanceApiSecret = sealedSecret;
+          fs.writeFileSync(targetCfgFile, JSON.stringify(existing, null, 2), "utf8");
+          memoryCreds = null;
+        } else {
+          // No DPAPI here: keep the keys in memory only instead of writing them in plaintext.
+          memoryCreds = { key: k, secret: s };
+        }
       }
     }
     const diag = getCredDiagnostics();
