@@ -203,6 +203,32 @@ function sendHtml(res, html, cspHeader) {
   res.end(buf);
 }
 
+// Public demo: only these read-only GET APIs; every write and host-level endpoint is refused.
+const DEMO_READ_ONLY_APIS = new Set([
+  "/api/status",
+  "/api/stream",
+  "/api/security",
+  "/api/twin",
+  "/api/plugins",
+  "/api/architecture",
+  "/api/swarm/status",
+  "/api/trader",
+  "/api/trader/status",
+  "/api/trader/widget",
+]);
+
+function isDemoMode() {
+  return process.env.ARGUS_DEMO_MODE === "1";
+}
+
+function isDemoAllowed(method, pathname) {
+  const m = String(method || "GET").toUpperCase();
+  if (m !== "GET" && m !== "HEAD") return false;
+  const p = String(pathname || "/");
+  if (!p.startsWith("/api/")) return true;
+  return DEMO_READ_ONLY_APIS.has(p);
+}
+
 function sendJson(res, status, data, extraHeaders = {}) {
   if (res.writableEnded || res.destroyed) return;
   res.writeHead(status, {
@@ -1256,6 +1282,11 @@ function createRouter(deps) {
         return;
       }
 
+      if (isDemoMode() && !isDemoAllowed(req.method, pathname)) {
+        sendJson(res, 403, { ok: false, demo: true, error: "Demo modu: salt okunur, bu işlem kapalı." });
+        return;
+      }
+
       if (securityGuard) {
         const auth = securityGuard.authorizeRequest(req, pathname);
         if (!auth.ok) {
@@ -1315,6 +1346,7 @@ function createRouter(deps) {
 }
 
 module.exports = {
+  isDemoAllowed,
   createRouter,
   readJsonBody,
   sendJson,
