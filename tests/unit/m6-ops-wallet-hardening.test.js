@@ -214,12 +214,7 @@ describe("M6: Host Binding, Windows Hook Gating, Weekly Report Wallet, Agent-Ops
     }
   });
 
-  it("run_weekly_report reads paper wallet TRY balance (5000 TL) accurately with traceability", async () => {
-    const prevKey = process.env.BINANCE_API_KEY;
-    const prevSecret = process.env.BINANCE_API_SECRET;
-    delete process.env.BINANCE_API_KEY;
-    delete process.env.BINANCE_API_SECRET;
-
+  it("run_weekly_report traces every number back to an input file", async () => {
     const app = createApp({
       baseDir: tmpDir,
       dataDir: tmpDir,
@@ -237,19 +232,12 @@ describe("M6: Host Binding, Windows Hook Gating, Weekly Report Wallet, Agent-Ops
       const res = await httpReq(port, "POST", "/api/run", { action: "run_weekly_report" });
       assert.equal(res.status, 200);
       assert.equal(res.json.ok, true);
-      assert.match(res.json.message, /5000 TL/);
-      assert.match(res.json.data.report, /5000 TL/);
       assert.equal(res.json.data.traceability.ok, true);
-      const traderTrace = res.json.data.traceability.validTraces.find((t) => t.metric === "trader_cash_try");
-      assert.ok(traderTrace, "Expected trader_cash_try trace in weekly report");
-      assert.equal(traderTrace.value, "5000");
-      assert.equal(traderTrace.source, "trader.json");
+      const notesTrace = res.json.data.traceability.validTraces.find((t) => t.metric === "notes_count");
+      assert.ok(notesTrace, "Expected notes_count trace in weekly report");
+      assert.equal(notesTrace.source, "notes.json");
     } finally {
       await app.stop();
-      if (prevKey === undefined) delete process.env.BINANCE_API_KEY;
-      else process.env.BINANCE_API_KEY = prevKey;
-      if (prevSecret === undefined) delete process.env.BINANCE_API_SECRET;
-      else process.env.BINANCE_API_SECRET = prevSecret;
     }
   });
 
@@ -327,29 +315,29 @@ describe("M6: Host Binding, Windows Hook Gating, Weekly Report Wallet, Agent-Ops
     // 1. validateDisjointSlices overlap rejection & valid pass
     assert.equal(validateDisjointSlices([]).ok, false);
     const overlap = validateDisjointSlices([
-      { id: "slice_a", files: ["notes.json", "trader.json"] },
-      { id: "slice_b", files: ["trader.json", "alarms.json"] },
+      { id: "slice_a", files: ["notes.json", "wallet.json"] },
+      { id: "slice_b", files: ["wallet.json", "alarms.json"] },
     ]);
     assert.equal(overlap.ok, false);
     assert.equal(overlap.conflicts.length, 1);
     assert.deepEqual(overlap.conflicts[0], {
-      file: "trader.json",
+      file: "wallet.json",
       firstSlice: "slice_a",
       secondSlice: "slice_b",
     });
 
     const disjointOk = validateDisjointSlices([
       { id: "slice_a", files: ["notes.json"] },
-      { id: "slice_b", files: ["trader.json"] },
+      { id: "slice_b", files: ["wallet.json"] },
     ]);
     assert.equal(disjointOk.ok, true);
     assert.deepEqual(disjointOk.conflicts, []);
 
     const orchOverlap = await runNeonOrchestration({
-      workOrder: { job: "overlap test", inputs: [{ id: "trader.json", source: "trader.json", content: "5000" }] },
+      workOrder: { job: "overlap test", inputs: [{ id: "wallet.json", source: "wallet.json", content: "5000" }] },
       slices: [
-        { id: "s1", files: ["trader.json"], tools: ["trader_status"], traces: [] },
-        { id: "s2", files: ["trader.json"], tools: ["trader_status"], traces: [] },
+        { id: "s1", files: ["wallet.json"], tools: ["phone_status"], traces: [] },
+        { id: "s2", files: ["wallet.json"], tools: ["phone_status"], traces: [] },
       ],
     });
     assert.equal(orchOverlap.ok, false);
@@ -357,51 +345,51 @@ describe("M6: Host Binding, Windows Hook Gating, Weekly Report Wallet, Agent-Ops
     assert.equal(orchOverlap.conflicts.length, 1);
 
     // 2. enforceWorkerReadOnlyTools rejects mutating/outbound/unknown tools
-    const readOnlyCheck = enforceWorkerReadOnlyTools(["trader_status", "osint_search", { tool: "ops_check_url" }]);
+    const readOnlyCheck = enforceWorkerReadOnlyTools(["phone_status", "osint_search", { tool: "ops_check_url" }]);
     assert.equal(readOnlyCheck.ok, true);
     assert.deepEqual(readOnlyCheck.blocked, []);
 
     const mutatingCheck = enforceWorkerReadOnlyTools([
-      "trader_status",
-      "trader_buy",
+      "phone_status",
+      "phone_notify",
       "ops_run_command",
       { tool: "lock_screen" },
       "unknown_custom_tool",
     ]);
     assert.equal(mutatingCheck.ok, false);
-    assert.deepEqual(mutatingCheck.allowed, ["trader_status"]);
-    assert.deepEqual(mutatingCheck.blocked, ["trader_buy", "ops_run_command", "lock_screen", "unknown_custom_tool"]);
+    assert.deepEqual(mutatingCheck.allowed, ["phone_status"]);
+    assert.deepEqual(mutatingCheck.blocked, ["phone_notify", "ops_run_command", "lock_screen", "unknown_custom_tool"]);
 
     const orchMutatingSlice = await runNeonOrchestration({
       workOrder: { job: "worker tool check", inputs: [{ id: "f1", source: "f1", content: "10" }] },
-      slices: [{ id: "s_bad", files: ["f1"], tools: ["trader_buy"], traces: [] }],
+      slices: [{ id: "s_bad", files: ["f1"], tools: ["phone_notify"], traces: [] }],
     });
     assert.equal(orchMutatingSlice.ok, false);
     assert.equal(orchMutatingSlice.stage, "worker_slices");
-    assert.deepEqual(orchMutatingSlice.sliceResults[0].blockedTools, ["trader_buy"]);
+    assert.deepEqual(orchMutatingSlice.sliceResults[0].blockedTools, ["phone_notify"]);
 
     const orchMutatingWorkerOutput = await runNeonOrchestration({
       workOrder: { job: "worker output check", inputs: [{ id: "f1", source: "f1", content: "10" }] },
-      slices: [{ id: "s_sneaky", files: ["f1"], tools: ["trader_status"] }],
+      slices: [{ id: "s_sneaky", files: ["f1"], tools: ["phone_status"] }],
       workerFn: async () => ({
         result: "done",
         traces: [{ value: "10", source: "f1" }],
-        actions: [{ tool: "trader_sell", args: { symbol: "DOGETRY" } }],
+        actions: [{ tool: "ram_boost", args: {} }],
       }),
     });
     assert.equal(orchMutatingWorkerOutput.ok, false);
     assert.equal(orchMutatingWorkerOutput.stage, "worker_slices");
-    assert.deepEqual(orchMutatingWorkerOutput.sliceResults[0].blockedTools, ["trader_sell"]);
+    assert.deepEqual(orchMutatingWorkerOutput.sliceResults[0].blockedTools, ["ram_boost"]);
 
     // 3. verifyNumberTraceability rejects orphan/untraced numbers
     const traceBad = verifyNumberTraceability({
       reportText: "Balance is 9999",
       traces: [
-        { value: "5000", source: "trader.json", metric: "cash" },
+        { value: "5000", source: "wallet.json", metric: "cash" },
         { value: "9999", source: "hallucinated.json", metric: "fake" },
         { value: "42", source: "" },
       ],
-      inputFiles: [{ id: "trader.json", source: "trader.json" }],
+      inputFiles: [{ id: "wallet.json", source: "wallet.json" }],
     });
     assert.equal(traceBad.ok, false);
     assert.equal(traceBad.tracedCount, 1);
@@ -410,8 +398,8 @@ describe("M6: Host Binding, Windows Hook Gating, Weekly Report Wallet, Agent-Ops
 
     const traceGood = verifyNumberTraceability({
       reportText: "Balance is 5000",
-      traces: [{ value: "5000", source: "trader.json", metric: "cash" }],
-      inputFiles: [{ id: "trader.json", source: "trader.json" }],
+      traces: [{ value: "5000", source: "wallet.json", metric: "cash" }],
+      inputFiles: [{ id: "wallet.json", source: "wallet.json" }],
     });
     assert.equal(traceGood.ok, true);
     assert.equal(traceGood.tracedCount, 1);
@@ -420,13 +408,13 @@ describe("M6: Host Binding, Windows Hook Gating, Weekly Report Wallet, Agent-Ops
     const orchOrphan = await runNeonOrchestration({
       workOrder: {
         job: "traceability test",
-        inputs: [{ id: "trader.json", source: "trader.json", content: "Kasa 5000 TL" }],
+        inputs: [{ id: "wallet.json", source: "wallet.json", content: "Kasa 5000 TL" }],
       },
       slices: [
         {
           id: "s1",
-          files: ["trader.json"],
-          tools: ["trader_status"],
+          files: ["wallet.json"],
+          tools: ["phone_status"],
           mockResult: "Kasa 9999 TL",
           traces: [{ value: "9999", source: "made_up.json", metric: "cash" }],
         },
@@ -441,21 +429,21 @@ describe("M6: Host Binding, Windows Hook Gating, Weekly Report Wallet, Agent-Ops
     const baseSpec = {
       workOrder: {
         job: "rebalance report",
-        inputs: [{ id: "trader.json", source: "trader.json", content: "Kasa: 5000 TL" }],
+        inputs: [{ id: "wallet.json", source: "wallet.json", content: "Kasa: 5000 TL" }],
         requireHumanApprovalForOutbound: true,
       },
       slices: [
         {
-          id: "s_trader",
-          files: ["trader.json"],
-          tools: ["trader_status"],
+          id: "s_wallet",
+          files: ["wallet.json"],
+          tools: ["phone_status"],
           mockResult: "Kasa: 5000 TL",
-          traces: [{ value: "5000", source: "trader.json", metric: "trader_cash_try" }],
+          traces: [{ value: "5000", source: "wallet.json", metric: "wallet_cash_try" }],
         },
       ],
       synthesizerFn: async () => ({
         report: "Kasa 5000 TL olarak doğrulandı.",
-        outboundActions: [{ tool: "trader_buy", args: { symbol: "DOGETRY", amount: 100 } }],
+        outboundActions: [{ tool: "phone_notify", args: { text: "rapor" } }],
       }),
     };
 
@@ -474,7 +462,7 @@ describe("M6: Host Binding, Windows Hook Gating, Weekly Report Wallet, Agent-Ops
     assert.equal(released.oneDoorOut.humanApproved, true);
     assert.equal(released.oneDoorOut.pendingOutboundActions.length, 0);
     assert.deepEqual(released.oneDoorOut.releasedActions, [
-      { tool: "trader_buy", args: { symbol: "DOGETRY", amount: 100 } },
+      { tool: "phone_notify", args: { text: "rapor" } },
     ]);
   });
 });

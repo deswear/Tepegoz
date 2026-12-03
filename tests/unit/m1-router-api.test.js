@@ -206,18 +206,9 @@ describe("F4: Modular Router, Static Cache, Security & DI Lifecycle", () => {
     assert.equal((await httpReq(port, "POST", "/api/plugins/run", { id: plugId })).status, 200);
     assert.equal((await httpReq(port, "DELETE", `/api/plugins?id=${plugId}`)).status, 200);
 
-    // Trader strategy & sideways backtest endpoints
-    assert.equal(status.json.trader.strategyMode, "auto");
-    assert.ok(status.json.trader.regimeSummary);
-    const stratRes = await httpReq(port, "POST", "/api/trader", { action: "set_strategy", strategyMode: "grid" });
-    assert.equal(stratRes.status, 200);
-    assert.equal(stratRes.json.strategyMode, "grid");
-    const btRes = await httpReq(port, "POST", "/api/trader", { action: "backtest", symbol: "DOGETRY" });
-    assert.equal(btRes.status, 200);
-    assert.equal(btRes.json.ok, true);
-    assert.ok(btRes.json.netPnl > btRes.json.baselineComparison.netPnl);
-    assert.equal((await httpReq(port, "POST", "/api/run", { action: "trader_set_strategy", strategyMode: "auto" })).json.ok, true);
-    assert.equal((await httpReq(port, "POST", "/api/run", { action: "trader_backtest", symbol: "DOGETRY" })).json.ok, true);
+    // Trade module removed: endpoint must no longer exist.
+    assert.equal(status.json.trader, undefined);
+    assert.equal((await httpReq(port, "GET", "/api/trader")).status, 404);
   });
 
   it("enforces 400 malformed JSON, 413 >1MB body, 405 wrong method, 404 unknown route, and 500 error boundary", async () => {

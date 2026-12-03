@@ -13,14 +13,10 @@ describe("M11 public demo mode (ARGUS_DEMO_MODE=1)", () => {
   it("allows only read-only GET APIs and pages", () => {
     assert.equal(isDemoAllowed("GET", "/"), true);
     assert.equal(isDemoAllowed("GET", "/api/status"), true);
-    assert.equal(isDemoAllowed("GET", "/desktop"), false);
-    assert.equal(isDemoAllowed("GET", "/widget"), false);
-    assert.equal(isDemoAllowed("GET", "/api/trader"), false);
-    assert.equal(isDemoAllowed("GET", "/api/trader/widget"), false);
     assert.equal(isDemoAllowed("GET", "/api/processes"), false);
     assert.equal(isDemoAllowed("GET", "/api/ai-config"), false);
     assert.equal(isDemoAllowed("GET", "/api/notes"), false);
-    assert.equal(isDemoAllowed("POST", "/api/trader"), false);
+    assert.equal(isDemoAllowed("POST", "/api/run"), false);
     assert.equal(isDemoAllowed("POST", "/api/security"), false);
     assert.equal(isDemoAllowed("DELETE", "/api/notes"), false);
   });
@@ -48,11 +44,8 @@ describe("M11 public demo mode (ARGUS_DEMO_MODE=1)", () => {
       assert.equal(hostInfo.status, 403);
       const home = await (await fetch(`${base}/`)).text();
       assert.ok(home.includes("System Architecture"), "rest of the panel is still served");
-      assert.ok(!home.includes("OTONOM TRADER"), "trader panel must be stripped in demo");
-      const desk = await fetch(`${base}/desktop`, { redirect: "manual" });
-      assert.equal(desk.status, 302);
-      assert.equal(desk.headers.get("location"), "/");
-      assert.equal((await fetch(`${base}/api/trader/widget`)).status, 403);
+      assert.ok(!/trader|binance/i.test(home), "no trade code in the panel");
+      assert.equal((await fetch(`${base}/desktop`)).status, 404);
     } finally {
       if (prev === undefined) delete process.env.ARGUS_DEMO_MODE;
       else process.env.ARGUS_DEMO_MODE = prev;

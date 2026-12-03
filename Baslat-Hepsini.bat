@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
-title TEPEGOZ Trader + Agent-Reach + Gemini 4 Neon (PC & Telefon)
+title TEPEGOZ + Agent-Reach + Gemini 4 Neon (PC & Telefon)
 cd /d "%~dp0"
 
 echo ============================================================================
-echo   TEPEGOZ TRADER v6.1 - OTOMATIK GUNCELLEME VE CANLI BASLATMA
+echo   TEPEGOZ v6.1 - OTOMATIK GUNCELLEME VE CANLI BASLATMA
 echo ============================================================================
 
 where git >nul 2>&1
@@ -21,7 +21,6 @@ if "%ARGUS_HOST%"=="" set "ARGUS_HOST=0.0.0.0"
 echo [2/3] Telefonunuzdan ve Masaustunden baglanmak icin adresiniz:
 for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /i "IPv4"') do (
   for /f "tokens=* delims= " %%b in ("%%a") do (
-    echo       Masaustu Kar/Zarar : http://%%b:%ARGUS_PORT%/desktop
     echo       Masaustu Ana Panel : http://%%b:%ARGUS_PORT%/
     echo       Telefon Mobil PWA  : http://%%b:%ARGUS_PORT%/mobile
   )
@@ -36,12 +35,12 @@ if %ERRORLEVEL%==0 (
   timeout /t 2 /nobreak >nul
 )
 
-echo [3/4] 11B Biyokuantum DNA ^& Adrenalin Refleks Testi calistiriliyor...
+echo [3/4] 11B Biyokuantum DNA Testi calistiriliyor...
 node src\goliath\er_quantum_plasma_model.js
 
-echo [4/4] ARGUS Trader + 11B Organizma baslatiliyor (Port: %ARGUS_PORT%)...
+echo [4/4] TEPEGOZ + 11B Organizma baslatiliyor (Port: %ARGUS_PORT%)...
 start "" /b node server.js
 timeout /t 2 /nobreak >nul
-start "" "http://localhost:%ARGUS_PORT%/desktop"
+start "" "http://localhost:%ARGUS_PORT%/"
 start "" "http://localhost:%ARGUS_PORT%/goliath-11d"
 pause

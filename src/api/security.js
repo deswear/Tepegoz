@@ -3,7 +3,7 @@ const { DPAPI_PREFIX, sealSecret, unsealSecret } = require("../core/dpapi-vault"
 
 const LOCAL_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const MUTATING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
-const PUBLIC_GET_PATHS = new Set(["/", "/mobile", "/desktop", "/widget", "/manifest.json", "/sw.js", "/icon.svg", "/api/security"]);
+const PUBLIC_GET_PATHS = new Set(["/", "/mobile", "/manifest.json", "/sw.js", "/icon.svg", "/api/security"]);
 const MAX_FAILED_ATTEMPT_ENTRIES = 1000;
 
 function hashPin(pin, salt) {

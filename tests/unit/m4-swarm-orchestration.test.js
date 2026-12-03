@@ -43,7 +43,7 @@ function httpReq(port, method, reqPath, body = null) {
 describe("M4: Multi-Provider Parallel Swarm Orchestration & Security Invariants", () => {
   it("routes slices across multiple providers (gemini, grok, hydrogen) and enforces provider policy", async () => {
     const workers = [
-      { id: "w_hydrogen", provider: "hydrogen", role: "extractor", allowedTools: ["trader_status"] },
+      { id: "w_hydrogen", provider: "hydrogen", role: "extractor", allowedTools: ["phone_status"] },
       { id: "w_grok", provider: "grok", model: "grok-4", role: "sentiment", allowedTools: ["agent_reach_read"] },
       { id: "w_gemini", provider: "gemini", role: "auditor", allowedTools: ["osint_search"] },
     ];
@@ -63,7 +63,7 @@ describe("M4: Multi-Provider Parallel Swarm Orchestration & Security Invariants"
         {
           id: "slice_book",
           files: ["book.json"],
-          tools: ["trader_status"],
+          tools: ["phone_status"],
           mockResult: "Spread 12 bps",
           traces: [{ value: "12", source: "book.json", metric: "spread_bps" }],
         },
@@ -114,7 +114,7 @@ describe("M4: Multi-Provider Parallel Swarm Orchestration & Security Invariants"
     const slices = Array.from({ length: 6 }, (_, i) => ({
       id: `slice_${i + 1}`,
       files: [`file_${i + 1}.json`],
-      tools: ["trader_status"],
+      tools: ["phone_status"],
     }));
 
     const res = await neonOrchestrator.runSwarmOrchestration({
@@ -217,15 +217,15 @@ describe("M4: Multi-Provider Parallel Swarm Orchestration & Security Invariants"
     // 3. Pre-execution & post-execution mutating tool blocking
     const preBlocked = await neonOrchestrator.runSwarmOrchestration({
       workOrder: { job: "tool block", inputs: ["a.csv"] },
-      slices: [{ id: "s1", files: ["a.csv"], tools: ["trader_buy"] }],
+      slices: [{ id: "s1", files: ["a.csv"], tools: ["phone_notify"] }],
     });
     assert.equal(preBlocked.ok, false);
     assert.equal(preBlocked.sliceResults[0].status, "blocked_tools");
-    assert.deepEqual(preBlocked.sliceResults[0].blockedTools, ["trader_buy"]);
+    assert.deepEqual(preBlocked.sliceResults[0].blockedTools, ["phone_notify"]);
 
     const postBlocked = await neonOrchestrator.runSwarmOrchestration({
       workOrder: { job: "post tool block", inputs: ["a.csv"] },
-      slices: [{ id: "s1", files: ["a.csv"], tools: ["trader_status"] }],
+      slices: [{ id: "s1", files: ["a.csv"], tools: ["phone_status"] }],
       workerFn: async () => ({
         result: "trying to mutate",
         actions: [{ tool: "ops_run_command", args: { cmd: "rm -rf /" } }],
@@ -270,7 +270,7 @@ describe("M4: Multi-Provider Parallel Swarm Orchestration & Security Invariants"
           id: "slice_feed",
           files: ["feed.json"],
           provider: "grok",
-          tools: ["trader_status"],
+          tools: ["phone_status"],
         },
       ],
       workerFn: async ({ wrappedInputs }) => {
@@ -348,7 +348,7 @@ describe("M4: Multi-Provider Parallel Swarm Orchestration & Security Invariants"
             id: "slice_a",
             provider: "grok",
             files: ["a.json"],
-            tools: ["trader_status"],
+            tools: ["phone_status"],
             mockResult: "A ok",
             traces: [{ value: "10", source: "a.json", metric: "m1" }],
           },
@@ -387,7 +387,7 @@ describe("M4: Multi-Provider Parallel Swarm Orchestration & Security Invariants"
           {
             id: "s1",
             files: ["a.json"],
-            tools: ["trader_status"],
+            tools: ["phone_status"],
             mockResult: "Legacy ok",
             traces: [{ value: "1", source: "a.json", metric: "ok" }],
           },
@@ -465,7 +465,7 @@ describe("M4: Multi-Provider Parallel Swarm Orchestration & Security Invariants"
           id: "slice_sec",
           provider: "grok",
           files: ["raw_feed.json"],
-          tools: ["trader_status"],
+          tools: ["phone_status"],
           untrustedData: ["RAW_SLICE_SECRET_XYZ"],
           mockResult: `Output containing ${secretMarker}`,
           traces: [{ value: "1", source: "raw_feed.json", metric: "ok" }],

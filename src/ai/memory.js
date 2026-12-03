@@ -14,7 +14,7 @@ const CONCEPT_GROUPS = [
   ["hukuk", "sinav", "vize", "final", "ictihat", "yargitay", "tmk", "tbk", "tck", "iuhf"],
   ["guvenlik", "siber", "acik", "owasp", "cve", "ssrf", "xss", "ctf", "pentest", "osint"],
   ["not", "hatirlat", "alarm", "pano", "kayit", "gorev", "rutin"],
-  ["finans", "kripto", "quant", "fatca", "crs", "aml", "piyasa"],
+  ["finans", "uyum", "kyc", "fatca", "crs", "aml", "mevzuat"],
 ];
 
 const TURKISH_STOPWORDS = new Set([

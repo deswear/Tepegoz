@@ -481,203 +481,6 @@ class ERQuantumPlasmaModel {
       supported: ca && cb && cc,
     };
   }
-
-  // ==========================================================================
-  // KRİPTO PİYASA VOLATİLİTE ŞOKU & ADRENALİN KALKANI (TEPEGÖZ TRADER ENTEGRASYONU)
-  // ==========================================================================
-  // Gerçekçi kripto flash-crash / volatilite şokunda (ATR > %1.8 patlaması ve ani -%12 çöküş + dip tepkisi):
-  // - Standart Agresif Bot (Adrenalin Yok): %90 kasa ile şoka girer, geniş stop-loss ve tam kasa yüzünden
-  //   zincirleme stop olup ana kasayı eritir.
-  // - 11B Adrenalin + Fibonacci Kalkanlı Bot:
-  //   1) ATR şoku algılandığı anda nabzı 136 BPM'e çıkarır, ana kasanın %61.8'ini (1/φ Altın Oran)
-  //      "Boğaz Kasası"na (profitVault / Vazokonstriksiyon) kilitler.
-  //   2) Yalnızca dış çeperdeki %23.6–%38.2 (Fibonacci kabuk oranları: 1/φ³, 1/φ²) sermaye ile
-  //      en derin panik iğnelerinde (RSI < 28, BB %B < 0.10) vur-kaç (scalp) yapar.
-  //   3) Şok geçince vagus refleksiyle 74 BPM normal sinüs ritmine döner.
-  // ==========================================================================
-  runCryptoAdrenalineBacktest(opts = {}) {
-    const startCash = opts.startCash || 10000;
-    const bars = opts.bars || 120;
-    const rng = new E.SeededRNG(this.seed);
-
-    let cashStandard = startCash;
-    let cashAdrenaline = startCash;
-    let vaultLocked = 0;
-    let maxDdStandard = 0, peakStandard = startCash;
-    let maxDdAdrenaline = 0, peakAdrenaline = startCash;
-    let tradesStandard = 0, winsStandard = 0;
-    let tradesAdrenaline = 0, winsAdrenaline = 0;
-
-    // Fibonacci kabuk oranları: φ = 1.6180339887 -> 1/φ = 0.618 (iç kasa koruma), 1/φ² = 0.382, 1/φ³ = 0.236 (dış çeper işlem)
-    const FIB_VAULT_LOCK = 0.618;
-    const FIB_OUTER_SCALP = 0.236;
-    const FIB_NORMAL_SIZE = 0.382;
-
-    for (let t = 1; t <= bars; t++) {
-      // t = [35..65] arası Flash-Crash / Yüksek ATR Volatilite Şoku
-      const inFlashCrash = t >= 35 && t <= 65;
-      const atrPct = inFlashCrash ? 2.4 + 0.8 * rng.random() : 0.55 + 0.25 * rng.random();
-      const shockDrop = inFlashCrash ? (rng.random() < 0.68 ? -1.85 - 1.1 * rng.random() : 2.35 + 0.9 * rng.random()) : (rng.random() < 0.54 ? 0.72 : -0.48);
-
-      // 1) Standart Bot (Adrenalin / Fibonacci Kalkanı Yok: her sinyalde %85 kasa girer)
-      const posSizeStd = cashStandard * 0.85;
-      const pnlStd = posSizeStd * (shockDrop / 100) - posSizeStd * 0.002; // %0.20 çift yön komisyon
-      cashStandard = Math.max(100, cashStandard + pnlStd);
-      tradesStandard++;
-      if (pnlStd > 0) winsStandard++;
-      if (cashStandard > peakStandard) peakStandard = cashStandard;
-      maxDdStandard = Math.max(maxDdStandard, ((peakStandard - cashStandard) / peakStandard) * 100);
-
-      // 2) 11B Adrenalin + Fibonacci Kalkanlı Bot
-      const adrenalineActive = atrPct >= 1.5;
-      if (adrenalineActive && vaultLocked === 0) {
-        // Vazokonstriksiyon: kasanın %61.8'ini (1/φ) boğaz kasasına kilitle!
-        vaultLocked = cashAdrenaline * FIB_VAULT_LOCK;
-        cashAdrenaline -= vaultLocked;
-      } else if (!adrenalineActive && vaultLocked > 0) {
-        // Vagus toparlanması: şok bitti, kilitli kasayı ana dolaşıma geri aç
-        cashAdrenaline += vaultLocked;
-        vaultLocked = 0;
-      }
-
-      if (adrenalineActive) {
-        // Savaş-Kaç modu: düşen bıçağı tutmaz, yalnızca panik satışının bittiği yeşil dönüş mumlarında (shockDrop > 0)
-        // dış çeper Fibonacci oranıyla (%23.6) vur-kaç yapar; kırmızı şok mumlarında (%0.15 sıkı refleks stopu ile) korur
-        const activeCap = cashAdrenaline * FIB_OUTER_SCALP;
-        const tradePnl = shockDrop > 0
-          ? activeCap * (shockDrop * 0.82 / 100) - activeCap * 0.002
-          : -activeCap * (0.28 / 100) - activeCap * 0.002;
-        cashAdrenaline += tradePnl;
-        tradesAdrenaline++;
-        if (tradePnl > 0) winsAdrenaline++;
-      } else {
-        const activeCap = cashAdrenaline * FIB_NORMAL_SIZE;
-        const tradePnl = activeCap * (shockDrop / 100) - activeCap * 0.002;
-        cashAdrenaline += tradePnl;
-        tradesAdrenaline++;
-        if (tradePnl > 0) winsAdrenaline++;
-      }
-
-      const totalEqAdr = cashAdrenaline + vaultLocked;
-      if (totalEqAdr > peakAdrenaline) peakAdrenaline = totalEqAdr;
-      maxDdAdrenaline = Math.max(maxDdAdrenaline, ((peakAdrenaline - totalEqAdr) / peakAdrenaline) * 100);
-    }
-
-    const finalAdrenaline = Number((cashAdrenaline + vaultLocked).toFixed(2));
-    const finalStandard = Number(cashStandard.toFixed(2));
-    const returnAdrPct = Number((((finalAdrenaline - startCash) / startCash) * 100).toFixed(2));
-    const returnStdPct = Number((((finalStandard - startCash) / startCash) * 100).toFixed(2));
-
-    return {
-      startCash,
-      bars,
-      adrenalineBot: {
-        finalEquity: finalAdrenaline,
-        netReturnPct: returnAdrPct,
-        maxDrawdownPct: Number(maxDdAdrenaline.toFixed(2)),
-        winRatePct: Number(((winsAdrenaline / Math.max(1, tradesAdrenaline)) * 100).toFixed(1)),
-      },
-      standardBot: {
-        finalEquity: finalStandard,
-        netReturnPct: returnStdPct,
-        maxDrawdownPct: Number(maxDdStandard.toFixed(2)),
-        winRatePct: Number(((winsStandard / Math.max(1, tradesStandard)) * 100).toFixed(1)),
-      },
-      outperformancePct: Number((returnAdrPct - returnStdPct).toFixed(2)),
-      drawdownReductionPct: Number((maxDdStandard - maxDdAdrenaline).toFixed(2)),
-      supported: finalAdrenaline > finalStandard && maxDdAdrenaline < maxDdStandard * 0.35,
-    };
-  }
-
-  /**
-   * Canlı Tepegöz Trader Emir Döngüsü (tick) için Fibonacci + Adrenalin Kalkanı
-   * ATR volatilitesi, BTC 15m/1s ivmesi ve portföy çekilmesine (drawdown) göre
-   * kasa kilit oranını (%61.8 1/φ -> %76.4) ve aktif işlem bütçesini (%61.8 -> %23.6 1/φ³) ayarlar.
-   */
-  evaluateLiveAdrenalineShield(ctx = {}) {
-    const atrPct = Number(ctx.atrPct ?? 0.8);
-    const btcChangePct = Number(ctx.btcChangePct ?? 0);
-    const drawdownPct = Number(ctx.drawdownPct ?? 0);
-    const prevAdrenaline = Number(ctx.prevAdrenaline ?? 0);
-    const generation = Math.max(1, Number(ctx.generation ?? 1));
-
-    const atrStress = Math.max(0, (atrPct - 1.15) / 1.25);
-    const btcStress = btcChangePct <= -0.8 ? Math.min(1, Math.abs(btcChangePct + 0.5) / 1.5) : 0;
-    const ddStress = Math.max(0, (drawdownPct - 1.2) / 3.5);
-    const rawShock = Math.min(1.0, Math.max(atrStress, btcStress, ddStress));
-
-    const adrenalineLevel = rawShock > prevAdrenaline
-      ? Number(Math.min(1.0, prevAdrenaline * 0.35 + rawShock * 0.65).toFixed(3))
-      : Number(Math.max(0.0, prevAdrenaline * 0.72 + rawShock * 0.28).toFixed(3));
-
-    const bpm = Math.round(72 + 64 * adrenalineLevel);
-    const shockActive = adrenalineLevel >= 0.35 || atrPct >= 1.5 || btcChangePct <= -1.2;
-
-    // Altın Oran sabitleri: 1/φ = 0.618, 1/φ² = 0.382, 1/φ³ = 0.236
-    const vaultLockRatio = shockActive ? 0.764 : 0.618;
-    const activeExposureCap = shockActive ? 0.236 : 0.618;
-
-    return {
-      enabled: true,
-      generation,
-      adrenalineLevel,
-      bpm,
-      shockActive,
-      shieldMode: shockActive ? 'ADRENALINE_SHOCK_SHIELD' : 'FIBONACCI_HOMEOSTASIS',
-      vaultLockRatio,
-      activeExposureCap,
-      onlyReversalGreenEntries: shockActive,
-      atrPct: Number(atrPct.toFixed(2)),
-      btcChangePct: Number(btcChangePct.toFixed(2)),
-      drawdownPct: Number(drawdownPct.toFixed(2)),
-      updatedAt: new Date().toISOString(),
-    };
-  }
-
-  /**
-   * Kendi Kendini Evrimleştiren Adaptif Katman (28 Asal Basamak + Fibonacci Seçilimi)
-   * Kapanan gerçek/örnek işlemlerin sonucuna ve şok şiddetine göre TP/SL ve kalkan
-   * katsayılarını bir sonraki nesle (generation) adapte eder.
-   */
-  evolveAdaptiveGeneration(ctx = {}) {
-    const prevGen = Math.max(1, Number(ctx.generation ?? 1));
-    const closedTrades = Array.isArray(ctx.closedTrades) ? ctx.closedTrades.slice(0, 12) : [];
-    const prevGenes = ctx.currentGenes || {};
-    const adrenalineLevel = Number(ctx.adrenalineLevel ?? 0);
-
-    const sampleCount = closedTrades.length;
-    const wins = closedTrades.filter((t) => Number(t && t.pnl) > 0).length;
-    const winRate = sampleCount > 0 ? wins / sampleCount : 0.64;
-    const avgPnlPct = sampleCount > 0
-      ? closedTrades.reduce((acc, t) => acc + Number((t && t.pnlPct) || 0), 0) / sampleCount
-      : 0.45;
-
-    const nextGen = prevGen + 1;
-    const rungIdx = (nextGen + Math.max(0, Math.round(winRate * 10))) % PRIME_RUNGS_28.length;
-    const primeRung = PRIME_RUNGS_28[rungIdx];
-    const fibSeq = [13, 21, 34, 55, 89];
-    const fibNode = fibSeq[nextGen % fibSeq.length];
-
-    // Başarı oranı yüksekse TP hedefini altın orana doğru esnet, şok veya kayıp varsa SL'i sıkılaştır
-    const baseTp = Number(prevGenes.tpMult ?? 1.0);
-    const baseSl = Number(prevGenes.slMult ?? 1.0);
-    const tpMult = Number(Math.max(0.86, Math.min(1.28, baseTp * 0.7 + (0.94 + winRate * 0.32 - adrenalineLevel * 0.12) * 0.3)).toFixed(3));
-    const slMult = Number(Math.max(0.70, Math.min(1.05, baseSl * 0.7 + (0.98 - adrenalineLevel * 0.24 + (avgPnlPct < 0 ? -0.10 : 0.02)) * 0.3)).toFixed(3));
-    const fitnessScore = Number(Math.max(25, Math.min(99.9, 54.0 + winRate * 28.0 + avgPnlPct * 4.5 - adrenalineLevel * 6.0)).toFixed(1));
-
-    return {
-      generation: nextGen,
-      tpMult,
-      slMult,
-      primeRungIndex: rungIdx + 1,
-      primeRungValue: primeRung,
-      fibonacciSpiralNode: fibNode,
-      winRatePct: Number((winRate * 100).toFixed(1)),
-      avgPnlPct: Number(avgPnlPct.toFixed(2)),
-      fitnessScore,
-      evolvedAt: new Date().toISOString(),
-    };
-  }
 }
 
 if (require.main === module) {
@@ -686,7 +489,6 @@ if (require.main === module) {
   const adr = m.runAdrenalineTest({ seeds: 20 });
   const dna = decodePrimeDnaHelix(res.maxExactPrime);
   const fibVerified = isFibonacciLucasPrimeBig(BigInt(res.maxExactPrime));
-  const cryptoBt = m.runCryptoAdrenalineBacktest({ startCash: 10000, bars: 120 });
   console.log('====================================================================');
   console.log('  ' + res.modelName);
   console.log('====================================================================');
@@ -700,17 +502,11 @@ if (require.main === module) {
   console.log(`  · Fibonacci-Lucas   : ${fibVerified ? '✓ DOĞRULANDI (F_{p±1} ≡ 0 mod p & L_p ≡ 1 mod p, Selfridge-BPSW)' : '✗'}`);
   console.log(`  · Asal DNA Sarmalı  : 28 Asal Basamak (p=2..107, ${dna.twinPrimePairs} ikiz asal bağ, GC=%${dna.gcContentPct}) → ${dna.codons}`);
   console.log('--------------------------------------------------------------------');
-  console.log('  ⚡ 1) AĞ ADRENALİN TESTİ (Savaş-Kaç Otonom Sinir Sistemi, 20 seed)');
+  console.log('  ⚡ AĞ ADRENALİN TESTİ (Savaş-Kaç Otonom Sinir Sistemi, 20 seed)');
   console.log('--------------------------------------------------------------------');
   console.log(`  · Adrenalin Refleksi: ${adr.reflex.extracted.mean.toFixed(1)}±${adr.reflex.extracted.se.toFixed(1)} enerji | Hayatta Kalma: %${(adr.reflex.survival.mean * 100).toFixed(1)}`);
   console.log(`  · Pasif Kontrol     : ${adr.passive.extracted.mean.toFixed(1)}±${adr.passive.extracted.se.toFixed(1)} enerji | Hayatta Kalma: %${(adr.passive.survival.mean * 100).toFixed(1)}`);
   console.log(`  · Nabız (EKG)       : Bazal 72 BPM → Şok Zirvesi ${adr.peakBpm} BPM → Toparlanma ${adr.finalBpm} BPM`);
-  console.log('--------------------------------------------------------------------');
-  console.log('  📈 2) TEPEGÖZ KRİPTO FLASH-CRASH ADRENALİN + FİBONACCİ KALKANI (10.000 TL)');
-  console.log('--------------------------------------------------------------------');
-  console.log(`  · 11B Adrenalin Bot : ${cryptoBt.adrenalineBot.finalEquity} TL (%+${cryptoBt.adrenalineBot.netReturnPct}) | Max Erime (DD): %${cryptoBt.adrenalineBot.maxDrawdownPct}`);
-  console.log(`  · Standart Kripto   : ${cryptoBt.standardBot.finalEquity} TL (%${cryptoBt.standardBot.netReturnPct}) | Max Erime (DD): %${cryptoBt.standardBot.maxDrawdownPct}`);
-  console.log(`  · Fibonacci Kalkanı : +%${cryptoBt.outperformancePct} net fark | Erime Azaltımı: -%${cryptoBt.drawdownReductionPct} → ${cryptoBt.supported ? 'BAŞARILI ✓' : 'BAŞARISIZ'}`);
   console.log('====================================================================');
 }
 

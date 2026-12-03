@@ -39,19 +39,16 @@ const { createNotesService } = require("./src/services/notes-service");
 const { createStaticCache } = require("./src/api/static-cache");
 const { createSecurityGuard } = require("./src/api/security");
 const { createRouter } = require("./src/api/router");
-const { createTraderService } = require("./src/services/trader-service");
-const { createOrderFlowObserver } = require("./src/services/order-flow-observer");
 const { createAgentOps } = require("./src/services/agent-ops");
-const { createSwarmAutopilot } = require("./src/services/swarm-autopilot");
 
 const DEFAULT_PLUGINS = [
   {
-    id: "plug_kripto_radar",
-    name: "Piyasa & Haber Hızlı Bakış",
-    icon: "📈",
-    urls: ["https://www.coingecko.com", "https://polymarket.com"],
+    id: "plug_security_news",
+    name: "Güvenlik Gündemi",
+    icon: "🛡️",
+    urls: ["https://www.cisa.gov/known-exploited-vulnerabilities-catalog", "https://owasp.org/www-project-top-ten/"],
     apps: [],
-    speakText: "Piyasa ekranlari aciliyor dostum.",
+    speakText: "Guvenlik gundemi aciliyor dostum.",
     createdBy: "TEPEGÖZ Oto-Kurulum",
   },
   {
@@ -155,8 +152,6 @@ function createApp(options = {}) {
   let lastProactiveAt = 0;
   let brainRef = null;
   let notesService = null;
-  let traderService = null;
-  let orderFlowObserver = null;
   let securityGuard = null;
   let staticCache = null;
   let requestHandler = null;
@@ -431,24 +426,6 @@ function createApp(options = {}) {
           ? { ok: true, message: `Not kasasına kaydedildi: "${n.text}"`, note: n }
           : { ok: false, message: "Boş not." };
       }
-      case "trader_status": return { ok: true, message: traderService ? traderService.getFormattedReport() : "Hazir degil.", sampleData: traderService ? traderService.isPaperMode() : true };
-      case "trader_buy": return traderService ? await traderService.manualBuy(payload.symbol, payload.amount) : { ok: false, message: "Kapali." };
-      case "trader_sell": return traderService ? await traderService.manualSell(payload.symbol) : { ok: false, message: "Kapali." };
-      case "trader_toggle": return traderService ? traderService.setAutoTrade(payload.enabled) : { ok: false, message: "Kapali." };
-      case "trader_add_coin": return traderService ? await traderService.addSymbol(payload.symbol) : { ok: false, message: "Kapali." };
-      case "trader_reset_paper": return traderService ? traderService.resetPaperAccount(payload.startingCashTry) : { ok: false, message: "Kapali." };
-      case "trader_set_strategy": return traderService ? traderService.setStrategyMode(payload.strategyMode || payload.mode, payload) : { ok: false, message: "Kapali." };
-      case "trader_backtest": return traderService ? await traderService.backtestSymbol(payload.symbol, payload) : { ok: false, message: "Kapali." };
-      case "trader_opportunities": return traderService ? traderService.rankOpportunities(payload) : { ok: false, message: "Kapali." };
-      case "trader_portfolio_backtest": return traderService ? await traderService.runPortfolioBacktest(payload) : { ok: false, message: "Kapali." };
-      case "trader_tournament": return traderService ? await traderService.runTournament(payload) : { ok: false, message: "Kapali." };
-      case "trader_optimize": return traderService ? await traderService.optimizeParameters(payload) : { ok: false, message: "Kapali." };
-      case "trader_walk_forward": return traderService ? await traderService.runWalkForward(payload) : { ok: false, message: "Kapali." };
-      case "trader_monte_carlo": return traderService ? await traderService.runMonteCarlo(payload) : { ok: false, message: "Kapali." };
-      case "trader_orderflow": return orderFlowObserver ? await orderFlowObserver.observe(payload.symbol || "BTCUSDT") : { ok: false, message: "Kapali." };
-      case "trader_watchdog": return traderService ? await traderService.runWatchdog(payload) : { ok: false, message: "Kapali." };
-      case "swarm_tick": return swarmAutopilot ? await swarmAutopilot.runSwarmTick(payload) : { ok: false, message: "Swarm hazir degil." };
-      case "swarm_status": return swarmAutopilot ? swarmAutopilot.getSwarmStatus() : { ok: false, message: "Swarm hazir degil." };
       case "ops_run_command": return agentOps ? await agentOps.runSafeCommand(payload.command || payload.cmd) : { ok: false, message: "Agent ops hazir degil." };
       case "ops_check_url": return agentOps ? await agentOps.checkEndpointHealth(payload.url) : { ok: false, message: "Agent ops hazir degil." };
       case "agent_reach_read": {
@@ -479,16 +456,12 @@ function createApp(options = {}) {
         const tel = systemMonitor.getSystemTelemetry(activePort);
         const notesList = notesService ? notesService.listNotes() : [];
         const activeAlarmsList = alarms.filter((a) => a.enabled);
-        const traderSt = traderService ? traderService.getStatus() : { paperMode: true, wallet: { TRY: 0 } };
-        const rawCashTry = traderSt?.wallet?.TRY ?? traderSt?.wallet?.cashTry ?? 0;
-        const cashVal = String(Math.round(Number.isFinite(Number(rawCashTry)) ? Number(rawCashTry) : 0));
         const orchestration = await neonOrchestrator.runNeonOrchestration({
           workOrder: {
             job: String(argObj.job || "weekly report").trim(),
             inputs: [
               { id: "notes.json", source: "notes.json", content: `${notesList.length} kayıtlı not` },
               { id: "alarms.json", source: "alarms.json", content: `${activeAlarmsList.length} aktif alarm` },
-              { id: "trader.json", source: "trader.json", content: `Kasa: ${cashVal} TL` },
               { id: "telemetry.json", source: "telemetry.json", content: `RAM %${tel.ramUsedPct}` },
             ],
             output: "one page report, plus a follow up list",
@@ -511,14 +484,6 @@ function createApp(options = {}) {
               tools: ["phone_status"],
               mockResult: `Zamanlayıcıda ${activeAlarmsList.length} aktif alarm doğrulandı.`,
               traces: [{ value: String(activeAlarmsList.length), source: "alarms.json", metric: "active_alarms" }],
-            },
-            {
-              id: "slice_trader",
-              step: "extract",
-              files: ["trader.json"],
-              tools: ["trader_status"],
-              mockResult: `Trader kasasında ${cashVal} TL nakit bakiye doğrulandı.`,
-              traces: [{ value: cashVal, source: "trader.json", metric: "trader_cash_try" }],
             },
             {
               id: "slice_telemetry",
@@ -547,38 +512,17 @@ function createApp(options = {}) {
           message: `RAM %${tel.ramUsedPct} (Boş: ${tel.freeMemGb} GB), ${activeAlarmsCount} aktif alarm, ${plugins.length} özel modül var.`,
         };
       }
-      case "goliath_adrenaline_test": {
-        const { ERQuantumPlasmaModel } = require("./src/goliath/er_quantum_plasma_model");
-        const argObj = payload && typeof payload.args === "object" && payload.args ? payload.args : payload || {};
-        const m = new ERQuantumPlasmaModel({
-          cube_L: Number(argObj.cube_L || 3.0),
-          magnetic_B: Number(argObj.magnetic_B || 1.0),
-          gravity_G: Number(argObj.gravity_G || 1.0),
-        });
-        const adr = m.runAdrenalineTest({ seeds: Number(argObj.seeds || 20) });
-        const cryptoBt = m.runCryptoAdrenalineBacktest({ startCash: 10000, bars: 120 });
-        const liveG11 = traderService && typeof traderService.getStatus === "function" ? traderService.getStatus().goliath11D : null;
-        const msg =
-          `⚡ 11B ADRENALİN + FİBONACCİ KALKANI (${adr.seeds} seed): Refleks ${adr.reflex.extracted.mean.toFixed(1)} vs Pasif ${adr.passive.extracted.mean.toFixed(1)} (${adr.ratioExtracted.toFixed(2)}x) | ` +
-          `Sağkalım %${(adr.passive.survival.mean * 100).toFixed(1)} -> %${(adr.reflex.survival.mean * 100).toFixed(1)} | ` +
-          `10.000 TL Kripto Flash-Crash Testi: Kalkanlı Bot ${cryptoBt.adrenalineBot.finalEquity} TL (DD %${cryptoBt.adrenalineBot.maxDrawdownPct}) vs Standart ${cryptoBt.standardBot.finalEquity} TL (DD %${cryptoBt.standardBot.maxDrawdownPct}) | ` +
-          `Canlı Kalkan: ${liveG11 ? `${liveG11.shieldMode} (Kasa Kilidi %${(liveG11.vaultLockRatio * 100).toFixed(1)}, Nesil #${liveG11.generation}, Asal p=${liveG11.adaptiveGenes?.primeRungValue || 31})` : "AKTİF"}`;
-        addAutopilotLog("11B Adrenalin Testi", msg);
-        return { ok: true, message: msg, data: { adrenaline: adr, cryptoBacktest: cryptoBt, liveShield: liveG11 } };
-      }
       case "goliath_11d_status": {
         const { ERQuantumPlasmaModel, decodePrimeDnaHelix, isFibonacciLucasPrimeBig } = require("./src/goliath/er_quantum_plasma_model");
         const m = new ERQuantumPlasmaModel({ cube_L: 3.0, magnetic_B: 1.0, gravity_G: 1.0 });
         const res = m.runEnsemble(10);
         const dna = decodePrimeDnaHelix(res.maxExactPrime);
         const fibOk = isFibonacciLucasPrimeBig(BigInt(res.maxExactPrime));
-        const liveG11 = traderService && typeof traderService.getStatus === "function" ? traderService.getStatus().goliath11D : null;
         const msg =
           `🧬 11B ER-QPM CANLI DURUM: Yeşil Kuantum Kalp L=${res.cube.L}nm (${res.cube.wavelengthNm}nm, ΔE=${res.cube.energyEv}eV) | ` +
-          `28 Asal-DNA Sarmalı (p=2..107, ${dna.twinPrimePairs} ikiz asal, Fibonacci-Lucas: ${fibOk ? "DOĞRULANDI ✓" : "✗"}) | ` +
-          `Canlı Trader Kalkanı: ${liveG11 ? `${liveG11.shieldMode} | Kasa Kilidi: %${(liveG11.vaultLockRatio * 100).toFixed(1)} (1/φ) | Nabız: ${liveG11.bpm} BPM | Adaptif Nesil #${liveG11.generation} (TPx${liveG11.adaptiveGenes?.tpMult}, SLx${liveG11.adaptiveGenes?.slMult}, p=${liveG11.adaptiveGenes?.primeRungValue})` : "AKTİF"}`;
+          `28 Asal-DNA Sarmalı (p=2..107, ${dna.twinPrimePairs} ikiz asal, Fibonacci-Lucas: ${fibOk ? "DOĞRULANDI ✓" : "✗"})`;
         addAutopilotLog("11B Kuantum DNA Raporu", msg);
-        return { ok: true, message: msg, data: { model: res, dna, fibonacciLucasVerified: fibOk, liveShield: liveG11 } };
+        return { ok: true, message: msg, data: { model: res, dna, fibonacciLucasVerified: fibOk } };
       }
       default:
         return { ok: false, message: "Desteklenmeyen aksiyon." };
@@ -590,9 +534,6 @@ function createApp(options = {}) {
     const lower = text.toLocaleLowerCase("tr-TR");
     if (!lower) return { ok: false, message: "Boş komut." };
 
-    if (lower.includes("adrenalin") || lower.includes("savaş") || lower.includes("savas") || lower.includes("flash") || lower.includes("şok") || lower.includes("sok")) {
-      return executeAction("goliath_adrenaline_test", {});
-    }
     if (
       lower.includes("goliath") ||
       lower.includes("11b") ||
@@ -623,58 +564,6 @@ function createApp(options = {}) {
       return { ok: true, message: `⏰ ${alm.time} alarmı hazır!` };
     }
 
-    const symbolMatch = text.toUpperCase().match(/\b([A-Z0-9]{2,10}(?:TRY|USDT))\b/);
-    const symbol = symbolMatch ? symbolMatch[1] : undefined;
-
-    if (lower.includes("swarm") || lower.includes("sürü") || lower.includes("suru")) {
-      return executeAction("swarm_tick", symbol ? { symbol } : {});
-    }
-    if (
-      lower.includes("walk-forward") ||
-      lower.includes("walk forward") ||
-      lower.includes("walk_forward") ||
-      lower.includes("wf doğrulama") ||
-      lower.includes("wf analiz")
-    ) {
-      return executeAction("trader_walk_forward", symbol ? { symbol } : {});
-    }
-    if (lower.includes("turnuva") || lower.includes("tournament") || lower.includes("strateji yarış")) {
-      return executeAction("trader_tournament", symbol ? { symbol } : {});
-    }
-    if (lower.includes("optimize") || lower.includes("optimizasyon") || lower.includes("parametre")) {
-      return executeAction("trader_optimize", symbol ? { symbol } : {});
-    }
-    if (
-      (lower.includes("portföy") || lower.includes("portfoy") || lower.includes("portfolio") || lower.includes("rotasyon")) &&
-      (lower.includes("backtest") || lower.includes("simülasyon") || lower.includes("simulasyon"))
-    ) {
-      return executeAction("trader_portfolio_backtest", {});
-    }
-    if (lower.includes("backtest") || lower.includes("geriye dönük")) {
-      return executeAction("trader_backtest", symbol ? { symbol } : {});
-    }
-    if (
-      lower.includes("fırsat") ||
-      lower.includes("firsat") ||
-      lower.includes("opportunit") ||
-      lower.includes("coin tara") ||
-      lower.includes("parite tara")
-    ) {
-      return executeAction("trader_opportunities", {});
-    }
-    if (
-      lower.includes("trader") ||
-      lower.includes("binance") ||
-      lower.includes("kasa") ||
-      lower.includes("cüzdan") ||
-      lower.includes("cuzdan") ||
-      lower.includes("portföy") ||
-      lower.includes("portfoy") ||
-      lower.includes("bakiye") ||
-      lower.includes("pozisyon")
-    ) {
-      return executeAction("trader_status");
-    }
     if (
       lower.includes("haftalık rapor") ||
       lower.includes("haftalik rapor") ||
@@ -729,7 +618,6 @@ function createApp(options = {}) {
       downloadsCount: dl.totalFiles,
       downloadsMb: dl.totalMb,
       pluginsCount: plugins.length,
-      traderSummary: traderService ? traderService.getPromptSummary() : "Yukleniyor...",
     };
   }
 
@@ -818,7 +706,6 @@ function createApp(options = {}) {
   }
 
   let agentOps = null;
-  let swarmAutopilot = null;
 
   function initState() {
     if (initialized) return;
@@ -857,16 +744,6 @@ function createApp(options = {}) {
       initialConfig: options.security || {},
     });
 
-    traderService = createTraderService({
-      dataDir,
-      baseDir,
-      ...(options.aiConfigFile ? { aiConfigFile: options.aiConfigFile } : {}),
-      storage,
-      eventBus,
-      speechQueue,
-      addAutopilotLog,
-    });
-    orderFlowObserver = createOrderFlowObserver({ dataDir });
     agentOps = createAgentOps({ addAutopilotLog, eventBus });
     staticCache = createStaticCache(indexFile);
 
@@ -882,17 +759,6 @@ function createApp(options = {}) {
         ...(options.rateLimitCooldownMs ? { rateLimitCooldownMs: options.rateLimitCooldownMs } : {}),
       });
 
-    swarmAutopilot =
-      options.swarmAutopilot ||
-      createSwarmAutopilot({
-        getBrain: () => brainRef,
-        traderService,
-        eventBus,
-        addAutopilotLog,
-        intervalMs: options.swarmIntervalMs,
-        autoPromoteStrategy: options.swarmAutoPromoteStrategy,
-      });
-
     requestHandler = createRouter({
       staticCache,
       eventBus,
@@ -902,9 +768,7 @@ function createApp(options = {}) {
       speechQueue,
       notesService,
       securityGuard,
-      traderService,
       agentOps,
-      swarmAutopilot,
       getBrain: () => brainRef,
       getActivePort: () => activePort,
       getAutopilotLog: () => autopilotLog,
@@ -950,15 +814,6 @@ function createApp(options = {}) {
       }
     }, 15000);
     const alarmTimer = setInterval(runAlarmTick, 5000);
-    // The public demo shows no trading activity.
-    if (traderService && process.env.ARGUS_DEMO_MODE !== "1") traderService.start();
-    // Opt-in recording for later testing; never feeds trading decisions.
-    if (orderFlowObserver && process.env.ARGUS_ORDERFLOW_RECORD && process.env.NODE_ENV !== "test") {
-      orderFlowObserver.startRecording(process.env.ARGUS_ORDERFLOW_RECORD.split(","), 60000);
-    }
-    if (swarmAutopilot && autopilotEnabled && process.env.NODE_ENV !== "test") {
-      swarmAutopilot.start();
-    }
 
     for (const t of [guardTimer, proactiveTimer, telemetryTimer, alarmTimer]) {
       if (!t) continue;
@@ -1033,9 +888,6 @@ function createApp(options = {}) {
       clearInterval(timers.pop());
     }
     recentlyTriggered.clear();
-    if (swarmAutopilot) swarmAutopilot.stop();
-    if (traderService) traderService.stop();
-    if (orderFlowObserver) orderFlowObserver.stopRecording();
 
     if (typeof eventBus.closeAllClients === "function") {
       eventBus.closeAllClients({ destroy: false });
@@ -1071,8 +923,6 @@ function createApp(options = {}) {
     getRouter: () => requestHandler,
     getEventBus: () => eventBus,
     getStorage: () => storage,
-    getTraderService: () => traderService,
-    getSwarmAutopilot: () => swarmAutopilot,
     getRecentlyTriggeredSize: () => recentlyTriggered.size,
   };
 }
@@ -1128,8 +978,8 @@ if (require.main === module) {
       const isLoopbackHost = boundHost === "127.0.0.1" || boundHost === "::1" || boundHost === "localhost";
       console.log(
         isLoopbackHost
-          ? `ARGUS v8.0 GERCEK BINANCE OTONOM TRADER aktif (${boundHost}): http://localhost:${port} (LAN icin ARGUS_LAN=1 veya ARGUS_HOST=0.0.0.0)`
-          : `TEPEGÖZ v8.0 GERCEK BINANCE OTONOM TRADER aktif (${boundHost}): http://localhost:${port} | Mobil Wi-Fi: http://${tel.lanIp}:${port}`
+          ? `TEPEGÖZ v8.0 aktif (${boundHost}): http://localhost:${port} (LAN icin ARGUS_LAN=1 veya ARGUS_HOST=0.0.0.0)`
+          : `TEPEGÖZ v8.0 aktif (${boundHost}): http://localhost:${port} | Mobil Wi-Fi: http://${tel.lanIp}:${port}`
       );
     })
     .catch((err) => {

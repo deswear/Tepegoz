@@ -7,8 +7,6 @@ const SECRET_CONFIG_FIELDS = Object.freeze([
   "geminiApiKey",
   "grokApiKey",
   "groqApiKey",
-  "binanceApiKey",
-  "binanceApiSecret",
   "tokenSecret",
   "telegramBotToken",
   "linkedinAccessToken",

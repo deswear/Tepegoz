@@ -253,21 +253,9 @@ function ensureDesktopShortcut(port, opts) {
       path.join(home, "OneDrive", "Desktop"),
       path.join(home, "OneDrive", "Masaüstü"),
     ];
-    let desktopAppHtml = null;
-    try {
-      const desktopMod = require("../api/desktop-app");
-      desktopAppHtml = desktopMod && desktopMod.DESKTOP_APP_HTML;
-    } catch {
-      // ignore
-    }
-
     for (const dir of candidateDirs) {
       if (fs.existsSync(dir)) {
         fs.writeFileSync(path.join(dir, "ARGUS-Asistan.url"), `[InternetShortcut]\r\nURL=http://localhost:${port}\r\n`, "utf8");
-        fs.writeFileSync(path.join(dir, "ARGUS-Trader-Kar-Zarar.url"), `[InternetShortcut]\r\nURL=http://localhost:${port}/desktop\r\n`, "utf8");
-        if (desktopAppHtml) {
-          fs.writeFileSync(path.join(dir, "ARGUS-Masaustu-Kar-Zarar.html"), desktopAppHtml, "utf8");
-        }
       }
     }
     return { ok: true, skipped: false };

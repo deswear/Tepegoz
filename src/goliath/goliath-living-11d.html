@@ -10,7 +10,7 @@
     <!-- Top Interactive Action Bar -->
     <div class="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[var(--card-border)] text-xs font-mono">
       <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
-        <button id="crashBtn" class="px-2.5 py-1 rounded font-bold border border-rose-500 bg-rose-500/20 text-rose-300 hover:bg-rose-500/35 transition">💥 FLASH-CRASH ŞOKU VER (Adrenalin Kalkanı)</button>
+        <button id="crashBtn" class="px-2.5 py-1 rounded font-bold border border-rose-500 bg-rose-500/20 text-rose-300 hover:bg-rose-500/35 transition">💥 ŞOK VER (Adrenalin Kalkanı)</button>
         <button id="fibBtn" class="px-2.5 py-1 rounded font-semibold border border-amber-500/60 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 transition">🌀 Fibonacci-Lucas Rezonansı</button>
         <button id="healBtn" class="px-2 py-1 rounded border border-emerald-500/60 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/30 transition">💚 Vagus Sakinleştir (74 BPM)</button>
       </div>
@@ -27,12 +27,6 @@
       <!-- Top-Left Live HUD: Adrenaline + Fibonacci Vault + Prime DNA -->
       <div class="pointer-events-none absolute top-2.5 left-2.5 space-y-1 font-mono text-xs max-w-[95%] sm:max-w-[78%]">
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="px-2 py-0.5 rounded bg-[var(--background)]/85 border border-[var(--border)]">
-            11B Adrenalin Kasa: <b id="eqAdrRead" class="text-emerald-400">10,107 TL (+%1.1)</b>
-          </span>
-          <span class="px-2 py-0.5 rounded bg-[var(--background)]/85 border border-[var(--border)]">
-            Kalkansız Bot: <b id="eqStdRead" class="text-rose-400">7,024 TL (-%29.8)</b>
-          </span>
           <span class="px-2 py-0.5 rounded bg-[var(--background)]/85 border border-[var(--border)]">
             Fibonacci Boğaz Kilidi (1/φ): <b id="vaultRead" class="text-amber-300">%61.8 Hazır</b>
           </span>
@@ -52,9 +46,9 @@
           <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400"></span>Yeşil Kuantum Kalp (3nm)</span>
           <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-full bg-amber-400"></span>Fibonacci Kalkanı (%61.8 Boğaz)</span>
           <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400"></span>Asal DNA Sarmalı</span>
-          <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-full bg-fuchsia-400"></span>%23.6 Dış Vur-Kaç</span>
+          <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-full bg-fuchsia-400"></span>%23.6 Dış Kabuk</span>
         </div>
-        <span class="hidden md:inline px-2 py-0.5 rounded bg-[var(--background)]/80 text-[var(--muted-foreground)]">Üstteki 💥 FLASH-CRASH butonuna bas ve 3B kalkanın kapanışını izle!</span>
+        <span class="hidden md:inline px-2 py-0.5 rounded bg-[var(--background)]/80 text-[var(--muted-foreground)]">Üstteki 💥 ŞOK butonuna bas ve 3B kalkanın kapanışını izle!</span>
       </div>
     </div>
   </div>
@@ -68,8 +62,8 @@
     // - 28 Prime-Spaced DNA Double-Helix Rungs (p = 2..107) rotating inside the wormhole
     // - 89 Golden-Angle (137.5077°) Fibonacci Phyllotaxis Armor Nodes forming a
     //   dynamic 3D Golden Shield around the Wormhole Throat (%61.8 = 1/φ Vault Lock)
-    // - Outer 34 Fibonacci Scalp Particles (%23.6 = 1/φ³) harvesting shock rebounds
-    // - Live Flash-Crash Shockwave & Adrenaline Vasoconstriction Reflex Animation
+    // - Outer 34 Fibonacci Shell Particles (%23.6 = 1/φ³) harvesting shock rebounds
+    // - Live Shock Shockwave & Adrenaline Vasoconstriction Reflex Animation
     // =========================================================================
 
     const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5)); // 137.50776° (2π / φ²)
@@ -117,8 +111,8 @@
       return { idx: i, u, theta, energy: 0.5 };
     });
 
-    // 34 Outer Fibonacci Scalp Particles (F_9 = 34) darting between the outer mouths (%23.6 = 1/φ³ Scalp)
-    const scalpParticles = Array.from({ length: 34 }, (_, i) => ({
+    // 34 Outer Fibonacci Shell Particles (F_9 = 34) darting between the outer mouths (%23.6 = 1/φ³ Shell)
+    const outerParticles = Array.from({ length: 34 }, (_, i) => ({
       u: (i % 2 === 0 ? 1 : -1) * (0.65 + (i / 34) * 0.52),
       theta: i * GOLDEN_ANGLE,
       speedU: (i % 2 === 0 ? -1 : 1) * (0.015 + (i % 5) * 0.004),
@@ -140,11 +134,11 @@
       heartPhase: 0,
       breathPhase: 0,
       bpm: 74,
-      adrenaline: 0.0, // 0 = calm, 1.0 = full Flash-Crash Fight-or-Flight Shield!
+      adrenaline: 0.0, // 0 = calm, 1.0 = full Shock Fight-or-Flight Shield!
       fibResonance: 0.0,
       eqAdr: 10107,
       eqStd: 7024,
-      shockRings: [], // Expanding 3D shockwave rings during Flash-Crash
+      shockRings: [], // Expanding 3D shockwave rings during Shock
       actionWaves: [],
       ecg: new Array(100).fill(0)
     };
@@ -231,7 +225,7 @@
 
       for (const rg of rungs) rg.pulse *= 0.90;
 
-      // Update expanding 3D Flash-Crash shock rings
+      // Update expanding 3D Shock shock rings
       for (let i = state.shockRings.length - 1; i >= 0; i--) {
         const sr = state.shockRings[i];
         sr.r += dt * 0.95;
@@ -239,11 +233,11 @@
         if (sr.life <= 0) state.shockRings.splice(i, 1);
       }
 
-      // Move outer 23.6% Fibonacci scalp particles faster during Adrenaline!
-      for (const sp of scalpParticles) {
+      // Move outer 23.6% Fibonacci outer particles faster during Adrenaline!
+      for (const sp of outerParticles) {
         sp.u += sp.speedU * (1 + 2.2 * state.adrenaline);
         if (sp.u > 1.18 || sp.u < -1.18) sp.speedU *= -1;
-        // During adrenaline, scalp particles bounce off the locked throat shield (|u| >= 0.45)!
+        // During adrenaline, outer particles bounce off the locked throat shield (|u| >= 0.45)!
         if (state.adrenaline > 0.25 && Math.abs(sp.u) < 0.48) {
           sp.u = Math.sign(sp.u || 1) * 0.48;
           sp.speedU = Math.abs(sp.speedU) * Math.sign(sp.u);
@@ -284,7 +278,7 @@
       if (state.adrenaline > 0.25) {
         badge.textContent = '⚡ SAVAŞ-KAÇ KALKANI AKTİF';
         badge.className = 'px-2 py-0.5 rounded bg-amber-500/25 border border-amber-400 text-amber-300 font-bold';
-        vaultEl.textContent = `%61.8 KİLİTLİ (6,180 TL Korunuyor!)`;
+        vaultEl.textContent = `%61.8 KİLİTLİ (Boğaz Korunuyor)`;
         vaultEl.className = 'text-amber-300 font-bold';
       } else {
         badge.textContent = 'NORMAL SİNÜS (518nm Yeşil)';
@@ -329,7 +323,7 @@
       }
       ctx.restore();
 
-      // 2) Draw 3D Expanding Flash-Crash Red Shockwave Rings (deflected by the Golden Throat Shield!)
+      // 2) Draw 3D Expanding Shock Red Shockwave Rings (deflected by the Golden Throat Shield!)
       for (const sr of state.shockRings) {
         ctx.save();
         ctx.strokeStyle = `rgba(244, 63, 94, ${sr.life * 0.9})`;
@@ -409,15 +403,15 @@
           pB: betaPts[k]
         });
       }
-      for (const sp of scalpParticles) {
+      for (const sp of outerParticles) {
         const p3 = wormholePoint(sp.u, sp.theta, beat);
         const p2 = project(p3, w, h);
-        drawables.push({ z: p2.z, type: 'scalp', sp, p2 });
+        drawables.push({ z: p2.z, type: 'outer', sp, p2 });
       }
       drawables.sort((a, b) => b.z - a.z);
 
       for (const item of drawables) {
-        if (item.type === 'scalp') {
+        if (item.type === 'outer') {
           const { p2 } = item;
           const r = Math.max(2.0, (3.2 + 2.0 * state.adrenaline) * p2.s);
           ctx.beginPath();
@@ -468,7 +462,7 @@
       requestAnimationFrame(draw);
     }
 
-    // Button 1: Trigger 3D Flash-Crash Shockwave & Adrenaline Golden-Ratio Shield!
+    // Button 1: Trigger 3D Shock Shockwave & Adrenaline Golden-Ratio Shield!
     document.getElementById('crashBtn').addEventListener('click', () => {
       state.adrenaline = 1.0;
       state.shockRings.push({ r: 0.15, y: 0.35, life: 1.0 });
@@ -477,7 +471,7 @@
       state.actionWaves.push({ u: 0, dir: 1, speed: 2.8 });
       state.actionWaves.push({ u: 0, dir: -1, speed: 2.8 });
       document.getElementById('statusBanner').textContent =
-        '💥 FLASH-CRASH ŞOKU! Nabız 136 BPM → Boğaz büzüldü (%61.8 Fibonacci Altın Oran Kasası Kilitlendi), dışta %23.6 vur-kaç yapılıyor!';
+        '💥 ŞOK! Nabız 136 BPM → Boğaz büzüldü (%61.8 Fibonacci Altın Oran Kalkanı Kilitlendi), dış kabuk %23.6 hızlandı!';
     });
 
     // Button 2: Trigger Fibonacci-Lucas Fast-Doubling Prime Resonance Wave!
@@ -493,7 +487,7 @@
       state.adrenaline = 0.0;
       state.fibResonance = 0.3;
       document.getElementById('statusBanner').textContent =
-        '💚 Vagus Siniri Devrede: Nabız 74 BPM sinüs ritmine döndü, kilitli %61.8 kasa ana dolaşıma açıldı.';
+        '💚 Vagus Siniri Devrede: Nabız 74 BPM sinüs ritmine döndü, kilitli %61.8 kalkan gevşedi.';
     });
 
     canvas.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; });
