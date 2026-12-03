@@ -212,10 +212,14 @@ const DEMO_READ_ONLY_APIS = new Set([
   "/api/plugins",
   "/api/architecture",
   "/api/swarm/status",
-  "/api/trader",
-  "/api/trader/status",
-  "/api/trader/widget",
 ]);
+// Trading screens are not part of the public demo.
+const DEMO_HIDDEN_PAGES = new Set(["/desktop", "/widget", "/mobile"]);
+const DEMO_TRADER_BLOCK_RE = /<!-- 4\.5 Tepegöz Autonomous Trader[\s\S]*?(?=<!-- 5\. System Architecture)/;
+
+function stripTraderForDemo(buf) {
+  return Buffer.from(buf.toString("utf8").replace(DEMO_TRADER_BLOCK_RE, ""), "utf8");
+}
 
 function isDemoMode() {
   return process.env.ARGUS_DEMO_MODE === "1";
@@ -225,6 +229,7 @@ function isDemoAllowed(method, pathname) {
   const m = String(method || "GET").toUpperCase();
   if (m !== "GET" && m !== "HEAD") return false;
   const p = String(pathname || "/");
+  if (DEMO_HIDDEN_PAGES.has(p)) return false;
   if (!p.startsWith("/api/")) return true;
   return DEMO_READ_ONLY_APIS.has(p);
 }
@@ -353,6 +358,8 @@ function createRouter(deps) {
   const desktopCsp = buildHtmlCsp(desktopApp.DESKTOP_APP_HTML);
   let cachedIndexBuf = null;
   let cachedIndexCsp = null;
+  let cachedDemoIndexBuf = null;
+  let cachedDemoIndexCsp = null;
   // Phone bridge for the mobile PWA: in-memory only, lost on restart by design.
   const phoneDevices = new Map();
   const phoneCommands = [];
@@ -372,8 +379,11 @@ function createRouter(deps) {
           if (asset !== cachedIndexBuf) {
             cachedIndexBuf = asset;
             cachedIndexCsp = buildHtmlCsp(asset);
+            cachedDemoIndexBuf = stripTraderForDemo(asset);
+            cachedDemoIndexCsp = buildHtmlCsp(cachedDemoIndexBuf);
           }
-          sendHtml(res, asset, cachedIndexCsp);
+          if (isDemoMode()) sendHtml(res, cachedDemoIndexBuf, cachedDemoIndexCsp);
+          else sendHtml(res, asset, cachedIndexCsp);
           return;
         }
         await staticCache.serve(res);
@@ -1282,6 +1292,11 @@ function createRouter(deps) {
         return;
       }
 
+      if (isDemoMode() && DEMO_HIDDEN_PAGES.has(pathname)) {
+        res.writeHead(302, { ...BASELINE_SECURITY_HEADERS, Location: "/" });
+        res.end();
+        return;
+      }
       if (isDemoMode() && !isDemoAllowed(req.method, pathname)) {
         sendJson(res, 403, { ok: false, demo: true, error: "Demo modu: salt okunur, bu işlem kapalı." });
         return;

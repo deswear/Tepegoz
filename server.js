@@ -950,7 +950,8 @@ function createApp(options = {}) {
       }
     }, 15000);
     const alarmTimer = setInterval(runAlarmTick, 5000);
-    if (traderService) traderService.start();
+    // The public demo shows no trading activity.
+    if (traderService && process.env.ARGUS_DEMO_MODE !== "1") traderService.start();
     // Opt-in recording for later testing; never feeds trading decisions.
     if (orderFlowObserver && process.env.ARGUS_ORDERFLOW_RECORD && process.env.NODE_ENV !== "test") {
       orderFlowObserver.startRecording(process.env.ARGUS_ORDERFLOW_RECORD.split(","), 60000);
