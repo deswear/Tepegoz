@@ -3,6 +3,7 @@ const agentReachKb = require("../ai/agent-reach-kb");
 const neonOrchestrator = require("../ai/neon-orchestrator");
 const { DEFAULT_GROK_MODEL, DEFAULT_GEMINI_MODEL, MODEL_NAME_RE } = require("../ai/brain");
 const mobilePwa = require("./mobile-pwa");
+const { injectDemoSandbox } = require("./demo-sandbox");
 
 const BASELINE_SECURITY_HEADERS = Object.freeze({
   "X-Content-Type-Options": "nosniff",
@@ -305,6 +306,8 @@ function createRouter(deps) {
 
   const mobileCsp = buildHtmlCsp(mobilePwa.MOBILE_APP_HTML);
   let cachedIndexBuf = null;
+  let cachedIndexDemo = null;
+  let cachedIndexOut = null;
   let cachedIndexCsp = null;
   // Phone bridge for the mobile PWA: in-memory only, lost on restart by design.
   const phoneDevices = new Map();
@@ -322,11 +325,14 @@ function createRouter(deps) {
             res.end("index.html bulunamadi");
             return;
           }
-          if (asset !== cachedIndexBuf) {
+          const demo = isDemoMode();
+          if (asset !== cachedIndexBuf || demo !== cachedIndexDemo) {
             cachedIndexBuf = asset;
-            cachedIndexCsp = buildHtmlCsp(asset);
+            cachedIndexDemo = demo;
+            cachedIndexOut = demo ? Buffer.from(injectDemoSandbox(asset.toString("utf8")), "utf8") : asset;
+            cachedIndexCsp = buildHtmlCsp(cachedIndexOut);
           }
-          sendHtml(res, asset, cachedIndexCsp);
+          sendHtml(res, cachedIndexOut, cachedIndexCsp);
           return;
         }
         await staticCache.serve(res);
@@ -334,6 +340,12 @@ function createRouter(deps) {
     },
     "/mobile": {
       GET: async (_req, res) => {
+        if (isDemoMode()) {
+          // The phone bridge needs a real PC; the demo sends visitors to the usable panel.
+          res.writeHead(302, { ...BASELINE_SECURITY_HEADERS, Location: "/" });
+          res.end();
+          return;
+        }
         sendHtml(res, mobilePwa.MOBILE_APP_HTML, mobileCsp);
       },
     },

@@ -11,8 +11,8 @@
       --panel-2: #131c2e;
       --border: #1e2c44;
       --accent: #38bdf8;
-      --green: #10b981;
-      --amber: #f59e0b;
+      --green: #38bdf8;
+      --amber: #38bdf8;
       --red: #ef4444;
       --text: #e2e8f0;
       --muted: #94a3b8;
@@ -39,7 +39,7 @@
     .clock-time { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; color: #fff; }
     .clock-date { font-size: 12px; color: var(--muted); }
     .ai-brain-panel {
-      background: linear-gradient(135deg, rgba(56,189,248,0.12), rgba(16,185,129,0.08));
+      background: var(--panel);
       border: 1px solid rgba(56,189,248,0.45);
       border-radius: 16px; padding: 16px 18px; display: grid; gap: 12px;
     }
@@ -47,31 +47,31 @@
       background: rgba(7,11,18,0.85); border: 1px solid var(--border); border-radius: 12px;
       padding: 12px; max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
     }
-    .msg { padding: 10px 13px; border-radius: 10px; font-size: 13px; line-height: 1.5; max-width: 90%; }
+    .msg { padding: 10px 13px; border-radius: 10px; font-size: 13px; line-height: 1.5; max-width: 90%; white-space: pre-line; }
     .msg.user { background: #172a45; color: #fff; align-self: flex-end; border: 1px solid rgba(56,189,248,0.35); }
-    .msg.ai { background: #0c1718; color: #e2e8f0; align-self: flex-start; border: 1px solid rgba(16,185,129,0.35); }
+    .msg.ai { background: #0f1724; color: #e2e8f0; align-self: flex-start; border: 1px solid rgba(56,189,248,0.35); }
     .tool-tag {
       display: inline-block; margin-top: 6px; margin-right: 6px; padding: 3px 8px; border-radius: 6px;
-      font-size: 11px; font-weight: 600; background: rgba(16,185,129,0.18); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4);
+      font-size: 11px; font-weight: 600; background: rgba(56,189,248,0.18); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.4);
     }
     .ai-settings {
       background: rgba(7,11,18,0.88); border: 1px dashed var(--border); border-radius: 10px;
       padding: 12px; display: none; gap: 10px;
     }
     .mobile-banner {
-      background: rgba(245,158,11,0.10); border: 1px solid rgba(245,158,11,0.35);
+      background: rgba(56,189,248,0.10); border: 1px solid rgba(56,189,248,0.35);
       border-radius: 14px; padding: 14px 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
     }
     .autopilot-banner {
-      background: linear-gradient(135deg, rgba(16,185,129,0.10), rgba(14,21,34,0.9));
-      border: 1px solid rgba(16,185,129,0.35);
+      background: linear-gradient(135deg, rgba(56,189,248,0.10), rgba(14,21,34,0.9));
+      border: 1px solid rgba(56,189,248,0.35);
       border-radius: 16px; padding: 16px 18px; display: grid; gap: 12px;
     }
     .auto-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
     .auto-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .pill {
       font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px;
-      background: rgba(16,185,129,0.15); border: 1px solid rgba(16,185,129,0.4); color: #6ee7b7;
+      background: rgba(56,189,248,0.15); border: 1px solid rgba(56,189,248,0.4); color: #7dd3fc;
     }
     .chip {
       font-size: 11px; padding: 5px 10px; border-radius: 999px; cursor: pointer;
@@ -104,8 +104,8 @@
     }
     button:hover { border-color: var(--accent); background: #18253b; }
     button.primary { background: var(--accent); color: #05111c; border-color: var(--accent); }
-    button.green { background: rgba(16,185,129,0.16); border-color: rgba(16,185,129,0.45); color: #6ee7b7; }
-    button.amber { background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.45); color: #fcd34d; }
+    button.green { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.45); color: #7dd3fc; }
+    button.amber { background: var(--panel-2); border-color: var(--border); color: var(--text); }
     button.danger { background: rgba(239,68,68,0.15); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; }
     input, select {
@@ -158,7 +158,7 @@
     <!-- Mobile / Phone Crash-Free LAN Bridge -->
     <div class="mobile-banner">
       <div>
-        <div style="font-size:13px;font-weight:700;color:#fcd34d;">📱 Telefondan Çökmeden Bağlan (Aynı Wi-Fi Üzerinden)</div>
+        <div style="font-size:13px;font-weight:700;color:#bae6fd;">📱 Telefondan Çökmeden Bağlan (Aynı Wi-Fi Üzerinden)</div>
         <div style="font-size:12px;color:#cbd5e1;margin-top:2px;">
           Telefon tarayıcından direkt aç: <strong id="lanUrlText" style="color:#fff;">http://...</strong> (Hafif arayüz, bağlantı kopunca çökmez)
         </div>
@@ -212,9 +212,7 @@
       </div>
 
       <div class="chat-box" id="chatBox">
-        <div class="msg ai">
-          Selam dostum! ÇOK DÜŞÜNMEDEN direkt konuya giriyorum — artık senin dijital ikizin gibiyim. Sıfır nutuk, TAM OTOMASYON! Ne lazımsa söyle, anında halledelim.
-        </div>
+        <div class="msg ai">Selam dostum! ÇOK DÜŞÜNMEDEN direkt konuya giriyorum — artık senin dijital ikizin gibiyim. Sıfır nutuk, TAM OTOMASYON! Ne lazımsa söyle, anında halledelim.</div>
       </div>
 
       <div class="row" style="align-items:center;">
@@ -233,16 +231,16 @@
 
       <div class="row" style="align-items:center;">
         <span style="font-size:11px;color:var(--muted);">Tek-Kelime Kodlar:</span>
-        <span class="chip" style="border-color:rgba(245,158,11,0.5);color:#fcd34d;" onclick="sendAiChat('GECE')">🌙 GECE</span>
-        <span class="chip" style="border-color:rgba(245,158,11,0.5);color:#fcd34d;" onclick="sendAiChat('BASKIN')">⚡ BASKIN</span>
-        <span class="chip" style="border-color:rgba(245,158,11,0.5);color:#fcd34d;" onclick="sendAiChat('TEMİZLİK')">🧹 TEMİZLİK</span>
+        <span class="chip" style="border-color:rgba(56,189,248,0.5);color:#bae6fd;" onclick="sendAiChat('GECE')">🌙 GECE</span>
+        <span class="chip" style="border-color:rgba(56,189,248,0.5);color:#bae6fd;" onclick="sendAiChat('BASKIN')">⚡ BASKIN</span>
+        <span class="chip" style="border-color:rgba(56,189,248,0.5);color:#bae6fd;" onclick="sendAiChat('TEMİZLİK')">🧹 TEMİZLİK</span>
         <span class="chip" style="border-color:rgba(239,68,68,0.5);color:#fca5a5;" onclick="sendAiChat('KAÇIŞ')">🔒 KAÇIŞ</span>
         <span class="chip" onclick="sendAiChat('Bilgisayarımın durumuna bak, bana dobra bir roast at ve gaz ver dostum')">😈 Gaz Ver / Roast At</span>
       </div>
     </div>
 
     <!-- Digital Twin (Clone) Style Memory + 4 Traits Card -->
-    <div class="card" style="border-color:rgba(16,185,129,0.4);">
+    <div class="card" style="border-color:rgba(56,189,248,0.4);">
       <h2>
         <span>🪞 DİJİTAL İKİZİN (4 TRAİT AKTİF: PROAKTİF + KODLAR + ROAST + HAFIZA)</span>
         <div class="row">
@@ -250,7 +248,7 @@
           <span class="badge" id="twinNameBadge">TEPEGÖZ (Senin İkizin)</span>
         </div>
       </h2>
-      <div id="proactiveNudgeBox" style="background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);border-radius:10px;padding:10px 12px;font-size:12px;color:#fde68a;display:none;align-items:center;justify-content:space-between;gap:10px;">
+      <div id="proactiveNudgeBox" style="background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);border-radius:10px;padding:10px 12px;font-size:12px;color:#bae6fd;display:none;align-items:center;justify-content:space-between;gap:10px;">
         <span id="proactiveNudgeText"></span>
         <button onclick="fetchProactive(true)" style="padding:4px 9px;font-size:11px;">Yenile</button>
       </div>
@@ -261,7 +259,7 @@
         <input type="text" id="newTwinPhrase" placeholder='Söz öğret (ör. "Füze gibi ol")' style="flex:1;min-width:180px;" onkeydown="if(event.key==='Enter')addTwinPhrase()" />
         <button class="green" onclick="addTwinPhrase()">+ Söz Öğret</button>
       </div>
-      <div style="font-size:11px;color:#6ee7b7;margin-top:4px;">🧠 Kişisel Hafıza Kasası (Senin Hakkında Bildikleri):</div>
+      <div style="font-size:11px;color:#7dd3fc;margin-top:4px;">🧠 Kişisel Hafıza Kasası (Senin Hakkında Bildikleri):</div>
       <div class="row" id="twinFactsRow"></div>
       <div class="row">
         <input type="text" id="newTwinFact" placeholder='Kendinle ilgili kalıcı bilgi ekle (ör. "Sabah kahvesiz çalışmam", "Hedefim X")' style="flex:1;min-width:200px;" onkeydown="if(event.key==='Enter')addTwinFact()" />
@@ -822,9 +820,9 @@
       const pending = Array.isArray(extras.pendingActions) ? extras.pendingActions : [];
       if (pending.length > 0) {
         const pBox = document.createElement("div");
-        pBox.style.cssText = "margin-top:8px;padding:8px;border:1px solid rgba(250,204,21,.45);border-radius:8px;background:rgba(250,204,21,.08);";
+        pBox.style.cssText = "margin-top:8px;padding:8px;border:1px solid rgba(56,189,248,.45);border-radius:8px;background:rgba(56,189,248,.08);";
         const title = document.createElement("div");
-        title.style.cssText = "font-size:11px;font-weight:700;color:#fde047;margin-bottom:6px;";
+        title.style.cssText = "font-size:11px;font-weight:700;color:#7dd3fc;margin-bottom:6px;";
         title.textContent = extras.injectionWarning
           ? "⚠️ Güvenlik Uyarısı: Şüpheli istem algılandı — aşağıdaki işlemler insan onayı olmadan çalıştırılmaz:"
           : "🔒 İnsan Onayı Gereken İşlemler (One Door Out):";
@@ -844,7 +842,7 @@
           const approveBtn = document.createElement("button");
           approveBtn.type = "button";
           approveBtn.textContent = "✅ Onayla";
-          approveBtn.style.cssText = "padding:3px 8px;border-radius:6px;border:1px solid #22c55e;background:rgba(34,197,94,.2);color:#bbf7d0;cursor:pointer;font-size:11px;";
+          approveBtn.style.cssText = "padding:3px 8px;border-radius:6px;border:1px solid #38bdf8;background:rgba(56,189,248,.2);color:#e0f2fe;cursor:pointer;font-size:11px;";
 
           const cancelBtn = document.createElement("button");
           cancelBtn.type = "button";
@@ -975,7 +973,7 @@
         const logBox = document.getElementById("autopilotLogBox");
         logBox.innerHTML = (data.autopilotLog || []).slice(0, 6).map(item => `
           <div class="log-entry">
-            <div style="font-weight:700;color:#6ee7b7;">⚡ ${item.time} — ${item.title}</div>
+            <div style="font-weight:700;color:#7dd3fc;">⚡ ${item.time} — ${item.title}</div>
             <div style="color:#94a3b8;margin-top:2px;">${item.detail}</div>
           </div>
         `).join("");
