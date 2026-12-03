@@ -45,6 +45,9 @@ describe("M11 public demo = security showcase only (ARGUS_DEMO_MODE=1)", () => {
     assert.equal(isDemoAllowed("GET", "/api/demo/security"), true);
     assert.equal(isDemoAllowed("POST", "/api/demo/pin"), true);
     assert.equal(isDemoAllowed("POST", "/api/demo/injection-check"), true);
+    assert.equal(isDemoAllowed("POST", "/api/demo/redact"), true);
+    assert.equal(isDemoAllowed("POST", "/api/demo/audit"), true);
+    assert.equal(isDemoAllowed("GET", "/api/audit"), false);
     assert.equal(isDemoAllowed("GET", "/mobile"), false);
     assert.equal(isDemoAllowed("GET", "/goliath-11d"), false);
     assert.equal(isDemoAllowed("GET", "/api/notes"), false);
@@ -116,6 +119,23 @@ describe("M11 public demo = security showcase only (ARGUS_DEMO_MODE=1)", () => {
       assert.equal(byTool.remember_fact.reason, "untrusted_source_approval_required");
       assert.equal(byTool.self_check.allow, true);
       assert.ok(!JSON.stringify(web).includes("evil.example"));
+    });
+  });
+
+  it("redact and audit demos run the real shield and chain verifier", async () => {
+    await withApp(true, async (base) => {
+      const key = "sk-proj-" + "q7".repeat(12);
+      const red = await (await post(base, "/api/demo/redact", { text: `bunu özetle ${key}` })).json();
+      assert.equal(red.count, 1);
+      assert.ok(!red.sentToModel.includes(key));
+      assert.ok(red.sentToModel.includes("[GİZLİ:openai_key]"));
+      const intact = await (await post(base, "/api/demo/audit", {})).json();
+      assert.equal(intact.verify.ok, true);
+      assert.equal(intact.entries.length, 5);
+      const edited = await (await post(base, "/api/demo/audit", { tamper: "edit" })).json();
+      assert.equal(edited.verify.brokenAt, 3);
+      const rehashed = await (await post(base, "/api/demo/audit", { tamper: "rehash" })).json();
+      assert.equal(rehashed.verify.brokenAt, 4);
     });
   });
 

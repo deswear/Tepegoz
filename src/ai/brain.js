@@ -1,6 +1,7 @@
 const path = require("path");
 const { readJson, writeJsonAtomic } = require("../core/storage");
 const { escapePromptStructureTags, detectPromptInjection } = require("./neon-orchestrator");
+const { redactSecrets } = require("./secret-shield");
 const { isCleanStyleSample } = require("./memory");
 
 const XAI_CHAT_COMPLETIONS_URL = "https://api.x.ai/v1/chat/completions";
@@ -554,12 +555,24 @@ Kullanılabilir Araçlar ("tool"):
     };
   }
 
-  async function callAiBrain(userMessage) {
+  function knownSecrets() {
+    return [aiConfig.grokApiKey, aiConfig.geminiApiKey, aiConfig.groqApiKey];
+  }
+
+  async function callAiBrain(rawUserMessage) {
     const ctx = getLiveContextSummary();
-    const systemPrompt = buildSystemPrompt(ctx);
+    let secretsRedacted = 0;
+    const shield = (text) => {
+      const r = redactSecrets(text, knownSecrets());
+      secretsRedacted += r.count;
+      return r.text;
+    };
+    // Everything below may leave for a cloud provider, so secrets are removed first.
+    const systemPrompt = shield(buildSystemPrompt(ctx));
+    const userMessage = shield(rawUserMessage);
     const messages = [
       { role: "system", content: systemPrompt },
-      ...chatHistory.slice(-8),
+      ...chatHistory.slice(-8).map((m) => ({ role: m.role, content: shield(m.content) })),
       { role: "user", content: userMessage },
     ];
 
@@ -599,6 +612,7 @@ Kullanılabilir Araçlar ("tool"):
           attempts.push({ provider: providerId, ok: true });
           return {
             ...res,
+            secretsRedacted,
             fallbackTriggered: i > 0 || rateLimitedProviders.length > 0,
             rateLimitedProviders: [...new Set(rateLimitedProviders)],
             attempts,
@@ -626,7 +640,7 @@ Kullanılabilir Araçlar ("tool"):
           blockedByInjection: true,
           message: "Güvenlik kilidi: Şüpheli istem kalıbı nedeniyle yerel otomatik komut çalıştırılmadı.",
         }
-      : await handleNaturalCommand(userMessage);
+      : await handleNaturalCommand(rawUserMessage);
 
     return {
       providerUsed: "Yerel Hızlı Motor",

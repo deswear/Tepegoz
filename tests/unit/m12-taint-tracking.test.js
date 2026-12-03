@@ -135,6 +135,22 @@ describe("M12 taint tracking: decide by source, not by wording", () => {
       });
       assert.equal(r5.injectionWarning, true);
       assert.deepEqual(r5.taint.sources, ["external"]);
+
+      // Every decision above landed in the hash-chained audit log, without the URL itself.
+      const audit = await (await fetch(`${base}/api/audit`)).json();
+      assert.equal(audit.verify.ok, true);
+      assert.deepEqual(
+        audit.entries.map((e) => `${e.tool}:${e.decision}`),
+        [
+          "set_countdown_alarm:executed",
+          "open_url:pending",
+          "self_check:executed",
+          "set_countdown_alarm:pending",
+          "set_countdown_alarm:executed",
+          "set_countdown_alarm:executed",
+        ]
+      );
+      assert.ok(!JSON.stringify(audit).includes("evil.example"));
     } finally {
       await app.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });

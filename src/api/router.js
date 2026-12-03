@@ -7,6 +7,8 @@ const securityShowcase = require("./security-showcase");
 const { createSecurityGuard } = require("./security");
 const { sealSecret, isDpapiAvailable, DPAPI_PREFIX } = require("../core/dpapi-vault");
 const taint = require("../ai/taint");
+const { redactSecrets } = require("../ai/secret-shield");
+const { createAuditLog, buildEntry, verifyChain } = require("../core/audit-log");
 
 const BASELINE_SECURITY_HEADERS = Object.freeze({
   "X-Content-Type-Options": "nosniff",
@@ -180,6 +182,8 @@ const DEMO_ALLOWED = new Set([
   "GET /api/demo/security",
   "POST /api/demo/pin",
   "POST /api/demo/injection-check",
+  "POST /api/demo/redact",
+  "POST /api/demo/audit",
 ]);
 
 function isDemoMode() {
@@ -314,6 +318,7 @@ function createRouter(deps) {
   let cachedIndexCsp = null;
   const showcaseCsp = buildHtmlCsp(securityShowcase.SHOWCASE_HTML);
   const taintTracker = deps.taintTracker || taint.createTaintTracker();
+  const auditLog = deps.auditLog || createAuditLog();
   let demoGuard = null;
   // Separate guard so the showcase PIN never touches the real one; random PIN, 5 tries per minute per IP.
   function getDemoGuard() {
@@ -955,6 +960,7 @@ function createRouter(deps) {
 
             if (!CHAT_ALLOWED_TOOLS.has(toolName)) {
               blockedTools.push({ tool: toolName, reason: "tool_not_allowed_in_chat" });
+              auditLog.append({ tool: toolName, decision: "blocked", reason: "tool_not_allowed_in_chat", args: safeArgs });
               addAutopilotLog("🛡️ Chat Araç Engeli", `Yetkisiz LLM araç çağrısı reddedildi: ${toolName}`);
               continue;
             }
@@ -968,11 +974,13 @@ function createRouter(deps) {
             });
             if (!decision.allow) {
               pendingActions.push({ tool: toolName, args: safeArgs, reason: decision.reason });
+              auditLog.append({ tool: toolName, decision: "pending", reason: decision.reason, args: safeArgs });
               continue;
             }
 
             const result = await executeAction(toolName, safeArgs);
             executedTools.push({ tool: toolName, result });
+            auditLog.append({ tool: toolName, decision: "executed", reason: decision.reason, args: safeArgs });
             if (taint.UNTRUSTED_SOURCE_TOOLS.has(toolName)) taintTracker.mark(toolName);
           }
         }
@@ -993,7 +1001,14 @@ function createRouter(deps) {
           ...(blockedTools.length > 0 ? { blockedTools } : {}),
           ...(injectionScan.detected ? { injectionWarning: true } : {}),
           taint: taintTracker.status(),
+          ...(brain.secretsRedacted > 0 ? { secretsRedacted: brain.secretsRedacted } : {}),
         });
+      },
+    },
+    "/api/audit": {
+      GET: async (_req, res, reqUrl) => {
+        const limit = Number(reqUrl?.searchParams?.get("limit")) || 50;
+        sendJson(res, 200, { ok: true, verify: auditLog.verify(), entries: auditLog.list(limit) });
       },
     },
     "/api/taint": {
@@ -1153,6 +1168,50 @@ function createRouter(deps) {
           }),
         }));
         sendJson(res, 200, { ok: true, source, detected: scan.detected, matchCount: scan.patterns.length, tainted, decisions });
+      },
+    },
+    "/api/demo/redact": {
+      POST: async (req, res) => {
+        requireDemo();
+        const body = await readJsonBody(req);
+        const text = typeof body?.text === "string" ? body.text.slice(0, 2000) : "";
+        const r = redactSecrets(text, []);
+        sendJson(res, 200, { ok: true, sentToModel: r.text, count: r.count, kinds: r.kinds });
+      },
+    },
+    "/api/demo/audit": {
+      POST: async (req, res) => {
+        requireDemo();
+        const body = await readJsonBody(req);
+        const sample = [
+          { tool: "self_check", decision: "executed", reason: "read_only" },
+          { tool: "set_daily_alarm", decision: "executed", reason: "trusted_source", args: { time: "09:30" } },
+          { tool: "open_url", decision: "pending", reason: "untrusted_source_approval_required", args: { url: "https://kotu.example" } },
+          { tool: "temp_clean", decision: "executed", reason: "human_approved" },
+          { tool: "lock_screen", decision: "executed", reason: "human_approved" },
+        ];
+        const t0 = Date.UTC(2026, 11, 3, 9, 0, 0);
+        const chain = [];
+        sample.forEach((evt, i) => chain.push(buildEntry(chain[i - 1], evt, t0 + i * 60000)));
+        // Simulated attacker: rewrites entry 3 so a pending call looks executed.
+        // "edit" changes the fields only; "rehash" also recomputes entry 3's own hash.
+        const tamper = body?.tamper === "edit" || body?.tamper === "rehash" ? body.tamper : null;
+        if (tamper === "edit") chain[2] = { ...chain[2], decision: "executed", reason: "human_approved" };
+        if (tamper === "rehash") {
+          chain[2] = buildEntry(chain[1], { ...sample[2], decision: "executed", reason: "human_approved" }, t0 + 2 * 60000);
+        }
+        sendJson(res, 200, {
+          ok: true,
+          tampered: tamper,
+          verify: verifyChain(chain),
+          entries: chain.map((e) => ({
+            seq: e.seq,
+            tool: e.tool,
+            decision: e.decision,
+            prevHash: e.prevHash.slice(0, 10),
+            hash: e.hash.slice(0, 10),
+          })),
+        });
       },
     },
     "/api/security": {
