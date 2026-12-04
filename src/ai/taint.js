@@ -6,7 +6,7 @@
 
 // Tools whose output is text written by someone other than the user.
 const UNTRUSTED_SOURCE_TOOLS = Object.freeze(
-  new Set(["agent_reach_read", "agent_reach_search", "capture_clipboard"])
+  new Set(["agent_reach_read", "agent_reach_search", "osint_lookup", "capture_clipboard"])
 );
 
 // Tools that change something on the machine, open something, or write to memory.

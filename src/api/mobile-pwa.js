@@ -67,7 +67,7 @@ const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 </svg>`;
 
 const SERVICE_WORKER_JS = `"use strict";
-const CACHE_NAME = "argus-mobile-pwa-v6.2";
+const CACHE_NAME = "argus-mobile-pwa-v6.3";
 const PRECACHE_URLS = ["/mobile", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -579,13 +579,20 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
 
       <div class="card">
         <div class="card-title">
-          <span>🕵️ OSINT Framework &amp; Arsenal (2137 Araç)</span>
+          <span>🕵️ Canlı OSINT Sorgu &amp; Araç Kataloğu (2066 Araç)</span>
+        </div>
+        <div class="chip-row">
+          <button type="button" class="chip" data-osint-live="1.1.1.1">IP: 1.1.1.1</button>
+          <button type="button" class="chip" data-osint-live="github.com">Domain: github.com</button>
+          <button type="button" class="chip" data-osint-live="@torvalds">@torvalds</button>
+          <button type="button" class="chip amber" data-osint-live="CVE-2024-3094">CVE-2024-3094</button>
         </div>
         <div class="input-bar">
-          <input type="text" id="osintQueryInput" placeholder="Alan adı, IP, kullanıcı adı, AML, şirketi ara..." value="Agent-Reach" enterkeyhint="search" />
-          <button type="button" class="btn secondary" id="btnRunOsint">Ara</button>
+          <input type="text" id="osintQueryInput" placeholder="Domain, IP, e-posta, @kullanıcı, CVE veya konu..." value="Agent-Reach" enterkeyhint="search" />
+          <button type="button" class="btn" id="btnRunOsintLive">Canlı Sorgula</button>
+          <button type="button" class="btn secondary" id="btnRunOsint">Araç Ara</button>
         </div>
-        <div class="mono-out" id="osintResultOut">OSINT araması için yukarıdan sorgu gönder.</div>
+        <div class="mono-out" id="osintResultOut">Domain, IP, e-posta, @kullanıcı veya CVE girip "Canlı Sorgula"ya dokun.</div>
       </div>
     </section>
 
@@ -1346,10 +1353,92 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
         btn.addEventListener("click", () => runReachTarget(btn.getAttribute("data-reach-url")));
       });
 
+      function looksLikeLiveOsintTarget(raw) {
+        const q = String(raw || "").trim();
+        if (!q) return false;
+        if (/^CVE-\\d{4}-\\d{4,7}$/i.test(q)) return true;
+        if (/^@[a-zA-Z0-9._-]{2,39}$/.test(q)) return true;
+        if (/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+$/.test(q)) return true;
+        if (/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(q)) return true;
+        if (/^https?:\\/\\//i.test(q)) return true;
+        if (/^(?:[a-zA-Z0-9-]{1,63}\\.)+[a-zA-Z]{2,24}$/.test(q)) return true;
+        return false;
+      }
+
+      function formatLiveOsintOutput(data) {
+        const header =
+          "Canlı OSINT [" +
+          String((data && data.type) || "-").toUpperCase() +
+          "] · " +
+          String((data && data.target) || "-") +
+          " · " +
+          String((data && data.elapsedMs) ?? 0) +
+          "ms" +
+          (data && data.cached ? " (önbellek)" : "");
+        const sections = [header];
+        const summaryLines = Array.isArray(data && data.summaryLines) ? data.summaryLines : [];
+        if (summaryLines.length > 0) {
+          sections.push(summaryLines.join("\\n"));
+        }
+        const catalogTools = Array.isArray(data && data.catalogTools) ? data.catalogTools : [];
+        if (catalogTools.length > 0) {
+          const catLines = catalogTools.map((t, i) => {
+            const tag = t.legendTag ? " " + t.legendTag : "";
+            return (i + 1) + ". " + t.name + tag + " -> " + t.url;
+          });
+          sections.push(
+            "İlgili Katalog Araçları (" + (data.catalogTotalMatched || catalogTools.length) + "):\\n" + catLines.join("\\n")
+          );
+        }
+        return sections.join("\\n\\n");
+      }
+
+      async function runOsintLiveLookup(rawTarget) {
+        const inputEl = document.getElementById("osintQueryInput");
+        const outEl = document.getElementById("osintResultOut");
+        const btnLiveEl = document.getElementById("btnRunOsintLive");
+        const btnCatEl = document.getElementById("btnRunOsint");
+        const q = String(rawTarget || "").trim();
+        if (!q) {
+          if (outEl) outEl.textContent = "Lütfen bir domain, IP, e-posta, @kullanıcı, CVE veya arama sorgusu gir.";
+          return;
+        }
+        if (inputEl) inputEl.value = q;
+        if (outEl) outEl.textContent = "Canlı OSINT sorgulanıyor...";
+        if (btnLiveEl) btnLiveEl.disabled = true;
+        if (btnCatEl) btnCatEl.disabled = true;
+        try {
+          const { ok, status, data } = await apiFetch("/api/osint/lookup", {
+            method: "POST",
+            body: JSON.stringify({ target: q }),
+          });
+          if (status === 401 || (data && data.requiresPin)) {
+            showConn(false, status, data);
+            if (outEl) outEl.textContent = "PIN gerekli. Üstteki Bilgisayardaki TELEFON PIN kutusuna yazıp Kaydet'e bas.";
+            return;
+          }
+          if (!ok || (data && data.ok === false)) {
+            const errMsg =
+              (data && data.error && typeof data.error === "object" ? data.error.message : data && data.error) ||
+              (data && data.message) ||
+              "Canlı OSINT sorgusu başarısız.";
+            if (outEl) outEl.textContent = "Canlı OSINT hatası (" + (status || "ERR") + "): " + String(errMsg);
+            return;
+          }
+          if (outEl) outEl.textContent = formatLiveOsintOutput(data);
+        } finally {
+          if (btnLiveEl) btnLiveEl.disabled = false;
+          if (btnCatEl) btnCatEl.disabled = false;
+        }
+      }
+
       async function runOsintSearch(rawQuery) {
         const outEl = document.getElementById("osintResultOut");
         const btnEl = document.getElementById("btnRunOsint");
         const q = String(rawQuery || "").trim();
+        if (looksLikeLiveOsintTarget(q)) {
+          return runOsintLiveLookup(q);
+        }
         if (outEl) outEl.textContent = "OSINT taranıyor...";
         if (btnEl) btnEl.disabled = true;
         try {
@@ -1402,6 +1491,13 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
         }
       }
 
+      const btnRunOsintLiveEl = document.getElementById("btnRunOsintLive");
+      if (btnRunOsintLiveEl) {
+        btnRunOsintLiveEl.addEventListener("click", () => {
+          const inputEl = document.getElementById("osintQueryInput");
+          runOsintLiveLookup(inputEl ? inputEl.value : "");
+        });
+      }
       const btnRunOsintEl = document.getElementById("btnRunOsint");
       if (btnRunOsintEl) {
         btnRunOsintEl.addEventListener("click", () => {
@@ -1418,6 +1514,9 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           }
         });
       }
+      document.querySelectorAll("[data-osint-live]").forEach((btn) => {
+        btn.addEventListener("click", () => runOsintLiveLookup(btn.getAttribute("data-osint-live")));
+      });
 
       // Sekme 4: Telefon Köprüsü Heartbeat & Komut Yürütücü
       async function getBatteryInfo() {

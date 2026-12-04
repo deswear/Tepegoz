@@ -36,6 +36,7 @@ const { createAiBrain } = require("./src/ai/brain");
 const { createAuditLog } = require("./src/core/audit-log");
 const agentReachKb = require("./src/ai/agent-reach-kb");
 const osintKb = require("./src/ai/osint-kb");
+const osintLive = require("./src/ai/osint-live");
 const neonOrchestrator = require("./src/ai/neon-orchestrator");
 const { createNotesService } = require("./src/services/notes-service");
 const { createStaticCache } = require("./src/api/static-cache");
@@ -481,6 +482,17 @@ function createApp(options = {}) {
           data: result,
         };
       }
+      case "osint_lookup": {
+        const argObj = payload && typeof payload.args === "object" && payload.args ? payload.args : payload || {};
+        const target = String(argObj.target || argObj.q || argObj.query || "").trim();
+        const type = typeof argObj.type === "string" ? argObj.type.trim() : "";
+        const result = await osintLive.runLiveOsintLookup(target, { type });
+        return {
+          ok: result.ok,
+          message: osintLive.formatLiveOsintReply(result),
+          data: result,
+        };
+      }
       case "run_weekly_report": {
         const argObj = payload && typeof payload.args === "object" && payload.args ? payload.args : payload || {};
         const tel = systemMonitor.getSystemTelemetry(activePort);
@@ -630,6 +642,17 @@ function createApp(options = {}) {
     if (lower.includes("indirilen") || lower.includes("düzenle")) return automation.organizeDownloads(addAutopilotLog);
     if (lower.includes("kilitle")) return executeAction("lock_screen");
     if (lower.includes("durum") || lower.includes("ram")) return executeAction("status_voice_report");
+    const liveOsintMatch = text.match(
+      /^(?:canl[ıi]\s+osint|osint\s+sorgu(?:la)?|osint\s+ara|osint|whois\s+bak|dns\s+bak)\s*:?\s+(.+)$/i
+    );
+    const liveOsintIntentRe = /\b(osint\s+sorgu|osint\s+ara|canl[ıi]\s+osint|whois\s+bak|dns\s+bak)\b/i;
+    if (liveOsintMatch) {
+      const candidateTarget = liveOsintMatch[1].trim();
+      const cls = osintLive.classifyTarget(candidateTarget);
+      if (liveOsintIntentRe.test(text) || cls.type !== "query") {
+        return executeAction("osint_lookup", { target: candidateTarget });
+      }
+    }
     if (agentReachKb.isAgentReachQuery(text)) {
       const intent = agentReachKb.parseAgentReachIntent(text);
       if (intent.action === "read") {
