@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 const crypto = require("crypto");
 const { AsyncLocalStorage } = require("node:async_hooks");
 const { CoinRiskPlanner } = require("./coin-risk-planner");
@@ -2932,6 +2933,16 @@ function createTraderService({
   }
 
   // Futures entries are sized from the futures wallet only; spot USDT belongs to other strategies.
+  // Positions opened by another process (or by hand) still count toward the open-position limit.
+  function exchangeFuturesSymbols() {
+    if (isPaperMode()) return [];
+    return (wallet.futuresPositions || []).filter((p) => p && Number(p.qty) > 0).map((p) => String(p.symbol).toUpperCase());
+  }
+
+  function liveOpenPositionCount() {
+    return new Set(Object.keys(state.positions).concat(exchangeFuturesSymbols())).size;
+  }
+
   function futuresFreeCash() {
     return isPaperMode() ? Number(wallet.USDT || 0) : Number(wallet.futuresAvailableUSDT || 0);
   }
@@ -4140,8 +4151,8 @@ function createTraderService({
       marginFraction: equity > 0 ? spend / equity : 1,
       stopPct: risk.stopLossPct,
       equity,
-      openPositions: Object.keys(state.positions).length,
-      sameSymbolOpen: Boolean(state.positions[symbol]),
+      openPositions: liveOpenPositionCount(),
+      sameSymbolOpen: Boolean(state.positions[symbol]) || exchangeFuturesSymbols().includes(symbol),
       nowMs: Date.now(),
       riskHaltUntil: state.riskHaltUntil,
       dayGrossLoss: state.dailyRisk && state.dailyRisk.grossLoss,
@@ -4674,7 +4685,7 @@ function createTraderService({
         state.enabled &&
         !CoinRiskPlanner.haltActive(state, Date.now()) &&
         Date.now() >= (state.pauseUntil || 0) &&
-        Object.keys(state.positions).length < 1
+        liveOpenPositionCount() < 1
       ) {
         candidateEntries.sort((a, b) => {
           const scoreDiff = (b.snap.opportunityScore || 0) - (a.snap.opportunityScore || 0);
@@ -4685,7 +4696,7 @@ function createTraderService({
         });
 
         for (const { sym, snap } of candidateEntries) {
-          if (Object.keys(state.positions).length >= 1) break;
+          if (liveOpenPositionCount() >= 1) break;
           if (!tickOpts.ignoreCooldown && state.cooldowns[sym] && Date.now() < state.cooldowns[sym]) continue;
           const risk = appliedRisk(sym);
           // Paper mode keeps simulating; only real-money automatic buys need a profitable plan.
@@ -5870,9 +5881,22 @@ function createTraderService({
     };
   }
 
+  const LIVE_LOCK_FILE = path.resolve(process.env.ARGUS_LIVE_LOCK_FILE || path.join(os.homedir(), ".argus-live-trader.lock"));
+  let liveLockHeld = false;
+
   function start() {
     if (timer) return;
     const paper = isPaperMode();
+    if (!paper && storage && typeof storage.acquireInstanceLock === "function") {
+      const lock = storage.acquireInstanceLock(LIVE_LOCK_FILE, null);
+      if (!lock.acquired) {
+        const why = "Baska bir canli Argus calisiyor (PID " + lock.existingPid + "). Ikinci kopya islem acmaz.";
+        console.warn("[RISK] " + why);
+        if (typeof addAutopilotLog === "function") addAutopilotLog("CANLI TRADER BASLATILMADI", why);
+        return { ok: false, code: "live_instance_locked", existingPid: lock.existingPid };
+      }
+      liveLockHeld = true;
+    }
     const diag = getCredDiagnostics();
     const title = paper
       ? "ÖRNEK / KAĞIT TRADER AKTIF"
@@ -5908,6 +5932,10 @@ function createTraderService({
 
   function stop() {
     if (timer) { clearInterval(timer); timer = null; }
+    if (liveLockHeld && storage && typeof storage.releaseInstanceLock === "function") {
+      storage.releaseInstanceLock(LIVE_LOCK_FILE);
+      liveLockHeld = false;
+    }
   }
 
   async function refreshCoinPlan(symbol) {

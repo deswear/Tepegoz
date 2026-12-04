@@ -92,6 +92,7 @@ describe("trader execution risk guards", () => {
     const calls = [];
     let failStop = false;
     let futAvail = "1000";
+    let exPositions = [];
     const openAlgos = new Set();
     global.fetch = async (url, opts = {}) => {
       const u = String(url);
@@ -120,6 +121,7 @@ describe("trader execution risk guards", () => {
         return body(rows);
       }
       if (u.includes("/api/v3/account")) return body({ balances: [{ asset: "USDT", free: "1000", locked: "0" }] });
+      if (u.includes("/fapi/v2/account")) return body({ assets: [], positions: exPositions });
       if (u.includes("/fapi/v2/balance")) return body([{ asset: "USDT", availableBalance: futAvail, balance: futAvail }]);
       if (u.includes("/api/v3/time") || u.includes("/fapi/v1/time")) return body({ serverTime: Date.now() });
       if (u.includes("/fapi/v1/marginType")) return body({ code: 200, msg: "success" });
@@ -195,12 +197,43 @@ describe("trader execution risk guards", () => {
     assert.equal(sold.ok, true, sold.message);
     assert.equal(openAlgos.size, 0, "closing the position must cancel its exchange stop");
 
+    // A position this process did not open (another copy, or by hand) still blocks a new entry.
+    exPositions = [{ symbol: "ADAUSDT", positionAmt: "10", entryPrice: "0.5", leverage: "2" }];
+    calls.length = 0;
+    const blocked = await trader.manualBuy("DOGEUSDT", 100);
+    assert.equal(blocked.ok, false);
+    assert.equal(calls.filter((c) => c.method === "POST" && c.url.includes("side=BUY")).length, 0);
+    exPositions = [];
+
     // An empty futures wallet must not be topped up by spot USDT (spot belongs to the spot bot).
     futAvail = "0";
     calls.length = 0;
     const noMargin = await trader.manualBuy("DOGEUSDT");
     assert.equal(noMargin.ok, false);
     assert.equal(calls.filter((c) => c.method === "POST" && c.url.includes("side=BUY")).length, 0);
+  });
+
+  it("refuses to run a second live trader on the same machine", () => {
+    const prevLock = process.env.ARGUS_LIVE_LOCK_FILE;
+    process.env.ARGUS_LIVE_LOCK_FILE = path.join(tmp, "live.lock");
+    process.env.BINANCE_API_KEY = "unit-test-key";
+    process.env.BINANCE_API_SECRET = "unit-test-secret";
+    global.fetch = async () => ({ ok: false, status: 503, json: async () => ({}), text: async () => "" });
+    const first = service(fs.mkdtempSync(path.join(tmp, "a-")));
+    const second = service(fs.mkdtempSync(path.join(tmp, "b-")));
+    try {
+      assert.equal(first.start(), undefined);
+      const refused = second.start();
+      assert.equal(refused.code, "live_instance_locked");
+      assert.equal(refused.existingPid, process.pid);
+      first.stop();
+      assert.equal(second.start(), undefined);
+    } finally {
+      first.stop();
+      second.stop();
+      if (prevLock === undefined) delete process.env.ARGUS_LIVE_LOCK_FILE;
+      else process.env.ARGUS_LIVE_LOCK_FILE = prevLock;
+    }
   });
 
   it("does not sell the whole wallet when the tracked quantity is empty", async () => {
