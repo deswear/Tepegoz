@@ -2940,6 +2940,8 @@ function createTraderService({
   }
 
   function liveOpenPositionCount() {
+    // Unknown exchange positions (timeout, error) block entries instead of reading as zero.
+    if (!isPaperMode() && !wallet.futuresPositionsKnown) return Number.POSITIVE_INFINITY;
     return new Set(Object.keys(state.positions).concat(exchangeFuturesSymbols())).size;
   }
 
@@ -3017,6 +3019,7 @@ function createTraderService({
     futuresUnrealizedPnl: 0,
     futuresAssetsText: "Yok",
     futuresPositions: [],
+    futuresPositionsKnown: false,
     coinmFuturesUSDT: 0,
     coinmFuturesTRY: 0,
     coinmAssetsText: "Yok",
@@ -3864,6 +3867,8 @@ function createTraderService({
       ? "USDT:" + totalFuturesUSDT.toFixed(2)
       : "Bakiye 0";
     wallet.futuresPositions = futuresPositions;
+    wallet.futuresPositionsKnown =
+      fapiAccRes.status === "fulfilled" && Boolean(fapiAccRes.value) && Array.isArray(fapiAccRes.value.positions);
     wallet.coinmFuturesUSDT = Number(coinmFuturesUSDT.toFixed(2));
     wallet.coinmFuturesTRY = Number((coinmFuturesUSDT * usdtTryRate).toFixed(2));
     wallet.coinmAssetsText = coinmAssetsList.length ? coinmAssetsList.join(", ") : "Bakiye 0";
@@ -5740,7 +5745,7 @@ function createTraderService({
     const hasRemainingLivePositions =
       startedInLiveMode && Object.values(state.positions).some((p) => p && p.paper !== true);
 
-    if (realizedItems.length === 0 && !hasRemainingLivePositions) {
+    if (!startedInLiveMode && realizedItems.length === 0 && !hasRemainingLivePositions) {
       usedPaperSim = true;
       await paperSimContext.run(true, async () => {
         const targetTry = Math.max(
@@ -5823,6 +5828,16 @@ function createTraderService({
     const prevWins = Number((state.stats && state.stats.wins) || 0);
     const prevLosses = Number((state.stats && state.stats.losses) || 0);
     const prevNetPnl = Number((state.stats && state.stats.netPnl) || 0);
+    // The simulation shares this state; in live mode it would "sell" real positions on paper and forget them.
+    if (!isPaperMode()) {
+      return {
+        ok: false,
+        code: "live_mode",
+        message: "Canli modda hizli simulasyon kapali; canli pozisyonlara dokunulmadi.",
+        sampleData: false,
+        positions: Object.values(state.positions),
+      };
+    }
 
     await paperSimContext.run(true, async () => {
       const targetTry = Math.max(

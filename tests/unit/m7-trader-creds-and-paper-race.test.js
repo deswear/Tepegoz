@@ -77,6 +77,7 @@ function makeBinanceFetchMock({ expectedKey = null, delayMs = 0, calls = [] } = 
       text: async () => JSON.stringify(obj),
     });
     if (u.includes("/api/v3/time")) return body({ serverTime: Date.now() });
+    if (u.includes("/fapi/v2/account")) return body({ assets: [], positions: [] });
     if (u.includes("/api/v3/account")) {
       return body({
         balances: [
@@ -445,9 +446,10 @@ describe("M7: Trader API Credential Resolution, DPAPI Guard, AsyncLocalStorage P
     })();
 
     const [ffRes] = await Promise.all([ffPromise, probePromise]);
-    assert.equal(ffRes.ok, true);
-    assert.equal(ffRes.sampleData, true);
-    assert.equal(ffOnlyCalls.length, 0, "runFastForward paper simulation must never hit live Binance API");
+    // Live mode refuses the simulation: it shares state with real positions and would forget them.
+    assert.equal(ffRes.ok, false);
+    assert.equal(ffRes.code, "live_mode");
+    assert.equal(ffOnlyCalls.length, 0, "runFastForward must never hit live Binance API");
     assert.ok(observedDuringFf.length >= 5);
     assert.ok(
       observedDuringFf.every((v) => v === false),

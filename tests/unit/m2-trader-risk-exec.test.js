@@ -93,6 +93,7 @@ describe("trader execution risk guards", () => {
     let failStop = false;
     let futAvail = "1000";
     let exPositions = [];
+    let accountDown = false;
     const openAlgos = new Set();
     global.fetch = async (url, opts = {}) => {
       const u = String(url);
@@ -121,6 +122,7 @@ describe("trader execution risk guards", () => {
         return body(rows);
       }
       if (u.includes("/api/v3/account")) return body({ balances: [{ asset: "USDT", free: "1000", locked: "0" }] });
+      if (u.includes("/fapi/v2/account") && accountDown) return { ok: false, status: 503, json: async () => ({}), text: async () => "" };
       if (u.includes("/fapi/v2/account")) return body({ assets: [], positions: exPositions });
       if (u.includes("/fapi/v2/balance")) return body([{ asset: "USDT", availableBalance: futAvail, balance: futAvail }]);
       if (u.includes("/api/v3/time") || u.includes("/fapi/v1/time")) return body({ serverTime: Date.now() });
@@ -193,6 +195,11 @@ describe("trader execution risk guards", () => {
     const entryPostsAfter = calls.filter((c) => c.method === "POST" && c.url.includes("side=BUY")).length;
     assert.equal(entryPostsAfter, entryPosts);
 
+    // The UI's fast-forward simulation must not run on live state (it used to drop real positions on paper).
+    const ff = await trader.runFastForward({ steps: 4, silent: true });
+    assert.equal(ff.code, "live_mode");
+    assert.equal(trader.getStatus().positions.length, 1);
+
     const sold = await trader.manualSell("DOGEUSDT");
     assert.equal(sold.ok, true, sold.message);
     assert.equal(openAlgos.size, 0, "closing the position must cancel its exchange stop");
@@ -204,6 +211,14 @@ describe("trader execution risk guards", () => {
     assert.equal(blocked.ok, false);
     assert.equal(calls.filter((c) => c.method === "POST" && c.url.includes("side=BUY")).length, 0);
     exPositions = [];
+
+    // If the exchange positions cannot be read, entries are refused rather than treated as zero.
+    accountDown = true;
+    calls.length = 0;
+    const unknown = await trader.manualBuy("DOGEUSDT", 100);
+    assert.equal(unknown.ok, false);
+    assert.equal(calls.filter((c) => c.method === "POST" && c.url.includes("side=BUY")).length, 0);
+    accountDown = false;
 
     // An empty futures wallet must not be topped up by spot USDT (spot belongs to the spot bot).
     futAvail = "0";
