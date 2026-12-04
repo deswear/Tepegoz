@@ -11,7 +11,7 @@ const vm = require("node:vm");
 
 const { createApp } = require("../../server");
 const { ArgusEventBus } = require("../../src/core/event-bus");
-const { MOBILE_APP_HTML } = require("../../src/api/mobile-pwa");
+const { MOBILE_APP_HTML, SERVICE_WORKER_JS } = require("../../src/api/mobile-pwa");
 const { buildHtmlCsp } = require("../../src/api/router");
 const automation = require("../../src/services/automation");
 
@@ -137,11 +137,19 @@ describe("M5: Mobile PWA Integrity, Swarm UI & Render Healthcheck", () => {
     assert.match(scripts, /btnSwarmReplayEl\.addEventListener\("click"/);
     assert.match(scripts, /btnSwarmRefreshEl\.addEventListener\("click"/);
 
-    // Verify Mobile Reach & OSINT handlers (Enter key + 401 PIN handling)
+    // Verify Mobile Reach & OSINT handlers (Enter key + 401 PIN handling + UX/UI rich renderers)
+    assert.match(MOBILE_APP_HTML, /id="btnClearReach"/);
+    assert.match(MOBILE_APP_HTML, /id="btnClearOsint"/);
+    assert.match(SERVICE_WORKER_JS, /argus-mobile-pwa-v6\.4/);
     assert.match(scripts, /reachInputEl\.addEventListener\("keydown"/);
     assert.match(scripts, /osintInputEl\.addEventListener\("keydown"/);
     assert.match(scripts, /runReachTarget[\s\S]*showConn\(false,\s*status,\s*data\)/);
     assert.match(scripts, /runOsintSearch[\s\S]*showConn\(false,\s*status,\s*data\)/);
+    assert.match(scripts, /function safeHttpHref\(/);
+    assert.match(scripts, /function renderReachResult\(/);
+    assert.match(scripts, /function renderLiveOsintResult\(/);
+    assert.match(scripts, /function renderOsintCatalogResult\(/);
+    assert.match(scripts, /"osint_lookup"/);
   });
 
   it("configures render.yaml with healthCheckPath: /api/status and safe cloud env defaults", () => {

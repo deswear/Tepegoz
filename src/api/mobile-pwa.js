@@ -67,7 +67,7 @@ const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 </svg>`;
 
 const SERVICE_WORKER_JS = `"use strict";
-const CACHE_NAME = "argus-mobile-pwa-v6.3";
+const CACHE_NAME = "argus-mobile-pwa-v6.4";
 const PRECACHE_URLS = ["/mobile", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -107,8 +107,8 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#060a12" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#050811" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="TEPEGÖZ AI" />
@@ -118,38 +118,55 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
   <title>TEPEGÖZ AI — Mobil Komuta Merkezi</title>
   <style>
     :root {
-      --bg: #060a12;
-      --surface: #0d1526;
-      --card: #131e33;
-      --border: rgba(56, 189, 248, 0.22);
-      --primary: #0ea5e9;
-      --primary-glow: rgba(14, 165, 233, 0.25);
+      --bg: #050811;
+      --surface: #0b1220;
+      --card: #111b2e;
+      --card-elevated: #16233b;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-accent: rgba(56, 189, 248, 0.34);
+      --primary: #38bdf8;
+      --primary-strong: #0ea5e9;
+      --primary-glow: rgba(14, 165, 233, 0.24);
       --green: #10b981;
       --amber: #f59e0b;
       --red: #ef4444;
       --text: #f1f5f9;
       --muted: #94a3b8;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 9px;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html { color-scheme: dark; }
     body {
       margin: 0;
       padding: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      background: var(--bg);
+      background:
+        radial-gradient(120% 420px at 50% -80px, rgba(14, 165, 233, 0.16), transparent 70%),
+        radial-gradient(90% 340px at 90% 0%, rgba(16, 185, 129, 0.08), transparent 65%),
+        var(--bg);
       color: var(--text);
       min-height: 100dvh;
       display: flex;
       flex-direction: column;
-      padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+      padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+      line-height: 1.45;
+    }
+    :focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
     }
     header {
       position: sticky;
       top: 0;
       z-index: 30;
-      background: rgba(6, 10, 18, 0.92);
-      backdrop-filter: blur(12px);
+      background: rgba(5, 8, 17, 0.88);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
       border-bottom: 1px solid var(--border);
-      padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 12px;
+      padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
       display: flex;
       flex-direction: column;
       align-items: stretch;
@@ -159,29 +176,37 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 10px;
+      max-width: 620px;
+      width: 100%;
+      margin: 0 auto;
     }
     .brand {
       display: flex;
       align-items: center;
       gap: 10px;
+      min-width: 0;
     }
     .brand img {
-      width: 34px;
-      height: 34px;
-      border-radius: 9px;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      box-shadow: 0 0 18px rgba(14, 165, 233, 0.25);
+      flex-shrink: 0;
     }
     .brand-title {
       font-weight: 800;
       font-size: 15px;
-      letter-spacing: 0.4px;
+      letter-spacing: 0.5px;
+      color: #f8fafc;
     }
     .brand-sub {
       font-size: 11px;
       color: var(--muted);
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
+      margin-top: 1px;
     }
     .dot {
       width: 8px;
@@ -190,94 +215,132 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
       background: var(--green);
       box-shadow: 0 0 8px var(--green);
       display: inline-block;
+      animation: pulseDot 2.2s ease-in-out infinite;
+    }
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.22); opacity: 0.72; }
     }
     .header-actions {
       display: flex;
       align-items: center;
       gap: 6px;
+      flex-shrink: 0;
     }
     .pill {
       font-size: 11px;
       font-weight: 600;
-      padding: 5px 9px;
+      padding: 5px 10px;
       border-radius: 999px;
       background: var(--card);
       border: 1px solid var(--border);
       color: var(--text);
+      white-space: nowrap;
     }
     .btn-install {
-      background: linear-gradient(135deg, #0ea5e9, #10b981);
-      color: #04101c;
+      background: linear-gradient(135deg, #38bdf8, #10b981);
+      color: #03101a;
       font-weight: 800;
       border: none;
-      padding: 6px 11px;
+      padding: 7px 12px;
       border-radius: 999px;
       font-size: 11px;
+      min-height: 32px;
       cursor: pointer;
     }
     main {
       flex: 1;
-      padding: 12px;
-      max-width: 600px;
+      padding: 14px 12px;
+      max-width: 620px;
       width: 100%;
       margin: 0 auto;
     }
-    .tab-pane { display: none; flex-direction: column; gap: 12px; }
-    .tab-pane.active { display: flex; }
+    .tab-pane {
+      display: none;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .tab-pane.active {
+      display: flex;
+      animation: tabIn 160ms ease-out;
+    }
+    @keyframes tabIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
     .card {
-      background: var(--surface);
+      background: linear-gradient(180deg, rgba(22, 35, 59, 0.55), rgba(11, 18, 32, 0.96));
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 13px;
+      border-radius: var(--radius-lg);
+      padding: 14px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+      gap: 11px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
     }
     .card-title {
-      font-size: 13px;
+      font-size: 13.5px;
       font-weight: 700;
-      color: #38bdf8;
+      color: #7dd3fc;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       margin: 0;
     }
+    .card-desc {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+      margin-top: -4px;
+    }
     .chip-row {
       display: flex;
       flex-wrap: wrap;
       gap: 7px;
     }
+    .chip-rail {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .chip-rail::-webkit-scrollbar { display: none; }
+    .chip-rail .chip { flex: 0 0 auto; }
     .chip {
       background: var(--card);
       border: 1px solid var(--border);
       color: var(--text);
       padding: 8px 12px;
-      border-radius: 12px;
+      min-height: 36px;
+      border-radius: 999px;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
       flex: 1 1 auto;
       text-align: center;
+      transition: transform 120ms ease, border-color 140ms ease, background-color 140ms ease;
     }
-    .chip:active { transform: scale(0.97); }
-    .chip.green { border-color: rgba(16, 185, 129, 0.5); color: #34d399; }
-    .chip.amber { border-color: rgba(245, 158, 11, 0.5); color: #fbbf24; }
-    .chip.red { border-color: rgba(239, 68, 68, 0.5); color: #f87171; }
+    .chip:hover { border-color: var(--border-accent); background: var(--card-elevated); }
+    .chip:active { transform: scale(0.96); }
+    .chip.green { border-color: rgba(16, 185, 129, 0.45); color: #34d399; background: rgba(16, 185, 129, 0.08); }
+    .chip.amber { border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; background: rgba(245, 158, 11, 0.08); }
+    .chip.red { border-color: rgba(239, 68, 68, 0.45); color: #f87171; background: rgba(239, 68, 68, 0.08); }
     .chat-box {
       display: flex;
       flex-direction: column;
-      gap: 9px;
-      max-height: 46dvh;
+      gap: 10px;
+      max-height: 50dvh;
+      min-height: 180px;
       overflow-y: auto;
       padding: 4px 2px;
     }
     .bubble {
       padding: 10px 13px;
-      border-radius: 14px;
-      font-size: 13px;
-      line-height: 1.45;
+      border-radius: 15px;
+      font-size: 13.5px;
+      line-height: 1.48;
       word-break: break-word;
       white-space: pre-wrap;
     }
@@ -286,7 +349,8 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
       background: linear-gradient(135deg, #0284c7, #0ea5e9);
       color: #fff;
       border-bottom-right-radius: 4px;
-      max-width: 85%;
+      max-width: 86%;
+      box-shadow: 0 4px 14px rgba(14, 165, 233, 0.25);
     }
     .bubble.ai {
       align-self: flex-start;
@@ -294,35 +358,69 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
       border: 1px solid var(--border);
       color: var(--text);
       border-bottom-left-radius: 4px;
-      max-width: 92%;
+      max-width: 93%;
     }
     .bubble-meta {
-      font-size: 10px;
+      font-size: 10.5px;
       color: var(--muted);
-      margin-top: 4px;
+      margin-top: 5px;
     }
     .input-bar {
       display: flex;
-      gap: 7px;
+      gap: 8px;
       align-items: center;
     }
+    .input-wrap {
+      position: relative;
+      flex: 1 1 auto;
+      display: flex;
+      align-items: center;
+      min-width: 0;
+    }
+    .input-wrap input { padding-right: 36px; }
+    .input-clear {
+      position: absolute;
+      right: 6px;
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      border: none;
+      background: rgba(148, 163, 184, 0.16);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .input-clear:hover { color: var(--text); background: rgba(148, 163, 184, 0.28); }
     input[type="text"], input[type="password"], textarea, select {
-      background: var(--card);
+      background: #080e1c;
       border: 1px solid var(--border);
       color: var(--text);
-      padding: 10px 12px;
-      border-radius: 12px;
-      font-size: 13px;
+      padding: 11px 12px;
+      min-height: 44px;
+      border-radius: var(--radius-md);
+      font-size: 16px;
       width: 100%;
       outline: none;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    input[type="text"]:focus, input[type="password"]:focus, textarea:focus, select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px var(--primary-glow);
     }
     .pin-bar {
+      max-width: 620px;
+      width: 100%;
+      margin: 0 auto;
       display: flex;
       flex-direction: column;
       gap: 6px;
       background: rgba(14, 165, 233, 0.08);
-      border: 1px solid var(--border);
-      border-radius: 12px;
+      border: 1px solid var(--border-accent);
+      border-radius: var(--radius-md);
       padding: 8px 10px;
     }
     .pin-entry {
@@ -359,38 +457,75 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
     .pin-bar.pin-alert {
       border-color: var(--amber);
       background: rgba(245, 158, 11, 0.14);
-      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.35);
+      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.32);
     }
     .pin-saved {
       align-self: flex-start;
       background: transparent;
       border: 0;
       color: #86efac;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 700;
       line-height: 1.3;
-      padding: 6px 2px;
+      padding: 4px 2px;
       cursor: pointer;
       text-align: left;
     }
     .btn {
-      background: var(--primary);
-      color: #04101c;
+      background: linear-gradient(135deg, #38bdf8, #0ea5e9);
+      color: #03101a;
       border: none;
-      padding: 10px 14px;
-      border-radius: 12px;
+      padding: 10px 15px;
+      min-height: 44px;
+      border-radius: var(--radius-md);
       font-weight: 700;
-      font-size: 13px;
+      font-size: 13.5px;
       cursor: pointer;
       white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 110ms ease, opacity 140ms ease;
     }
+    .btn:active { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.58; cursor: wait; }
     .btn.secondary {
-      background: var(--card);
+      background: var(--card-elevated);
       color: var(--text);
       border: 1px solid var(--border);
     }
-    .btn.green { background: var(--green); color: #04101c; }
-    .btn.amber { background: var(--amber); color: #04101c; }
+    .btn.green { background: linear-gradient(135deg, #34d399, #10b981); color: #03140e; }
+    .btn.amber { background: linear-gradient(135deg, #fbbf24, #f59e0b); color: #160f02; }
+    .action-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .btn-ghost-sm {
+      background: rgba(148, 163, 184, 0.12);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      min-height: 28px;
+    }
+    .btn-ghost-sm:hover { border-color: var(--border-accent); color: #fff; }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 11px;
+      background: rgba(8, 14, 28, 0.72);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .check-row input { width: 18px; height: 18px; accent-color: var(--green); flex-shrink: 0; }
     .slice-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -399,58 +534,213 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
     .slice-card {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 9px;
-      font-size: 11px;
+      border-top: 2px solid rgba(56, 189, 248, 0.45);
+      border-radius: var(--radius-md);
+      padding: 10px;
+      font-size: 11.5px;
       display: flex;
       flex-direction: column;
       gap: 4px;
     }
     .mono-out {
-      background: #050811;
+      background: #050914;
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 11px;
+      border-radius: var(--radius-md);
+      padding: 11px;
+      font-family: var(--mono);
+      font-size: 11.5px;
       color: #cbd5e1;
       white-space: pre-wrap;
       word-break: break-word;
-      max-height: 240px;
+      max-height: 260px;
       overflow-y: auto;
     }
+    .result-panel {
+      background: #060b17;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      max-height: 410px;
+      overflow-y: auto;
+    }
+    .result-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .result-meta-group {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.25px;
+      background: rgba(148, 163, 184, 0.14);
+      color: #e2e8f0;
+      border: 1px solid var(--border);
+    }
+    .badge.sky { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
+    .badge.green { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
+    .badge.amber { background: rgba(245, 158, 11, 0.15); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+    .badge.red { background: rgba(239, 68, 68, 0.15); color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+    .result-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .result-item {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .result-item-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .result-title-link {
+      color: #7dd3fc;
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: none;
+      word-break: break-word;
+    }
+    .result-title-link:hover { text-decoration: underline; color: #bae6fd; }
+    .result-domain {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: #64748b;
+      word-break: break-all;
+    }
+    .result-snippet {
+      font-size: 12px;
+      color: #cbd5e1;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .result-kv-row {
+      font-size: 12.5px;
+      color: #e2e8f0;
+      line-height: 1.48;
+      padding: 7px 9px;
+      background: rgba(17, 27, 46, 0.85);
+      border-left: 2px solid var(--primary);
+      border-radius: 6px;
+      word-break: break-word;
+    }
+    .result-kv-row a { color: #7dd3fc; text-decoration: underline; word-break: break-all; }
+    .result-section-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.45px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .result-error {
+      background: rgba(239, 68, 68, 0.1);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      color: #fecaca;
+      font-size: 12.5px;
+    }
+    .result-empty {
+      font-size: 12.5px;
+      color: var(--muted);
+      padding: 6px 2px;
+    }
+    .loading-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 12.5px;
+      color: #7dd3fc;
+      padding: 4px 2px;
+    }
+    .spinner {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      border: 2px solid rgba(56, 189, 248, 0.25);
+      border-top-color: #38bdf8;
+      animation: spin 0.75s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
     nav.bottom-nav {
       position: fixed;
       bottom: 0;
       left: 0;
       right: 0;
       z-index: 40;
-      background: rgba(13, 21, 38, 0.96);
-      backdrop-filter: blur(14px);
+      background: rgba(8, 13, 25, 0.94);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       border-top: 1px solid var(--border);
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+      gap: 4px;
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
     }
     .nav-btn {
+      position: relative;
       background: transparent;
       border: none;
       color: var(--muted);
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 3px;
-      padding: 6px 4px;
+      justify-content: center;
+      gap: 2px;
+      min-height: 46px;
+      padding: 5px 4px;
       font-size: 11px;
       font-weight: 600;
-      border-radius: 10px;
+      border-radius: 12px;
       cursor: pointer;
+      transition: color 140ms ease, background-color 140ms ease;
     }
     .nav-btn.active {
-      color: #38bdf8;
-      background: rgba(14, 165, 233, 0.12);
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.12);
+    }
+    .nav-btn.active::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      width: 28px;
+      height: 2.5px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #38bdf8, #10b981);
     }
     .nav-icon { font-size: 18px; line-height: 1; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
   </style>
 </head>
 <body>
@@ -492,7 +782,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <span>⚡ Tek-Dokunuş Şifreli Modlar</span>
           <span style="font-size:11px;color:var(--muted);" id="ramBadge">RAM --%</span>
         </div>
-        <div class="chip-row">
+        <div class="chip-rail">
           <button type="button" class="chip green" data-cmd="HEPSİ">🚀 HEPSİ</button>
           <button type="button" class="chip amber" data-cmd="BASKIN">🔥 BASKIN</button>
           <button type="button" class="chip" data-cmd="GECE">🌙 GECE</button>
@@ -507,11 +797,11 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <button type="button" class="pill" id="btnVoiceToggle" style="cursor:pointer;">🔊 Ses: Açık</button>
         </div>
         <div class="chat-box" id="chatHistoryBox">
-          <div class="bubble ai">Selam dostum! TEPEGÖZ Mobil Komuta Merkezi hazır. Sesli emir verebilir, Neon/Hydrogen haftalık rapor çıkarabilir, Çoklu Ajan Swarm koşusu başlatabilir veya Agent-Reach ile interneti tarayabilirsin.</div>
+          <div class="bubble ai">Selam dostum! TEPEGÖZ Mobil Komuta Merkezi hazır. Sesli emir verebilir, Neon/Hydrogen haftalık rapor çıkarabilir, Çoklu Ajan Swarm koşusu başlatabilir veya Reach/OSINT sekmesinden web ve canlı OSINT taraması yapabilirsin.</div>
         </div>
         <div class="input-bar">
-          <button type="button" class="btn secondary" id="btnMic" title="Sesli Konuş">🎤</button>
-          <input type="text" id="chatInput" placeholder="Emir veya soru yaz..." />
+          <button type="button" class="btn secondary" id="btnMic" title="Sesli Konuş" aria-label="Sesli Konuş">🎤</button>
+          <input type="text" id="chatInput" placeholder="Emir veya soru yaz..." enterkeyhint="send" />
           <button type="button" class="btn" id="btnSendChat">Gönder</button>
         </div>
         <div id="micStatus" style="display:none;margin-top:8px;font-size:13px;line-height:1.35;color:#fde68a;"></div>
@@ -525,19 +815,19 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <span>🧠 Gemini 4 Neon / Hydrogen İş Emri</span>
           <span class="pill">HIGH + 4x Slice</span>
         </div>
-        <div style="font-size:12px;color:var(--muted);">
+        <div class="card-desc">
           Neon planlar (<code style="color:#38bdf8;">HIGH</code>), 4 izole Hydrogen işçisi (<code style="color:#10b981;">LOW/MEDIUM</code>) birbirinin dosyasına dokunmadan paralel çalışır. Her sayı girdi dosyasına izlenir.
         </div>
-        <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
+        <label class="check-row">
           <input type="checkbox" id="chkOneDoorOut" />
           <span><strong>Tek Çıkış Kapısı (One Door Out):</strong> İnsan onayı ver (YES)</span>
         </label>
-        <div class="chip-row">
-          <button type="button" class="btn green" id="btnRunWeeklyReport" style="flex:1;">📊 Haftalık Raporu Çalıştır</button>
-          <button type="button" class="btn secondary" id="btnCheckReadiness">✅ 4'lü Hazırlık Testi</button>
+        <div class="action-grid-2">
+          <button type="button" class="btn green" id="btnRunWeeklyReport">📊 Haftalık Rapor</button>
+          <button type="button" class="btn secondary" id="btnCheckReadiness">✅ 4'lü Hazırlık</button>
         </div>
         <div class="slice-grid" id="neonSlicesBox"></div>
-        <div class="mono-out" id="neonReportOut">Henüz çalıştırılmadı. "Haftalık Raporu Çalıştır" butonuna dokun.</div>
+        <div class="mono-out" id="neonReportOut">Henüz çalıştırılmadı. "Haftalık Rapor" butonuna dokun.</div>
       </div>
 
       <div class="card" id="swarmMobileCard">
@@ -545,12 +835,12 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <span>🐝 Çoklu Ajan Swarm Orkestratörü</span>
           <span class="pill" id="swarmStatusPill">Hazır</span>
         </div>
-        <div style="font-size:12px;color:var(--muted);">
+        <div class="card-desc">
           Salt-okunur paralel Swarm denetimi başlat, son koşuyu tekrar oynat (<code style="color:#38bdf8;">swarm_replay</code>) ve son koşu geçmişini izle.
         </div>
         <div class="chip-row">
           <button type="button" class="btn green" id="btnSwarmRun" style="flex:1;">⚡ Hızlı Swarm Koşusu</button>
-          <button type="button" class="btn secondary" id="btnSwarmReplay">🔁 Son Koşuyu Tekrarla</button>
+          <button type="button" class="btn secondary" id="btnSwarmReplay">🔁 Tekrarla</button>
           <button type="button" class="btn secondary" id="btnSwarmRefresh">🔄 Yenile</button>
         </div>
         <div class="mono-out" id="swarmSummaryOut">Swarm telemetrisi yükleniyor...</div>
@@ -562,8 +852,11 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
     <section class="tab-pane" id="pane-reach">
       <div class="card">
         <div class="card-title">
-          <span>👁️ Agent-Reach Çoklu Platform Okuma</span>
-          <span class="pill">Salt-Okunur</span>
+          <span>👁️ Agent-Reach Web &amp; Platform Okuma</span>
+          <span class="badge sky">Salt-Okunur</span>
+        </div>
+        <div class="card-desc">
+          GitHub, V2EX veya herkese açık URL'leri okur; düz metinde semantic web araması yapar.
         </div>
         <div class="chip-row">
           <button type="button" class="chip" data-reach-url="https://github.com/Panniantong/Agent-Reach">GitHub: Agent-Reach</button>
@@ -571,15 +864,24 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <button type="button" class="chip amber" data-reach-url="http://0177.0.0.1/admin">SSRF Testi (Octal)</button>
         </div>
         <div class="input-bar">
-          <input type="text" id="reachTargetInput" placeholder="https://github.com/... veya arama sorgusu" value="https://github.com/Panniantong/Agent-Reach" enterkeyhint="search" />
-          <button type="button" class="btn" id="btnRunReach">Oku</button>
+          <div class="input-wrap">
+            <input type="text" id="reachTargetInput" placeholder="https://github.com/... veya arama sorgusu" value="https://github.com/Panniantong/Agent-Reach" enterkeyhint="search" />
+            <button type="button" class="input-clear" id="btnClearReach" aria-label="Temizle" title="Temizle">✕</button>
+          </div>
+          <button type="button" class="btn" id="btnRunReach">Oku / Ara</button>
         </div>
-        <div class="mono-out" id="reachResultOut">URL veya konu girip "Oku" butonuna dokun.</div>
+        <div class="result-panel" id="reachResultOut">
+          <div class="result-empty">Bir URL veya arama konusu girip "Oku / Ara" butonuna dokun.</div>
+        </div>
       </div>
 
       <div class="card">
         <div class="card-title">
-          <span>🕵️ Canlı OSINT Sorgu &amp; Araç Kataloğu (2066 Araç)</span>
+          <span>🕵️ Canlı OSINT &amp; 2066 Araç Kataloğu</span>
+          <span class="badge green">DNS · RDAP · CVE</span>
+        </div>
+        <div class="card-desc">
+          <strong>Canlı Sorgula</strong> hedef için gerçek DNS/RDAP/crt.sh/NVD/profil tarar; <strong>Araç Kataloğu</strong> 2066 araçlık bilgi tabanında arama yapar.
         </div>
         <div class="chip-row">
           <button type="button" class="chip" data-osint-live="1.1.1.1">IP: 1.1.1.1</button>
@@ -587,12 +889,17 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <button type="button" class="chip" data-osint-live="@torvalds">@torvalds</button>
           <button type="button" class="chip amber" data-osint-live="CVE-2024-3094">CVE-2024-3094</button>
         </div>
-        <div class="input-bar">
+        <div class="input-wrap">
           <input type="text" id="osintQueryInput" placeholder="Domain, IP, e-posta, @kullanıcı, CVE veya konu..." value="Agent-Reach" enterkeyhint="search" />
-          <button type="button" class="btn" id="btnRunOsintLive">Canlı Sorgula</button>
-          <button type="button" class="btn secondary" id="btnRunOsint">Araç Ara</button>
+          <button type="button" class="input-clear" id="btnClearOsint" aria-label="Temizle" title="Temizle">✕</button>
         </div>
-        <div class="mono-out" id="osintResultOut">Domain, IP, e-posta, @kullanıcı veya CVE girip "Canlı Sorgula"ya dokun.</div>
+        <div class="action-grid-2">
+          <button type="button" class="btn" id="btnRunOsintLive">⚡ Canlı Sorgula</button>
+          <button type="button" class="btn secondary" id="btnRunOsint">🧰 Araç Kataloğu</button>
+        </div>
+        <div class="result-panel" id="osintResultOut">
+          <div class="result-empty">Hedef girip "Canlı Sorgula"ya veya konu girip "Araç Kataloğu"na dokun.</div>
+        </div>
       </div>
     </section>
 
@@ -603,6 +910,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <span>📱 Telefon ↔ PC Eş Güdüm Köprüsü</span>
           <span class="pill" id="bridgeStatusPill">Dinleniyor</span>
         </div>
+        <div class="card-desc">Telefon kimliği ve uzaktan PC kontrolleri:</div>
         <div class="input-bar">
           <input type="text" id="deviceNameInput" placeholder="Telefon Adı" value="Telefonum" />
         </div>
@@ -611,7 +919,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <button type="button" class="chip amber" id="btnTestSiren">🔔 Siren Testi</button>
           <button type="button" class="chip" id="btnSyncLock">🔒 PC Kilitle</button>
         </div>
-        <div style="font-size:12px;color:var(--muted);">Ortak Pano (Telefon ↔ PC):</div>
+        <div class="result-section-label">Ortak Pano (Telefon ↔ PC)</div>
         <div class="input-bar">
           <input type="text" id="sharedClipInput" placeholder="PC panosuna ve notlara gönderilecek metin..." />
           <button type="button" class="btn" id="btnPushClip">📋 Gönder</button>
@@ -962,7 +1270,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           for (const t of data.executedTools) {
             if (
               t &&
-              ["agent_reach_read", "agent_reach_search", "osint_search"].includes(t.tool) &&
+              ["agent_reach_read", "agent_reach_search", "osint_search", "osint_lookup"].includes(t.tool) &&
               t.result &&
               t.result.message
             ) {
@@ -1263,7 +1571,137 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
       const btnSwarmRefreshEl = document.getElementById("btnSwarmRefresh");
       if (btnSwarmRefreshEl) btnSwarmRefreshEl.addEventListener("click", loadSwarmHistory);
 
-      // Sekme 3: Agent-Reach & OSINT
+      // Sekme 3: Agent-Reach & OSINT (XSS-güvenli DOM kartları)
+      function safeHttpHref(raw) {
+        const str = String(raw || "").trim();
+        if (!/^https?:\\/\\//i.test(str)) return null;
+        try {
+          const u = new URL(str);
+          if (u.protocol === "http:" || u.protocol === "https:") return u.href;
+        } catch {}
+        return null;
+      }
+
+      function createBadge(text, tone) {
+        const sp = document.createElement("span");
+        sp.className = "badge" + (tone ? " " + tone : "");
+        sp.textContent = String(text || "");
+        return sp;
+      }
+
+      function renderLoading(container, label) {
+        if (!container) return;
+        container.textContent = "";
+        const row = document.createElement("div");
+        row.className = "loading-row";
+        const spin = document.createElement("span");
+        spin.className = "spinner";
+        const txt = document.createElement("span");
+        txt.textContent = String(label || "Yükleniyor...");
+        row.appendChild(spin);
+        row.appendChild(txt);
+        container.appendChild(row);
+      }
+
+      function renderErrorCard(container, title, message, hint) {
+        if (!container) return;
+        container.textContent = "";
+        const box = document.createElement("div");
+        box.className = "result-error";
+        const head = document.createElement("strong");
+        head.textContent = String(title || "Hata");
+        const msg = document.createElement("div");
+        msg.textContent = String(message || "İşlem başarısız.");
+        box.appendChild(head);
+        box.appendChild(msg);
+        if (hint) {
+          const h = document.createElement("div");
+          h.style.opacity = "0.85";
+          h.style.fontSize = "11.5px";
+          h.textContent = "İpucu: " + String(hint);
+          box.appendChild(h);
+        }
+        container.appendChild(box);
+      }
+
+      function appendCopyButton(parent, getTextFn) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-ghost-sm";
+        btn.textContent = "📋 Kopyala";
+        btn.addEventListener("click", async () => {
+          try {
+            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+              btn.textContent = "Kopyalama kapalı";
+              return;
+            }
+            await navigator.clipboard.writeText(String(getTextFn() || ""));
+            btn.textContent = "✓ Kopyalandı";
+            setTimeout(() => { btn.textContent = "📋 Kopyala"; }, 1400);
+          } catch {
+            btn.textContent = "Kopyalanamadı";
+          }
+        });
+        parent.appendChild(btn);
+      }
+
+      function appendTextWithLinks(container, text) {
+        const str = String(text || "");
+        const urlRe = /(https?:\\/\\/[^\\s]+)/g;
+        let lastIdx = 0;
+        let m;
+        while ((m = urlRe.exec(str)) !== null) {
+          if (m.index > lastIdx) {
+            container.appendChild(document.createTextNode(str.slice(lastIdx, m.index)));
+          }
+          const href = safeHttpHref(m[1]);
+          if (href) {
+            const a = document.createElement("a");
+            a.href = href;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = m[1];
+            container.appendChild(a);
+          } else {
+            container.appendChild(document.createTextNode(m[1]));
+          }
+          lastIdx = m.index + m[1].length;
+        }
+        if (lastIdx < str.length) {
+          container.appendChild(document.createTextNode(str.slice(lastIdx)));
+        }
+      }
+
+      function createToolLinkCard(indexLabel, name, url, badgeText, subText) {
+        const card = document.createElement("div");
+        card.className = "result-item";
+        const head = document.createElement("div");
+        head.className = "result-item-head";
+        const safeUrl = safeHttpHref(url);
+        if (safeUrl) {
+          const a = document.createElement("a");
+          a.className = "result-title-link";
+          a.href = safeUrl;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = (indexLabel ? indexLabel + ". " : "") + String(name || safeUrl) + " ↗";
+          head.appendChild(a);
+        } else {
+          const span = document.createElement("strong");
+          span.textContent = (indexLabel ? indexLabel + ". " : "") + String(name || "-");
+          head.appendChild(span);
+        }
+        if (badgeText) head.appendChild(createBadge(badgeText, "sky"));
+        card.appendChild(head);
+        if (subText) {
+          const sub = document.createElement("div");
+          sub.className = "result-domain";
+          sub.textContent = String(subText);
+          card.appendChild(sub);
+        }
+        return card;
+      }
+
       function formatReachError(status, data) {
         if (data && data.error && typeof data.error === "object") {
           const code = data.error.code ? "[" + data.error.code + "] " : "";
@@ -1294,20 +1732,79 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
         return header + "\\n\\n" + lines.join("\\n\\n");
       }
 
+      function renderReachResult(outEl, data) {
+        if (!outEl) return;
+        outEl.textContent = "";
+        const items = Array.isArray(data && data.items) ? data.items : [];
+        const header = document.createElement("div");
+        header.className = "result-header";
+        const meta = document.createElement("div");
+        meta.className = "result-meta-group";
+        meta.appendChild(createBadge(String((data && data.channel) || "-") + "/" + String((data && data.backend) || "-"), "sky"));
+        meta.appendChild(createBadge(String((data && data.meta && data.meta.elapsed_ms) ?? 0) + " ms", "green"));
+        meta.appendChild(createBadge(items.length + " sonuç", ""));
+        header.appendChild(meta);
+        appendCopyButton(header, () => formatReachOutput(data));
+        outEl.appendChild(header);
+
+        if (items.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "result-empty";
+          empty.textContent = "Sonuç bulunamadı.";
+          outEl.appendChild(empty);
+          return;
+        }
+        const list = document.createElement("div");
+        list.className = "result-list";
+        items.forEach((it, idx) => {
+          const itemCard = document.createElement("div");
+          itemCard.className = "result-item";
+          const title = it.title ? String(it.title) : (it.url ? String(it.url) : "Kayıt " + (idx + 1));
+          const safeUrl = safeHttpHref(it.url);
+          if (safeUrl) {
+            const a = document.createElement("a");
+            a.className = "result-title-link";
+            a.href = safeUrl;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = (idx + 1) + ". " + title + " ↗";
+            itemCard.appendChild(a);
+            const dom = document.createElement("div");
+            dom.className = "result-domain";
+            dom.textContent = safeUrl;
+            itemCard.appendChild(dom);
+          } else {
+            const strong = document.createElement("strong");
+            strong.style.fontSize = "13px";
+            strong.textContent = (idx + 1) + ". " + title;
+            itemCard.appendChild(strong);
+          }
+          const snippet = String(it.text || "").replace(/\\s+/g, " ").trim().slice(0, 280);
+          if (snippet) {
+            const p = document.createElement("div");
+            p.className = "result-snippet";
+            p.textContent = snippet;
+            itemCard.appendChild(p);
+          }
+          list.appendChild(itemCard);
+        });
+        outEl.appendChild(list);
+      }
+
       async function runReachTarget(rawTarget) {
         const inputEl = document.getElementById("reachTargetInput");
         const outEl = document.getElementById("reachResultOut");
         const btnEl = document.getElementById("btnRunReach");
         const target = String(rawTarget || "").trim();
         if (!target) {
-          if (outEl) outEl.textContent = "Lütfen bir URL veya arama sorgusu gir.";
+          renderErrorCard(outEl, "Girdi Gerekli", "Lütfen bir URL veya arama sorgusu gir.", "");
           return;
         }
         if (inputEl) inputEl.value = target;
         const isUrl =
           /^https?:\\/\\//i.test(target) ||
           /^(?:www\\.)?(?:github\\.com|v2ex\\.com)\\//i.test(target);
-        if (outEl) outEl.textContent = isUrl ? "Agent-Reach okuyor..." : "Agent-Reach arıyor...";
+        renderLoading(outEl, isUrl ? "Agent-Reach sayfa okuyor..." : "Agent-Reach web araması yapıyor...");
         if (btnEl) btnEl.disabled = true;
         try {
           const { ok, status, data } = await apiFetch("/api/reach", {
@@ -1320,14 +1817,23 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           });
           if (status === 401 || (data && data.requiresPin)) {
             showConn(false, status, data);
-            if (outEl) outEl.textContent = "PIN gerekli. Üstteki Bilgisayardaki TELEFON PIN kutusuna yazıp Kaydet'e bas.";
+            renderErrorCard(outEl, "PIN Gerekli (401)", "Üstteki Bilgisayardaki TELEFON PIN kutusuna yazıp Kaydet'e bas.", "");
             return;
           }
           if (!ok || (data && data.ok === false)) {
-            if (outEl) outEl.textContent = formatReachError(status, data);
+            if (data && data.error && typeof data.error === "object") {
+              renderErrorCard(
+                outEl,
+                "Agent-Reach Erişemedi" + (data.error.code ? " [" + data.error.code + "]" : ""),
+                data.error.message || "İstek başarısız.",
+                data.error.hint || ""
+              );
+            } else {
+              renderErrorCard(outEl, "Agent-Reach Hatası (" + (status || "ERR") + ")", formatReachOutput(data), "");
+            }
             return;
           }
-          if (outEl) outEl.textContent = formatReachOutput(data);
+          renderReachResult(outEl, data);
         } finally {
           if (btnEl) btnEl.disabled = false;
         }
@@ -1338,6 +1844,16 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
         btnRunReachEl.addEventListener("click", () => {
           const inputEl = document.getElementById("reachTargetInput");
           runReachTarget(inputEl ? inputEl.value : "");
+        });
+      }
+      const btnClearReachEl = document.getElementById("btnClearReach");
+      if (btnClearReachEl) {
+        btnClearReachEl.addEventListener("click", () => {
+          const inputEl = document.getElementById("reachTargetInput");
+          if (inputEl) {
+            inputEl.value = "";
+            inputEl.focus();
+          }
         });
       }
       const reachInputEl = document.getElementById("reachTargetInput");
@@ -1393,6 +1909,149 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
         return sections.join("\\n\\n");
       }
 
+      function renderLiveOsintResult(outEl, data) {
+        if (!outEl) return;
+        outEl.textContent = "";
+        const header = document.createElement("div");
+        header.className = "result-header";
+        const meta = document.createElement("div");
+        meta.className = "result-meta-group";
+        meta.appendChild(createBadge(String((data && data.type) || "-").toUpperCase(), "green"));
+        meta.appendChild(createBadge(String((data && data.target) || "-"), "sky"));
+        meta.appendChild(createBadge(String((data && data.elapsedMs) ?? 0) + " ms", ""));
+        if (data && data.cached) meta.appendChild(createBadge("Önbellek", "amber"));
+        header.appendChild(meta);
+        appendCopyButton(header, () => formatLiveOsintOutput(data));
+        outEl.appendChild(header);
+
+        const summaryLines = Array.isArray(data && data.summaryLines) ? data.summaryLines : [];
+        if (summaryLines.length > 0) {
+          const list = document.createElement("div");
+          list.className = "result-list";
+          summaryLines.forEach((ln) => {
+            const row = document.createElement("div");
+            row.className = "result-kv-row";
+            appendTextWithLinks(row, ln);
+            list.appendChild(row);
+          });
+          outEl.appendChild(list);
+        } else {
+          const empty = document.createElement("div");
+          empty.className = "result-empty";
+          empty.textContent = "Canlı özet satırı dönmedi.";
+          outEl.appendChild(empty);
+        }
+
+        const catalogTools = Array.isArray(data && data.catalogTools) ? data.catalogTools : [];
+        if (catalogTools.length > 0) {
+          const lbl = document.createElement("div");
+          lbl.className = "result-section-label";
+          lbl.textContent = "İlgili Katalog Araçları (" + (data.catalogTotalMatched || catalogTools.length) + ")";
+          outEl.appendChild(lbl);
+          const toolList = document.createElement("div");
+          toolList.className = "result-list";
+          catalogTools.forEach((t, i) => {
+            toolList.appendChild(createToolLinkCard(i + 1, t.name, t.url, t.legendTag || t.category || "", t.url));
+          });
+          outEl.appendChild(toolList);
+        }
+      }
+
+      function renderOsintCatalogResult(outEl, q, data) {
+        if (!outEl) return;
+        outEl.textContent = "";
+        if (!q) {
+          const totalAll = (data.meta && data.meta.totalToolsAll) || (data.meta && data.meta.totalTools) || 0;
+          const cats = Array.isArray(data.categories) ? data.categories : [];
+          const header = document.createElement("div");
+          header.className = "result-header";
+          const meta = document.createElement("div");
+          meta.className = "result-meta-group";
+          meta.appendChild(createBadge(totalAll + " Araç", "sky"));
+          meta.appendChild(createBadge(cats.length + " Kategori", "green"));
+          header.appendChild(meta);
+          outEl.appendChild(header);
+
+          const grid = document.createElement("div");
+          grid.className = "slice-grid";
+          cats.slice(0, 12).forEach((c) => {
+            const card = document.createElement("div");
+            card.className = "slice-card";
+            const st = document.createElement("strong");
+            st.textContent = String(c.trName || c.name || "-");
+            const cnt = document.createElement("span");
+            cnt.style.color = "var(--muted)";
+            cnt.textContent = String(c.liveCount ?? c.count ?? 0) + " aktif araç";
+            card.appendChild(st);
+            card.appendChild(cnt);
+            grid.appendChild(card);
+          });
+          outEl.appendChild(grid);
+          return;
+        }
+
+        const tools = Array.isArray(data.tools) ? data.tools : [];
+        const observables = Array.isArray(data.observables) ? data.observables : [];
+        const header = document.createElement("div");
+        header.className = "result-header";
+        const meta = document.createElement("div");
+        meta.className = "result-meta-group";
+        meta.appendChild(createBadge((data.totalMatched || 0) + " eşleşme", "sky"));
+        if (observables.length > 0) meta.appendChild(createBadge(observables.length + " gösterge", "green"));
+        header.appendChild(meta);
+        appendCopyButton(header, () =>
+          tools.map((t, i) => (i + 1) + ". " + t.name + " -> " + t.url).join("\\n")
+        );
+        outEl.appendChild(header);
+
+        if (observables.length > 0) {
+          const obsLabel = document.createElement("div");
+          obsLabel.className = "result-section-label";
+          obsLabel.textContent = "Tespit Edilen Göstergeler";
+          outEl.appendChild(obsLabel);
+          observables.forEach((obs) => {
+            const card = document.createElement("div");
+            card.className = "result-item";
+            const head = document.createElement("strong");
+            head.style.fontSize = "12.5px";
+            head.textContent = "🔎 " + String(obs.label || obs.type) + ": " + String(obs.value || "");
+            card.appendChild(head);
+            const linksRow = document.createElement("div");
+            linksRow.className = "chip-row";
+            (Array.isArray(obs.tools) ? obs.tools : []).slice(0, 4).forEach((t) => {
+              const safeUrl = safeHttpHref(t.url);
+              if (safeUrl) {
+                const a = document.createElement("a");
+                a.className = "badge sky";
+                a.style.textDecoration = "none";
+                a.href = safeUrl;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                a.textContent = String(t.name) + " ↗";
+                linksRow.appendChild(a);
+              }
+            });
+            card.appendChild(linksRow);
+            outEl.appendChild(card);
+          });
+        }
+
+        if (tools.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "result-empty";
+          empty.textContent = "Eşleşen araç bulunamadı.";
+          outEl.appendChild(empty);
+          return;
+        }
+        const toolList = document.createElement("div");
+        toolList.className = "result-list";
+        tools.forEach((t, i) => {
+          const badgeTxt = t.category ? (t.legendTag ? t.category + " " + t.legendTag : t.category) : (t.legendTag || "");
+          toolList.appendChild(createToolLinkCard(i + 1, t.name, t.url, badgeTxt, t.url));
+        });
+        outEl.appendChild(toolList);
+      }
+
       async function runOsintLiveLookup(rawTarget) {
         const inputEl = document.getElementById("osintQueryInput");
         const outEl = document.getElementById("osintResultOut");
@@ -1400,11 +2059,11 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
         const btnCatEl = document.getElementById("btnRunOsint");
         const q = String(rawTarget || "").trim();
         if (!q) {
-          if (outEl) outEl.textContent = "Lütfen bir domain, IP, e-posta, @kullanıcı, CVE veya arama sorgusu gir.";
+          renderErrorCard(outEl, "Hedef Gerekli", "Lütfen bir domain, IP, e-posta, @kullanıcı, CVE veya arama sorgusu gir.", "");
           return;
         }
         if (inputEl) inputEl.value = q;
-        if (outEl) outEl.textContent = "Canlı OSINT sorgulanıyor...";
+        renderLoading(outEl, "Canlı OSINT sorgusu çalışıyor (DNS / RDAP / API)...");
         if (btnLiveEl) btnLiveEl.disabled = true;
         if (btnCatEl) btnCatEl.disabled = true;
         try {
@@ -1414,7 +2073,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           });
           if (status === 401 || (data && data.requiresPin)) {
             showConn(false, status, data);
-            if (outEl) outEl.textContent = "PIN gerekli. Üstteki Bilgisayardaki TELEFON PIN kutusuna yazıp Kaydet'e bas.";
+            renderErrorCard(outEl, "PIN Gerekli (401)", "Üstteki Bilgisayardaki TELEFON PIN kutusuna yazıp Kaydet'e bas.", "");
             return;
           }
           if (!ok || (data && data.ok === false)) {
@@ -1422,10 +2081,11 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
               (data && data.error && typeof data.error === "object" ? data.error.message : data && data.error) ||
               (data && data.message) ||
               "Canlı OSINT sorgusu başarısız.";
-            if (outEl) outEl.textContent = "Canlı OSINT hatası (" + (status || "ERR") + "): " + String(errMsg);
+            const errHint = data && data.error && typeof data.error === "object" ? data.error.hint : "";
+            renderErrorCard(outEl, "Canlı OSINT Hatası (" + (status || "ERR") + ")", String(errMsg), errHint);
             return;
           }
-          if (outEl) outEl.textContent = formatLiveOsintOutput(data);
+          renderLiveOsintResult(outEl, data);
         } finally {
           if (btnLiveEl) btnLiveEl.disabled = false;
           if (btnCatEl) btnCatEl.disabled = false;
@@ -1439,53 +2099,25 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
         if (looksLikeLiveOsintTarget(q)) {
           return runOsintLiveLookup(q);
         }
-        if (outEl) outEl.textContent = "OSINT taranıyor...";
+        renderLoading(outEl, "2066 OSINT aracı taranıyor...");
         if (btnEl) btnEl.disabled = true;
         try {
           const { ok, status, data } = await apiFetch("/api/osint?q=" + encodeURIComponent(q) + "&limit=8");
           if (status === 401 || (data && data.requiresPin)) {
             showConn(false, status, data);
-            if (outEl) outEl.textContent = "PIN gerekli. Üstteki Bilgisayardaki TELEFON PIN kutusuna yazıp Kaydet'e bas.";
+            renderErrorCard(outEl, "PIN Gerekli (401)", "Üstteki Bilgisayardaki TELEFON PIN kutusuna yazıp Kaydet'e bas.", "");
             return;
           }
           if (!ok || (data && data.ok === false)) {
-            if (outEl) {
-              outEl.textContent =
-                "OSINT hatası (" + (status || "ERR") + "): " + String((data && (data.error || data.message)) || "İstek başarısız.");
-            }
+            renderErrorCard(
+              outEl,
+              "OSINT Hatası (" + (status || "ERR") + ")",
+              String((data && (data.error || data.message)) || "İstek başarısız."),
+              ""
+            );
             return;
           }
-          if (!q) {
-            const totalAll = (data.meta && data.meta.totalToolsAll) || (data.meta && data.meta.totalTools) || 0;
-            const cats = Array.isArray(data.categories) ? data.categories : [];
-            const catLines = cats.slice(0, 12).map((c, i) => (i + 1) + ". " + (c.trName || c.name) + " (" + (c.liveCount ?? c.count ?? 0) + ")");
-            if (outEl) {
-              outEl.textContent =
-                "OSINT Bilgi Tabanı (" + totalAll + " araç, " + cats.length + " kategori):\\n" +
-                (catLines.join("\\n") || "Kategori bulunamadı.");
-            }
-            return;
-          }
-          const sections = [];
-          const observables = Array.isArray(data.observables) ? data.observables : [];
-          if (observables.length > 0) {
-            const obsLines = observables.map((obs) => {
-              const obsLinks = (Array.isArray(obs.tools) ? obs.tools : [])
-                .slice(0, 4)
-                .map((t) => "  • " + t.name + " -> " + t.url)
-                .join("\\n");
-              return "🔎 " + String(obs.label || obs.type) + ": " + String(obs.value || "") + (obsLinks ? "\\n" + obsLinks : "");
-            });
-            sections.push("Tespit Edilen Göstergeler:\\n" + obsLines.join("\\n"));
-          }
-          const tools = Array.isArray(data.tools) ? data.tools : [];
-          const lines = tools.map((t, i) => {
-            const tag = t.legendTag ? " " + t.legendTag : "";
-            const cat = t.category ? " [" + t.category + "]" : "";
-            return (i + 1) + ". " + t.name + tag + cat + " -> " + t.url;
-          });
-          sections.push("Eşleşen OSINT Araçları (" + (data.totalMatched || 0) + "):\\n" + (lines.join("\\n") || "Sonuç yok."));
-          if (outEl) outEl.textContent = sections.join("\\n\\n");
+          renderOsintCatalogResult(outEl, q, data);
         } finally {
           if (btnEl) btnEl.disabled = false;
         }
@@ -1503,6 +2135,16 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
         btnRunOsintEl.addEventListener("click", () => {
           const inputEl = document.getElementById("osintQueryInput");
           runOsintSearch(inputEl ? inputEl.value : "");
+        });
+      }
+      const btnClearOsintEl = document.getElementById("btnClearOsint");
+      if (btnClearOsintEl) {
+        btnClearOsintEl.addEventListener("click", () => {
+          const inputEl = document.getElementById("osintQueryInput");
+          if (inputEl) {
+            inputEl.value = "";
+            inputEl.focus();
+          }
         });
       }
       const osintInputEl = document.getElementById("osintQueryInput");
