@@ -355,8 +355,9 @@ Kullanılabilir Araçlar ("tool"):
 18. "cool_down" — Bilgisayar ısınıp donduğunda WSL2 sanal makinesini kapatır, Windows güç planını Dengeli yapar ve fiziksel RAM boşaltır.
 19. "run_weekly_report" - Gemini 4 Neon/Hydrogen haftalık izlenebilir raporunu üretir
 20. "osint_search" — args: { "query": "alan adı / IP / AML / shodan", "limit": 6 } — OSINT Framework & Arsenal bilgi tabanında araç arar
-21. "agent_reach_read" — args: { "target": "https://..." } (Herkese açık URL / GitHub / V2EX okuma)
-22. "agent_reach_search" — args: { "query": "Arama sorgusu", "limit": 5 } (Web semantik arama)`;
+21. "osint_lookup" — args: { "target": "domain.com | 1.1.1.1 | user@domain.com | CVE-... | @kullanici | sorgu" } — Canlı salt-okunur OSINT sorgusu (DNS, RDAP/WHOIS, crt.sh, NVD, açık profil API'leri, web araması) yapar
+22. "agent_reach_read" — args: { "target": "https://..." } (Herkese açık URL / GitHub / V2EX okuma)
+23. "agent_reach_search" — args: { "query": "Arama sorgusu", "limit": 5 } (Web semantik arama)`;
   }
 
   function extractJsonObject(text) {
