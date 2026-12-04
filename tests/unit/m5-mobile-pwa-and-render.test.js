@@ -136,6 +136,12 @@ describe("M5: Mobile PWA Integrity, Swarm UI & Render Healthcheck", () => {
     assert.match(scripts, /btnSwarmRunEl\.addEventListener\("click"/);
     assert.match(scripts, /btnSwarmReplayEl\.addEventListener\("click"/);
     assert.match(scripts, /btnSwarmRefreshEl\.addEventListener\("click"/);
+
+    // Verify Mobile Reach & OSINT handlers (Enter key + 401 PIN handling)
+    assert.match(scripts, /reachInputEl\.addEventListener\("keydown"/);
+    assert.match(scripts, /osintInputEl\.addEventListener\("keydown"/);
+    assert.match(scripts, /runReachTarget[\s\S]*showConn\(false,\s*status,\s*data\)/);
+    assert.match(scripts, /runOsintSearch[\s\S]*showConn\(false,\s*status,\s*data\)/);
   });
 
   it("configures render.yaml with healthCheckPath: /api/status and safe cloud env defaults", () => {
@@ -201,6 +207,43 @@ describe("M5: Mobile PWA Integrity, Swarm UI & Render Healthcheck", () => {
       const cleanRes = automation.cleanTempFiles();
       assert.equal(cleanRes.ok, true);
       assert.equal(cleanRes.skipped, true);
+
+      // Verify /api/osint overview, search, observable detection, /api/reach SSRF block, and osint_search action
+      const osintOverview = await httpReq(port, "GET", "/api/osint");
+      assert.equal(osintOverview.status, 200);
+      assert.equal(osintOverview.json.ok, true);
+      assert.ok(Array.isArray(osintOverview.json.categories) && osintOverview.json.categories.length >= 30);
+      assert.ok(osintOverview.json.meta.totalToolsAll >= 1500);
+
+      const osintSearch = await httpReq(port, "GET", "/api/osint?q=Agent-Reach&limit=6");
+      assert.equal(osintSearch.status, 200);
+      assert.equal(osintSearch.json.ok, true);
+      assert.ok(osintSearch.json.totalMatched > 0);
+      assert.ok(Array.isArray(osintSearch.json.tools) && osintSearch.json.tools.length > 0);
+
+      const osintIp = await httpReq(port, "GET", "/api/osint?q=1.1.1.1&limit=4");
+      assert.equal(osintIp.status, 200);
+      assert.equal(osintIp.json.ok, true);
+      assert.ok(Array.isArray(osintIp.json.observables) && osintIp.json.observables.some((o) => o.type === "ip"));
+
+      const reachSsrf = await httpReq(port, "POST", "/api/reach", {
+        channel: "auto",
+        action: "read",
+        target: "http://0177.0.0.1/admin",
+      });
+      assert.equal(reachSsrf.status, 400);
+      assert.equal(reachSsrf.json.ok, false);
+      assert.equal(reachSsrf.json.error.code, "BAD_INPUT");
+
+      const runOsint = await httpReq(port, "POST", "/api/run", { action: "osint_search", query: "aml" });
+      assert.equal(runOsint.status, 200);
+      assert.equal(runOsint.json.ok, true);
+      assert.ok(runOsint.json.data && runOsint.json.data.totalMatched > 0);
+
+      const cmdOsint = await httpReq(port, "POST", "/api/command", { command: "aml osint araçları" });
+      assert.equal(cmdOsint.status, 200);
+      assert.equal(cmdOsint.json.ok, true);
+      assert.ok(cmdOsint.json.data && cmdOsint.json.data.totalMatched > 0);
     } finally {
       await app.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });

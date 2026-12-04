@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const agentReachKb = require("../ai/agent-reach-kb");
+const osintKb = require("../ai/osint-kb");
 const neonOrchestrator = require("../ai/neon-orchestrator");
 const { DEFAULT_GROK_MODEL, DEFAULT_GEMINI_MODEL, MODEL_NAME_RE } = require("../ai/brain");
 const mobilePwa = require("./mobile-pwa");
@@ -44,6 +45,7 @@ const VALID_RUN_ACTIONS = new Set([
   "status_voice_report",
   "agent_reach_read",
   "agent_reach_search",
+  "osint_search",
   "run_weekly_report",
   "ops_run_command",
   "ops_check_url",
@@ -77,6 +79,7 @@ const CHAT_ALLOWED_TOOLS = new Set([
   "status_voice_report",
   "agent_reach_read",
   "agent_reach_search",
+  "osint_search",
   "run_weekly_report",
   "goliath_11d_status",
   ...CHAT_CONFIRMATION_REQUIRED_TOOLS,
@@ -452,6 +455,24 @@ function createRouter(deps) {
             };
         const envelope = await agentReachKb.runReachAction(channel, action, params);
         sendJson(res, envelope.ok ? 200 : 400, envelope);
+      },
+    },
+    "/api/osint": {
+      GET: async (_req, res, reqUrl) => {
+        const q = String(reqUrl.searchParams.get("q") || reqUrl.searchParams.get("query") || "").trim();
+        const category = String(reqUrl.searchParams.get("category") || "").trim();
+        const rawLimit = Number(reqUrl.searchParams.get("limit") || 18);
+        const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, rawLimit)) : 18;
+        const includeDeprecated = ["1", "true"].includes(
+          String(reqUrl.searchParams.get("includeDeprecated") || "").toLowerCase()
+        );
+        const overview = osintKb.listCategories();
+        if (!q && !category) {
+          sendJson(res, 200, { ok: true, ...overview });
+          return;
+        }
+        const searched = osintKb.searchTools(q, { category, limit, includeDeprecated });
+        sendJson(res, 200, { ok: true, ...overview, ...searched });
       },
     },
     "/api/orchestrate": {

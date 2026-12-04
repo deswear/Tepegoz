@@ -13,6 +13,10 @@ desktop.ini
 *.lock
 
 # Runtime logs, local secrets & transient state
+.env
+.env.*
+!.env.example
+.env.bat
 *.log
 autopilot-log.json
 ai-config.json
