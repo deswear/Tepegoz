@@ -395,8 +395,45 @@ describe("M15: Live OSINT Lookup Engine, SSRF Guards, Taint & PWA", () => {
       "/api/osint/lookup",
       "/api/audit",
       "/api/taint",
+      "taint.active || taint.tainted",
+      "e.ts || e.at || e.time",
     ]) {
       assert.ok(html.includes(token), `index.html missing ${token}`);
     }
+  });
+
+  it("never issues reverse PTR queries or pivotable assets for private/loopback/metadata A/AAAA records", async () => {
+    const reverseCalls = [];
+    const mockFetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify([]),
+    });
+    const mockDns = {
+      resolve4: async () => ["127.0.0.1", "192.168.1.5", "10.0.0.1", "169.254.169.254", "93.184.216.34"],
+      resolve6: async () => ["::1", "fe80::1"],
+      resolveNs: async () => [],
+      resolveMx: async () => [],
+      resolveTxt: async () => [],
+      reverse: async (ip) => {
+        reverseCalls.push(ip);
+        return ["edge.rebind.example"];
+      },
+    };
+
+    const res = await osintLive.runLiveOsintLookup("rebind.example", { fetchFn: mockFetch, dnsImpl: mockDns });
+    assert.equal(res.ok, true);
+    assert.deepEqual(reverseCalls, ["93.184.216.34"]);
+    assert.deepEqual(res.data.dns.ptr, [{ ip: "93.184.216.34", hostnames: ["edge.rebind.example"] }]);
+
+    const ipAssets = res.assets.filter((a) => a.type === "ip");
+    for (const priv of ["127.0.0.1", "192.168.1.5", "10.0.0.1", "169.254.169.254", "::1", "fe80::1"]) {
+      const entry = ipAssets.find((a) => a.value === priv);
+      assert.ok(entry, `Missing IP asset for ${priv}`);
+      assert.equal(entry.pivotable, false, `Expected pivotable=false for ${priv}`);
+    }
+    const pubEntry = ipAssets.find((a) => a.value === "93.184.216.34");
+    assert.ok(pubEntry);
+    assert.equal(pubEntry.pivotable, true);
   });
 });

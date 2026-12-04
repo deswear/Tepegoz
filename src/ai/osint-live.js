@@ -64,6 +64,12 @@ function classifyIpCandidate(clean, isIpv6Bracketed = false) {
   }
 }
 
+function isPublicIp(ip) {
+  const clean = String(ip || "").trim();
+  if (!clean) return false;
+  return classifyIpCandidate(clean, net.isIPv6(clean)).type === "ip";
+}
+
 function classifyTarget(rawInput, forcedType = "") {
   const clean = typeof rawInput === "string" || typeof rawInput === "number"
     ? String(rawInput).trim()
@@ -414,7 +420,7 @@ async function lookupDomain(domain, { fetchFn, dnsImpl, timeoutMs }) {
   };
 
   if (dnsImpl && typeof dnsImpl.reverse === "function") {
-    const ptrTargets = [...dnsData.a, ...dnsData.aaaa].slice(0, 4);
+    const ptrTargets = [...dnsData.a, ...dnsData.aaaa].filter((ip) => isPublicIp(ip)).slice(0, 4);
     if (ptrTargets.length > 0) {
       const ptrTimeoutMs = Math.min(Number(timeoutMs) || DEFAULT_TIMEOUT_MS, 2500);
       const ptrSettled = await Promise.allSettled(
@@ -770,11 +776,11 @@ function extractEnrichmentGraph(type, target, data) {
     const dnsInfo = data.dns || {};
     for (const ip of Array.isArray(dnsInfo.a) ? dnsInfo.a : []) {
       addFact(target, `A ${ip}`, "dns");
-      addAsset("ip", ip, true);
+      addAsset("ip", ip, isPublicIp(ip));
     }
     for (const ip6 of Array.isArray(dnsInfo.aaaa) ? dnsInfo.aaaa : []) {
       addFact(target, `AAAA ${ip6}`, "dns");
-      addAsset("ip", ip6, true);
+      addAsset("ip", ip6, isPublicIp(ip6));
     }
     for (const ns of Array.isArray(dnsInfo.ns) ? dnsInfo.ns : []) {
       const cleanNs = String(ns).replace(/\.$/, "");

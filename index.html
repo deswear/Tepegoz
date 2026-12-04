@@ -2386,12 +2386,12 @@
             const right = document.createElement("span");
             right.className = "mono";
             right.style.color = "#94a3b8";
-            right.textContent = String(e.at || e.time || "").slice(0, 19).replace("T", " ");
+            right.textContent = String(e.ts || e.at || e.time || "").slice(0, 19).replace("T", " ");
             top.appendChild(left);
             top.appendChild(right);
             const meta = document.createElement("div");
             meta.className = "item-meta mono";
-            meta.textContent = String(e.argsSummary || e.summary || e.hash || "").slice(0, 140);
+            meta.textContent = String(e.argsSummary || e.summary || [e.decision, e.reason].filter(Boolean).join(" · ") || e.hash || "").slice(0, 140);
             row.appendChild(top);
             row.appendChild(meta);
             box.appendChild(row);
@@ -2403,7 +2403,7 @@
     }
 
     function updateTaintBadge(taint) {
-      const tainted = Boolean(taint && taint.tainted);
+      const tainted = Boolean(taint && (taint.active || taint.tainted));
       const badge = document.getElementById("taintStatusBadge");
       const side = document.getElementById("sideTaintBadge");
       const detail = document.getElementById("taintDetailBox");
