@@ -2934,6 +2934,8 @@ function createTraderService({
 
   // Futures entries are sized from the futures wallet only; spot USDT belongs to other strategies.
   // Positions opened by another process (or by hand) still count toward the open-position limit.
+  let lastEntryDiag = null;
+
   function exchangeFuturesSymbols() {
     if (isPaperMode()) return [];
     return (wallet.futuresPositions || []).filter((p) => p && Number(p.qty) > 0).map((p) => String(p.symbol).toUpperCase());
@@ -4685,6 +4687,18 @@ function createTraderService({
 
       // Faz 2: Açık pozisyon yoksa (veya aynı turda kâr alınıp boşa çıktıysa), tüm alım sinyalli adayları Fırsat & Konflüans Puanına göre sıralayıp en güçlü fırsata gir
       rollDay();
+      // Why the last tick did or did not enter; shown in status so a silent skip is visible.
+      const notes = [];
+      lastEntryDiag = {
+        at: Date.now(),
+        candidates: candidateEntries.map((c) => c.sym + ":" + c.snap.signal),
+        enabled: Boolean(state.enabled),
+        halted: CoinRiskPlanner.haltActive(state, Date.now()),
+        paused: Date.now() < (state.pauseUntil || 0),
+        exchangePositionsKnown: isPaperMode() ? true : Boolean(wallet.futuresPositionsKnown),
+        openPositions: Number.isFinite(liveOpenPositionCount()) ? liveOpenPositionCount() : null,
+        notes,
+      };
       if (
         candidateEntries.length > 0 &&
         state.enabled &&
@@ -4702,14 +4716,14 @@ function createTraderService({
 
         for (const { sym, snap } of candidateEntries) {
           if (liveOpenPositionCount() >= 1) break;
-          if (!tickOpts.ignoreCooldown && state.cooldowns[sym] && Date.now() < state.cooldowns[sym]) continue;
+          if (!tickOpts.ignoreCooldown && state.cooldowns[sym] && Date.now() < state.cooldowns[sym]) { notes.push(sym + ":cooldown"); continue; }
           const risk = appliedRisk(sym);
           // Paper mode keeps simulating; only real-money automatic buys need a profitable plan.
-          if (!risk.trade && !isPaperMode()) continue;
-          if (risk.market !== "futures" && state.quoteAsset === "USDT" && sym !== (state.focusSymbol || "SOLUSDT")) continue;
+          if (!risk.trade && !isPaperMode()) { notes.push(sym + ":plan_off"); continue; }
+          if (risk.market !== "futures" && state.quoteAsset === "USDT" && sym !== (state.focusSymbol || "SOLUSDT")) { notes.push(sym + ":not_futures"); continue; }
 
           const symQuote = sym.endsWith("TRY") ? "TRY" : "USDT";
-          if (symQuote !== state.quoteAsset) continue;
+          if (symQuote !== state.quoteAsset) { notes.push(sym + ":other_quote"); continue; }
           const freeCash =
             symQuote === "TRY"
               ? wallet.TRY
@@ -4717,17 +4731,19 @@ function createTraderService({
               ? futuresFreeCash()
               : wallet.USDT;
           const minReq = symQuote === "TRY" ? 11 : 5.2;
-          if (freeCash < minReq) continue;
+          if (freeCash < minReq) { notes.push(sym + ":no_cash(" + Number(freeCash || 0).toFixed(2) + ")"); continue; }
 
           const b = await isBtcSafe();
           if (!b.safe) {
             console.log("[BTC KILIDI] " + sym + " iptal -> " + b.reason);
+            notes.push(sym + ":btc_lock(" + b.reason + ")");
             break;
           }
 
           // 11B Adrenalin Şok Kalkanı aktifse düşen bıçağı tutma (yalnızca yeşil dönüş mumu) ve bütçeyi %23.6 (1/φ³) ile sınırla
           const g11 = state.goliath11D || {};
           if (g11.onlyReversalGreenEntries && !snap.green) {
+            notes.push(sym + ":shock_wait_green");
             continue;
           }
           const baseFraction = isPaperMode()
@@ -4737,21 +4753,23 @@ function createTraderService({
             ? Math.min(baseFraction, Number(g11.activeExposureCap || 0.236))
             : baseFraction;
           const budget = freeCash * activeFraction;
+          let buyRes = null;
           if (snap.signal === "AL_AGRESIF_DIP") {
-            await executeRealBuy(sym, budget, "Agresif Turbo Dip & Compound (%B:" + snap.bb.percentB + " RSI:" + snap.rsi + ")", snap);
+            buyRes = await executeRealBuy(sym, budget, "Agresif Turbo Dip & Compound (%B:" + snap.bb.percentB + " RSI:" + snap.rsi + ")", snap);
           } else if (snap.signal === "AL_AGRESIF_MOMENTUM") {
-            await executeRealBuy(sym, budget, "Agresif Orta Bant Momentum Dalgasi (%B:" + snap.bb.percentB + ")", snap);
+            buyRes = await executeRealBuy(sym, budget, "Agresif Orta Bant Momentum Dalgasi (%B:" + snap.bb.percentB + ")", snap);
           } else if (snap.signal === "AL_YATAY_BB") {
-            await executeRealBuy(sym, budget, "Yatay BB Alt Bant Tepkisi (%B:" + snap.bb.percentB + " RSI:" + snap.rsi + ")", snap);
+            buyRes = await executeRealBuy(sym, budget, "Yatay BB Alt Bant Tepkisi (%B:" + snap.bb.percentB + " RSI:" + snap.rsi + ")", snap);
           } else if (snap.signal === "AL_GRID") {
-            await executeRealBuy(sym, budget, "Dinamik Grid Destek Alimi (" + fmtPrice(snap.grid.buyZoneMax) + ")", snap);
+            buyRes = await executeRealBuy(sym, budget, "Dinamik Grid Destek Alimi (" + fmtPrice(snap.grid.buyZoneMax) + ")", snap);
           } else if (snap.signal === "AL_SIKISMA") {
-            await executeRealBuy(sym, budget, "BB-Keltner Sikisma Kirilimi", snap);
+            buyRes = await executeRealBuy(sym, budget, "BB-Keltner Sikisma Kirilimi", snap);
           } else if (snap.signal === "AL_DIP") {
-            await executeRealBuy(sym, budget, "Otonom RSI Dip (" + snap.rsi + ")", snap);
+            buyRes = await executeRealBuy(sym, budget, "Otonom RSI Dip (" + snap.rsi + ")", snap);
           } else if (snap.signal === "AL_TREND") {
-            await executeRealBuy(sym, budget, "Otonom Trend+Hacim x" + snap.volRatio, snap);
+            buyRes = await executeRealBuy(sym, budget, "Otonom Trend+Hacim x" + snap.volRatio, snap);
           }
+          if (buyRes) notes.push(sym + ":" + (buyRes.ok ? "opened" : buyRes.code || String(buyRes.message || "refused").slice(0, 80)));
         }
       }
 
@@ -5289,6 +5307,8 @@ function createTraderService({
       riskHaltUntil: state.riskHaltUntil || 0,
       dailyGrossLoss: state.dailyRisk ? state.dailyRisk.grossLoss : 0,
       dailyLossPct: CoinRiskPlanner.DAILY_LOSS_PCT,
+      entryDiag: lastEntryDiag,
+      exchangePositionsKnown: isPaperMode() ? true : Boolean(wallet.futuresPositionsKnown),
       tradableCoins: Object.values(coinPlans()).filter((c) => c && c.trade).length,
       enabled: Boolean(state.enabled),
       strategyMode: state.strategyMode,
