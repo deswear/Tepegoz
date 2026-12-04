@@ -67,7 +67,7 @@ const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 </svg>`;
 
 const SERVICE_WORKER_JS = `"use strict";
-const CACHE_NAME = "argus-mobile-pwa-v6.1";
+const CACHE_NAME = "argus-mobile-pwa-v6.2";
 const PRECACHE_URLS = ["/mobile", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -571,7 +571,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <button type="button" class="chip amber" data-reach-url="http://0177.0.0.1/admin">SSRF Testi (Octal)</button>
         </div>
         <div class="input-bar">
-          <input type="text" id="reachTargetInput" placeholder="https://github.com/... veya arama sorgusu" value="https://github.com/Panniantong/Agent-Reach" />
+          <input type="text" id="reachTargetInput" placeholder="https://github.com/... veya arama sorgusu" value="https://github.com/Panniantong/Agent-Reach" enterkeyhint="search" />
           <button type="button" class="btn" id="btnRunReach">Oku</button>
         </div>
         <div class="mono-out" id="reachResultOut">URL veya konu girip "Oku" butonuna dokun.</div>
@@ -582,7 +582,7 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           <span>🕵️ OSINT Framework &amp; Arsenal (2137 Araç)</span>
         </div>
         <div class="input-bar">
-          <input type="text" id="osintQueryInput" placeholder="Alan adı, IP, kullanıcı adı, AML, şirketi ara..." value="Agent-Reach" />
+          <input type="text" id="osintQueryInput" placeholder="Alan adı, IP, kullanıcı adı, AML, şirketi ara..." value="Agent-Reach" enterkeyhint="search" />
           <button type="button" class="btn secondary" id="btnRunOsint">Ara</button>
         </div>
         <div class="mono-out" id="osintResultOut">OSINT araması için yukarıdan sorgu gönder.</div>
@@ -951,6 +951,18 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           return;
         }
         appendBubble("ai", data.reply || "Tamamlandı.", data.providerUsed || "TEPEGÖZ");
+        if (Array.isArray(data.executedTools)) {
+          for (const t of data.executedTools) {
+            if (
+              t &&
+              ["agent_reach_read", "agent_reach_search", "osint_search"].includes(t.tool) &&
+              t.result &&
+              t.result.message
+            ) {
+              appendBubble("ai", t.result.message, t.tool);
+            }
+          }
+        }
         if (Array.isArray(data.pendingActions) && data.pendingActions.length > 0) {
           appendPendingActions(document.getElementById("chatHistoryBox"), data.pendingActions, Boolean(data.injectionWarning));
         }
@@ -1245,19 +1257,73 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
       if (btnSwarmRefreshEl) btnSwarmRefreshEl.addEventListener("click", loadSwarmHistory);
 
       // Sekme 3: Agent-Reach & OSINT
-      async function runReachTarget(target) {
+      function formatReachError(status, data) {
+        if (data && data.error && typeof data.error === "object") {
+          const code = data.error.code ? "[" + data.error.code + "] " : "";
+          const msg = data.error.message || "Agent-Reach hatası.";
+          const hint = data.error.hint ? "\\nİpucu: " + data.error.hint : "";
+          return "Agent-Reach erişemedi: " + code + msg + hint;
+        }
+        return "Agent-Reach hatası (" + (status || "ERR") + "): " + String((data && (data.error || data.message)) || "İstek başarısız.");
+      }
+
+      function formatReachOutput(data) {
+        const items = Array.isArray(data && data.items) ? data.items : [];
+        const header =
+          "Agent-Reach [" +
+          String((data && data.channel) || "-") +
+          "/" +
+          String((data && data.backend) || "-") +
+          "] · " +
+          String((data && data.meta && data.meta.elapsed_ms) ?? 0) +
+          "ms";
+        if (items.length === 0) return header + "\\nSonuç bulunamadı.";
+        const lines = items.map((it, idx) => {
+          const title = it.title ? String(it.title) : (it.url ? String(it.url) : "Kayıt " + (idx + 1));
+          const urlLine = it.url && it.url !== title ? "\\n   " + String(it.url) : "";
+          const snippet = String(it.text || "").replace(/\\s+/g, " ").trim().slice(0, 280);
+          return (idx + 1) + ". " + title + urlLine + (snippet ? "\\n   " + snippet : "");
+        });
+        return header + "\\n\\n" + lines.join("\\n\\n");
+      }
+
+      async function runReachTarget(rawTarget) {
         const inputEl = document.getElementById("reachTargetInput");
         const outEl = document.getElementById("reachResultOut");
+        const btnEl = document.getElementById("btnRunReach");
+        const target = String(rawTarget || "").trim();
+        if (!target) {
+          if (outEl) outEl.textContent = "Lütfen bir URL veya arama sorgusu gir.";
+          return;
+        }
         if (inputEl) inputEl.value = target;
-        if (outEl) outEl.textContent = "Agent-Reach okuyor...";
-        const isUrl = /^https?:\\/\\//i.test(target);
-        const { data } = await apiFetch("/api/reach", {
-          method: "POST",
-          body: JSON.stringify(
-            isUrl ? { channel: "auto", action: "read", target } : { channel: "web", action: "search", query: target, limit: 5 }
-          ),
-        });
-        if (outEl) outEl.textContent = JSON.stringify(data, null, 2);
+        const isUrl =
+          /^https?:\\/\\//i.test(target) ||
+          /^(?:www\\.)?(?:github\\.com|v2ex\\.com)\\//i.test(target);
+        if (outEl) outEl.textContent = isUrl ? "Agent-Reach okuyor..." : "Agent-Reach arıyor...";
+        if (btnEl) btnEl.disabled = true;
+        try {
+          const { ok, status, data } = await apiFetch("/api/reach", {
+            method: "POST",
+            body: JSON.stringify(
+              isUrl
+                ? { channel: "auto", action: "read", target }
+                : { channel: "web", action: "search", query: target, limit: 5 }
+            ),
+          });
+          if (status === 401 || (data && data.requiresPin)) {
+            showConn(false, status, data);
+            if (outEl) outEl.textContent = "PIN gerekli. Üstteki Bilgisayardaki TELEFON PIN kutusuna yazıp Kaydet'e bas.";
+            return;
+          }
+          if (!ok || (data && data.ok === false)) {
+            if (outEl) outEl.textContent = formatReachError(status, data);
+            return;
+          }
+          if (outEl) outEl.textContent = formatReachOutput(data);
+        } finally {
+          if (btnEl) btnEl.disabled = false;
+        }
       }
 
       const btnRunReachEl = document.getElementById("btnRunReach");
@@ -1267,21 +1333,88 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
           runReachTarget(inputEl ? inputEl.value : "");
         });
       }
+      const reachInputEl = document.getElementById("reachTargetInput");
+      if (reachInputEl) {
+        reachInputEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            runReachTarget(reachInputEl.value);
+          }
+        });
+      }
       document.querySelectorAll("[data-reach-url]").forEach((btn) => {
         btn.addEventListener("click", () => runReachTarget(btn.getAttribute("data-reach-url")));
       });
 
+      async function runOsintSearch(rawQuery) {
+        const outEl = document.getElementById("osintResultOut");
+        const btnEl = document.getElementById("btnRunOsint");
+        const q = String(rawQuery || "").trim();
+        if (outEl) outEl.textContent = "OSINT taranıyor...";
+        if (btnEl) btnEl.disabled = true;
+        try {
+          const { ok, status, data } = await apiFetch("/api/osint?q=" + encodeURIComponent(q) + "&limit=8");
+          if (status === 401 || (data && data.requiresPin)) {
+            showConn(false, status, data);
+            if (outEl) outEl.textContent = "PIN gerekli. Üstteki Bilgisayardaki TELEFON PIN kutusuna yazıp Kaydet'e bas.";
+            return;
+          }
+          if (!ok || (data && data.ok === false)) {
+            if (outEl) {
+              outEl.textContent =
+                "OSINT hatası (" + (status || "ERR") + "): " + String((data && (data.error || data.message)) || "İstek başarısız.");
+            }
+            return;
+          }
+          if (!q) {
+            const totalAll = (data.meta && data.meta.totalToolsAll) || (data.meta && data.meta.totalTools) || 0;
+            const cats = Array.isArray(data.categories) ? data.categories : [];
+            const catLines = cats.slice(0, 12).map((c, i) => (i + 1) + ". " + (c.trName || c.name) + " (" + (c.liveCount ?? c.count ?? 0) + ")");
+            if (outEl) {
+              outEl.textContent =
+                "OSINT Bilgi Tabanı (" + totalAll + " araç, " + cats.length + " kategori):\\n" +
+                (catLines.join("\\n") || "Kategori bulunamadı.");
+            }
+            return;
+          }
+          const sections = [];
+          const observables = Array.isArray(data.observables) ? data.observables : [];
+          if (observables.length > 0) {
+            const obsLines = observables.map((obs) => {
+              const obsLinks = (Array.isArray(obs.tools) ? obs.tools : [])
+                .slice(0, 4)
+                .map((t) => "  • " + t.name + " -> " + t.url)
+                .join("\\n");
+              return "🔎 " + String(obs.label || obs.type) + ": " + String(obs.value || "") + (obsLinks ? "\\n" + obsLinks : "");
+            });
+            sections.push("Tespit Edilen Göstergeler:\\n" + obsLines.join("\\n"));
+          }
+          const tools = Array.isArray(data.tools) ? data.tools : [];
+          const lines = tools.map((t, i) => {
+            const tag = t.legendTag ? " " + t.legendTag : "";
+            const cat = t.category ? " [" + t.category + "]" : "";
+            return (i + 1) + ". " + t.name + tag + cat + " -> " + t.url;
+          });
+          sections.push("Eşleşen OSINT Araçları (" + (data.totalMatched || 0) + "):\\n" + (lines.join("\\n") || "Sonuç yok."));
+          if (outEl) outEl.textContent = sections.join("\\n\\n");
+        } finally {
+          if (btnEl) btnEl.disabled = false;
+        }
+      }
+
       const btnRunOsintEl = document.getElementById("btnRunOsint");
       if (btnRunOsintEl) {
-        btnRunOsintEl.addEventListener("click", async () => {
+        btnRunOsintEl.addEventListener("click", () => {
           const inputEl = document.getElementById("osintQueryInput");
-          const outEl = document.getElementById("osintResultOut");
-          const q = inputEl ? inputEl.value : "";
-          const { data } = await apiFetch("/api/osint?q=" + encodeURIComponent(q) + "&limit=6");
-          const lines = (data.tools || []).map((t, i) => (i + 1) + ". " + t.name + " " + (t.legendTag || "") + " -> " + t.url);
-          if (outEl) {
-            outEl.textContent =
-              "Eşleşen OSINT Araçları (" + (data.totalMatched || 0) + "):\\n" + (lines.join("\\n") || "Sonuç yok.");
+          runOsintSearch(inputEl ? inputEl.value : "");
+        });
+      }
+      const osintInputEl = document.getElementById("osintQueryInput");
+      if (osintInputEl) {
+        osintInputEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            runOsintSearch(osintInputEl.value);
           }
         });
       }

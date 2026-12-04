@@ -35,6 +35,7 @@ const defaultAutomation = require("./src/services/automation");
 const { createAiBrain } = require("./src/ai/brain");
 const { createAuditLog } = require("./src/core/audit-log");
 const agentReachKb = require("./src/ai/agent-reach-kb");
+const osintKb = require("./src/ai/osint-kb");
 const neonOrchestrator = require("./src/ai/neon-orchestrator");
 const { createNotesService } = require("./src/services/notes-service");
 const { createStaticCache } = require("./src/api/static-cache");
@@ -453,6 +454,33 @@ function createApp(options = {}) {
           data: envelope,
         };
       }
+      case "osint_search": {
+        const argObj = payload && typeof payload.args === "object" && payload.args ? payload.args : payload || {};
+        const query = String(argObj.query || argObj.q || "").trim();
+        const category = String(argObj.category || "").trim();
+        const limit = Number(argObj.limit || 8);
+        if (!query && !category) {
+          const overview = osintKb.listCategories();
+          const total = overview.meta?.totalToolsAll || overview.meta?.totalTools || 0;
+          return {
+            ok: true,
+            message: `OSINT Bilgi Tabanı hazır: ${overview.categories.length} kategori, ${total} araç.`,
+            data: overview,
+          };
+        }
+        const result = osintKb.searchTools(query, { category, limit });
+        const topPreview = result.tools.slice(0, 4).map((t) => `${t.name} — ${t.url}`).join(" | ");
+        const message =
+          osintKb.formatOsintFallbackReply(query) ||
+          (result.totalMatched > 0
+            ? `OSINT taraması (${result.totalMatched} eşleşme): ${topPreview}`
+            : `OSINT taraması: "${query || category}" için eşleşen araç bulunamadı.`);
+        return {
+          ok: true,
+          message,
+          data: result,
+        };
+      }
       case "run_weekly_report": {
         const argObj = payload && typeof payload.args === "object" && payload.args ? payload.args : payload || {};
         const tel = systemMonitor.getSystemTelemetry(activePort);
@@ -602,6 +630,31 @@ function createApp(options = {}) {
     if (lower.includes("indirilen") || lower.includes("düzenle")) return automation.organizeDownloads(addAutopilotLog);
     if (lower.includes("kilitle")) return executeAction("lock_screen");
     if (lower.includes("durum") || lower.includes("ram")) return executeAction("status_voice_report");
+    if (agentReachKb.isAgentReachQuery(text)) {
+      const intent = agentReachKb.parseAgentReachIntent(text);
+      if (intent.action === "read") {
+        return executeAction("agent_reach_read", { channel: intent.channel, target: intent.params.target });
+      }
+      if (intent.action === "hot") {
+        const envelope = await agentReachKb.runReachAction(intent.channel, "hot", intent.params);
+        return {
+          ok: envelope.ok,
+          message: agentReachKb.formatReachFallbackReply(envelope),
+          data: envelope,
+        };
+      }
+      return executeAction("agent_reach_search", {
+        channel: intent.channel,
+        query: intent.params.query,
+        limit: intent.params.limit,
+      });
+    }
+    if (osintKb.isOsintQuery(text)) {
+      const reply = osintKb.formatOsintFallbackReply(text);
+      if (reply) {
+        return { ok: true, message: reply, data: osintKb.searchTools(text, { limit: 6 }) };
+      }
+    }
     return { ok: false, message: `Komut anlaşılamadı: "${text}".` };
   }
 
