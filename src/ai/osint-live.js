@@ -64,6 +64,12 @@ function classifyIpCandidate(clean, isIpv6Bracketed = false) {
   }
 }
 
+function isPublicIp(ip) {
+  const clean = String(ip || "").trim();
+  if (!clean) return false;
+  return classifyIpCandidate(clean, net.isIPv6(clean)).type === "ip";
+}
+
 function classifyTarget(rawInput, forcedType = "") {
   const clean = typeof rawInput === "string" || typeof rawInput === "number"
     ? String(rawInput).trim()
@@ -410,7 +416,27 @@ async function lookupDomain(domain, { fetchFn, dnsImpl, timeoutMs }) {
     aaaa: aaaaRes.status === "fulfilled" && Array.isArray(aaaaRes.value) ? aaaaRes.value.slice(0, 6) : [],
     ns: nsRes.status === "fulfilled" && Array.isArray(nsRes.value) ? nsRes.value.slice(0, 8) : [],
     ...(mailRes.status === "fulfilled" ? mailRes.value : { mx: [], spf: null, dmarc: null }),
+    ptr: [],
   };
+
+  if (dnsImpl && typeof dnsImpl.reverse === "function") {
+    const ptrTargets = [...dnsData.a, ...dnsData.aaaa].filter((ip) => isPublicIp(ip)).slice(0, 4);
+    if (ptrTargets.length > 0) {
+      const ptrTimeoutMs = Math.min(Number(timeoutMs) || DEFAULT_TIMEOUT_MS, 2500);
+      const ptrSettled = await Promise.allSettled(
+        ptrTargets.map((ip) => withTimeout(dnsImpl.reverse(ip), ptrTimeoutMs, "PTR timeout"))
+      );
+      for (let i = 0; i < ptrTargets.length; i++) {
+        const res = ptrSettled[i];
+        if (res.status === "fulfilled" && Array.isArray(res.value) && res.value.length > 0) {
+          const hostnames = res.value.map((h) => String(h).replace(/\.$/, "")).filter(Boolean).slice(0, 4);
+          if (hostnames.length > 0) {
+            dnsData.ptr.push({ ip: ptrTargets[i], hostnames });
+          }
+        }
+      }
+    }
+  }
 
   const rdapRaw = rdapRes.status === "fulfilled" ? rdapRes.value : { ok: false, error: rdapRes.reason?.message };
   const rdap = rdapRaw.ok && rdapRaw.data
@@ -470,6 +496,11 @@ async function lookupDomain(domain, { fetchFn, dnsImpl, timeoutMs }) {
   const summaryLines = [];
   if (dnsData.a.length || dnsData.aaaa.length) {
     summaryLines.push(`DNS IP: ${[...dnsData.a, ...dnsData.aaaa].join(", ")}`);
+  }
+  if (dnsData.ptr.length) {
+    summaryLines.push(
+      `Ters DNS (PTR): ${dnsData.ptr.map((p) => `${p.ip} -> ${p.hostnames.join(", ")}`).join(" | ")}`
+    );
   }
   if (dnsData.ns.length) {
     summaryLines.push(`NS: ${dnsData.ns.join(", ")}`);
@@ -706,6 +737,161 @@ async function lookupWebQuery(query, { reachRunner }) {
   };
 }
 
+function extractEnrichmentGraph(type, target, data) {
+  const facts = [];
+  const assets = [];
+  const seenAssets = new Set();
+
+  function addFact(parent, text, source) {
+    if (facts.length >= 40) return;
+    const t = String(text || "").trim();
+    if (!t) return;
+    facts.push({
+      parent: String(parent || target || "").trim(),
+      text: t,
+      source: String(source || "osint"),
+    });
+  }
+
+  function addAsset(assetType, value, pivotable = false, extra = null) {
+    if (assets.length >= 36) return;
+    const cleanType = String(assetType || "").trim();
+    const cleanVal = String(value || "").trim();
+    if (!cleanType || !cleanVal) return;
+    const key = `${cleanType}:${cleanVal.toLowerCase()}`;
+    if (seenAssets.has(key)) return;
+    seenAssets.add(key);
+    const entry = { type: cleanType, value: cleanVal, pivotable: Boolean(pivotable) };
+    if (extra && typeof extra.url === "string" && extra.url) {
+      entry.url = extra.url;
+    }
+    assets.push(entry);
+  }
+
+  if (!data || typeof data !== "object") {
+    return { facts, assets };
+  }
+
+  if (type === "domain") {
+    const dnsInfo = data.dns || {};
+    for (const ip of Array.isArray(dnsInfo.a) ? dnsInfo.a : []) {
+      addFact(target, `A ${ip}`, "dns");
+      addAsset("ip", ip, isPublicIp(ip));
+    }
+    for (const ip6 of Array.isArray(dnsInfo.aaaa) ? dnsInfo.aaaa : []) {
+      addFact(target, `AAAA ${ip6}`, "dns");
+      addAsset("ip", ip6, isPublicIp(ip6));
+    }
+    for (const ns of Array.isArray(dnsInfo.ns) ? dnsInfo.ns : []) {
+      const cleanNs = String(ns).replace(/\.$/, "");
+      addFact(target, `NS ${cleanNs}`, "dns");
+      addAsset("nameserver", cleanNs, true);
+    }
+    for (const mx of Array.isArray(dnsInfo.mx) ? dnsInfo.mx : []) {
+      addFact(target, `MX ${mx}`, "dns");
+      const mxHost = String(mx).split(/\s+/)[0].replace(/\.$/, "");
+      if (mxHost) addAsset("mail", mxHost, false);
+    }
+    if (dnsInfo.spf) addFact(target, `SPF ${dnsInfo.spf}`, "dns");
+    if (dnsInfo.dmarc) addFact(target, `DMARC ${dnsInfo.dmarc}`, "dns");
+    for (const ptrItem of Array.isArray(dnsInfo.ptr) ? dnsInfo.ptr : []) {
+      for (const h of Array.isArray(ptrItem?.hostnames) ? ptrItem.hostnames : []) {
+        addFact(target, `reverse-dns ${ptrItem.ip} -> ${h}`, "reverse-dns");
+        addAsset("subdomain", h, true);
+      }
+    }
+    if (data.rdap?.ok) {
+      if (data.rdap.registrar) addFact(target, `Registrar: ${data.rdap.registrar}`, "rdap");
+      if (data.rdap.created) addFact(target, `Created: ${String(data.rdap.created).slice(0, 10)}`, "rdap");
+      if (data.rdap.expires) addFact(target, `Expires: ${String(data.rdap.expires).slice(0, 10)}`, "rdap");
+      for (const ns of Array.isArray(data.rdap.nameservers) ? data.rdap.nameservers : []) {
+        addAsset("nameserver", String(ns).replace(/\.$/, ""), true);
+      }
+    }
+    if (data.crtsh?.ok) {
+      addFact(target, `crt.sh: ${data.crtsh.totalCerts || 0} sertifika, ${data.crtsh.uniqueSubdomainsCount || 0} alt alan`, "crt.sh");
+      for (const sub of Array.isArray(data.crtsh.subdomains) ? data.crtsh.subdomains : []) {
+        addAsset("subdomain", sub, true);
+      }
+    }
+    if (data.wayback?.ok && data.wayback.available) {
+      addFact(target, `Wayback snapshot: ${data.wayback.timestamp || "-"}`, "wayback");
+      if (data.wayback.url) addAsset("archive", data.wayback.url, false, { url: data.wayback.url });
+    }
+  } else if (type === "ip") {
+    if (data.geo?.ok) {
+      const loc = [data.geo.country, data.geo.city].filter(Boolean).join(" / ");
+      if (loc) addFact(target, `Konum: ${loc}`, "geo");
+      if (data.geo.asn) {
+        const asnLabel = `AS${data.geo.asn}${data.geo.org ? ` (${data.geo.org})` : ""}`;
+        addFact(target, `Ağ: ${asnLabel}`, "geo");
+        addAsset("asn", asnLabel, false);
+      } else if (data.geo.org || data.geo.isp) {
+        addFact(target, `Sağlayıcı: ${data.geo.org || data.geo.isp}`, "geo");
+      }
+    }
+    if (data.rdap?.ok) {
+      addFact(
+        target,
+        `RDAP: ${data.rdap.name || data.rdap.handle || "-"} [${data.rdap.startAddress || "?"}-${data.rdap.endAddress || "?"}]`,
+        "rdap"
+      );
+    }
+    if (data.ptr?.ok) {
+      for (const host of Array.isArray(data.ptr.hostnames) ? data.ptr.hostnames : []) {
+        addFact(target, `PTR ${host}`, "reverse-dns");
+        addAsset("subdomain", host, true);
+      }
+    }
+  } else if (type === "email") {
+    if (data.domain) {
+      addFact(target, `E-posta alan adı: ${data.domain}`, "email");
+      addAsset("domain", data.domain, true);
+    }
+    if (data.gravatar?.ok && data.gravatar.found) {
+      const label = data.gravatar.displayName || "Gravatar Profili";
+      addFact(target, `Gravatar: ${label}`, "gravatar");
+      addAsset("profile", `Gravatar:${label}`, false, { url: data.gravatar.profileUrl || undefined });
+    }
+    const mail = data.mailDns || {};
+    for (const mx of Array.isArray(mail.mx) ? mail.mx : []) {
+      addFact(data.domain || target, `MX ${mx}`, "dns");
+    }
+    if (mail.spf) addFact(data.domain || target, `SPF ${mail.spf}`, "dns");
+    if (mail.dmarc) addFact(data.domain || target, `DMARC ${mail.dmarc}`, "dns");
+  } else if (type === "cve") {
+    const nvd = data.nvd || {};
+    if (nvd.ok && nvd.found) {
+      addFact(target, `CVSS ${nvd.cvssScore ?? "-"} (${nvd.cvssSeverity || "-"})`, "nvd");
+      if (nvd.published) addFact(target, `Yayın: ${String(nvd.published).slice(0, 10)}`, "nvd");
+      if (nvd.vulnStatus) addFact(target, `Durum: ${nvd.vulnStatus}`, "nvd");
+      if (Array.isArray(nvd.cwes) && nvd.cwes.length) {
+        addFact(target, `CWE: ${nvd.cwes.join(", ")}`, "nvd");
+      }
+      for (const refUrl of Array.isArray(nvd.references) ? nvd.references : []) {
+        addAsset("url", refUrl, false, { url: refUrl });
+      }
+    }
+  } else if (type === "username") {
+    const handle = data.handle || target;
+    for (const p of Array.isArray(data.platforms) ? data.platforms : []) {
+      if (p?.found) {
+        addFact(target, `${p.platform}: ${p.details || "Bulundu"}`, "profile");
+        addAsset("profile", `${p.platform}:${handle}`, false, { url: p.url });
+      }
+    }
+  } else if (type === "query") {
+    for (const item of Array.isArray(data.web?.items) ? data.web.items : []) {
+      if (item?.url) {
+        addFact(target, item.title || item.url, data.web.backend || "web");
+        addAsset("url", item.url, false, { url: item.url });
+      }
+    }
+  }
+
+  return { facts, assets };
+}
+
 function cacheGet(key) {
   const entry = liveCache.get(key);
   if (!entry) return null;
@@ -747,6 +933,8 @@ async function runLiveOsintLookup(rawInput, opts = {}) {
       },
       summaryLines: [cls.error],
       data: null,
+      facts: [],
+      assets: [],
       catalogTotalMatched: 0,
       catalogTools: [],
     };
@@ -781,6 +969,7 @@ async function runLiveOsintLookup(rawInput, opts = {}) {
   }
 
   const catalog = osintKb.searchTools(cls.value, { limit: 6 });
+  const graph = extractEnrichmentGraph(cls.type, cls.value, lookupResult.data);
   const result = {
     ok: true,
     target: cls.value,
@@ -789,6 +978,8 @@ async function runLiveOsintLookup(rawInput, opts = {}) {
     elapsedMs: Date.now() - startedAt,
     summaryLines: lookupResult.summaryLines,
     data: lookupResult.data,
+    facts: graph.facts,
+    assets: graph.assets,
     observables: catalog.observables,
     catalogTotalMatched: catalog.totalMatched,
     catalogTools: catalog.tools,
@@ -825,6 +1016,7 @@ function _resetForTests() {
 
 module.exports = {
   classifyTarget,
+  extractEnrichmentGraph,
   runLiveOsintLookup,
   formatLiveOsintReply,
   _resetForTests,

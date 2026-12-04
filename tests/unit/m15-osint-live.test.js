@@ -318,4 +318,122 @@ describe("M15: Live OSINT Lookup Engine, SSRF Guards, Taint & PWA", () => {
       assert.equal(demo.json.demo, true);
     });
   });
+
+  it("extracts ARTEX-style enrichment facts, pivotable assets, and domain reverse PTR records", async () => {
+    const mockFetch = async (url) => {
+      if (url.startsWith("https://rdap.org/domain/")) {
+        return makeJsonResponse(200, {
+          entities: [{ roles: ["registrar"], vcardArray: ["vcard", [["fn", {}, "text", "Example Registrar"]]] }],
+          events: [{ eventAction: "registration", eventDate: "1995-08-14T04:00:00Z" }],
+          nameservers: [{ ldhName: "ns1.example.com" }],
+        });
+      }
+      if (url.startsWith("https://crt.sh/")) {
+        return makeJsonResponse(200, [{ name_value: "portal.example.com", issuer_name: "O=Let's Encrypt" }]);
+      }
+      if (url.startsWith("https://archive.org/")) {
+        return makeJsonResponse(200, { archived_snapshots: {} });
+      }
+      if (url === "https://rdap.org/ip/1.1.1.1") {
+        return makeJsonResponse(200, { handle: "APNIC", name: "APNIC-LABS", country: "AU" });
+      }
+      if (url === "https://ipwho.is/1.1.1.1") {
+        return makeJsonResponse(200, {
+          success: true,
+          country: "Australia",
+          city: "Brisbane",
+          connection: { asn: 13335, org: "Cloudflare, Inc." },
+        });
+      }
+      if (url === "https://api.github.com/users/torvalds") {
+        return makeJsonResponse(200, { login: "torvalds", name: "Linus Torvalds", html_url: "https://github.com/torvalds", public_repos: 9 });
+      }
+      if (url.includes("gitlab.com")) return makeJsonResponse(200, []);
+      if (url.includes("hacker-news.firebaseio.com")) return makeJsonResponse(200, null);
+      if (url.includes("keybase.io")) return makeJsonResponse(200, { them: [null] });
+      if (url.includes("reddit.com")) return makeJsonResponse(404, {});
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+    const mockDns = {
+      resolve4: async () => ["93.184.216.34"],
+      resolve6: async () => [],
+      resolveNs: async () => ["ns1.example.com"],
+      resolveMx: async () => [{ exchange: "mail.example.com", priority: 10 }],
+      resolveTxt: async () => [["v=spf1 -all"]],
+      reverse: async (ip) => (ip === "93.184.216.34" ? ["edge.example.com"] : ["one.one.one.one"]),
+    };
+
+    const domRes = await osintLive.runLiveOsintLookup("example.com", { fetchFn: mockFetch, dnsImpl: mockDns });
+    assert.equal(domRes.ok, true);
+    assert.deepEqual(domRes.data.dns.ptr, [{ ip: "93.184.216.34", hostnames: ["edge.example.com"] }]);
+    assert.ok(domRes.facts.some((f) => f.source === "reverse-dns" && f.text.includes("edge.example.com")));
+    assert.ok(domRes.assets.some((a) => a.type === "ip" && a.value === "93.184.216.34" && a.pivotable === true));
+    assert.ok(domRes.assets.some((a) => a.type === "subdomain" && a.value === "edge.example.com" && a.pivotable === true));
+    assert.ok(domRes.assets.some((a) => a.type === "subdomain" && a.value === "portal.example.com" && a.pivotable === true));
+
+    const ipRes = await osintLive.runLiveOsintLookup("1.1.1.1", { fetchFn: mockFetch, dnsImpl: mockDns });
+    assert.equal(ipRes.ok, true);
+    assert.ok(ipRes.facts.some((f) => f.source === "geo" && f.text.includes("AS13335")));
+    assert.ok(ipRes.assets.some((a) => a.type === "asn" && a.value.includes("AS13335") && a.pivotable === false));
+    assert.ok(ipRes.assets.some((a) => a.type === "subdomain" && a.value === "one.one.one.one" && a.pivotable === true));
+
+    const userRes = await osintLive.runLiveOsintLookup("@torvalds", { fetchFn: mockFetch });
+    assert.equal(userRes.ok, true);
+    assert.ok(userRes.facts.some((f) => f.source === "profile" && f.text.includes("GitHub")));
+    assert.ok(userRes.assets.some((a) => a.type === "profile" && a.value === "GitHub:torvalds" && a.pivotable === false));
+  });
+
+  it("embeds desktop OSINT workspace, ARTEX asset graph, evidence dossier, and command palette in index.html", () => {
+    const htmlPath = path.resolve(__dirname, "../../index.html");
+    const html = fs.readFileSync(htmlPath, "utf8");
+    assert.match(html, /<title>[^<]*TEPEGÖZ/i);
+    for (const token of [
+      "osintDesktopInput",
+      "osintGraphSvg",
+      "osintEvidenceBar",
+      "cmdPaletteOverlay",
+      "/api/osint/lookup",
+      "/api/audit",
+      "/api/taint",
+      "taint.active || taint.tainted",
+      "e.ts || e.at || e.time",
+    ]) {
+      assert.ok(html.includes(token), `index.html missing ${token}`);
+    }
+  });
+
+  it("never issues reverse PTR queries or pivotable assets for private/loopback/metadata A/AAAA records", async () => {
+    const reverseCalls = [];
+    const mockFetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify([]),
+    });
+    const mockDns = {
+      resolve4: async () => ["127.0.0.1", "192.168.1.5", "10.0.0.1", "169.254.169.254", "93.184.216.34"],
+      resolve6: async () => ["::1", "fe80::1"],
+      resolveNs: async () => [],
+      resolveMx: async () => [],
+      resolveTxt: async () => [],
+      reverse: async (ip) => {
+        reverseCalls.push(ip);
+        return ["edge.rebind.example"];
+      },
+    };
+
+    const res = await osintLive.runLiveOsintLookup("rebind.example", { fetchFn: mockFetch, dnsImpl: mockDns });
+    assert.equal(res.ok, true);
+    assert.deepEqual(reverseCalls, ["93.184.216.34"]);
+    assert.deepEqual(res.data.dns.ptr, [{ ip: "93.184.216.34", hostnames: ["edge.rebind.example"] }]);
+
+    const ipAssets = res.assets.filter((a) => a.type === "ip");
+    for (const priv of ["127.0.0.1", "192.168.1.5", "10.0.0.1", "169.254.169.254", "::1", "fe80::1"]) {
+      const entry = ipAssets.find((a) => a.value === priv);
+      assert.ok(entry, `Missing IP asset for ${priv}`);
+      assert.equal(entry.pivotable, false, `Expected pivotable=false for ${priv}`);
+    }
+    const pubEntry = ipAssets.find((a) => a.value === "93.184.216.34");
+    assert.ok(pubEntry);
+    assert.equal(pubEntry.pivotable, true);
+  });
 });
