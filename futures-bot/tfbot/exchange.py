@@ -12,16 +12,23 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import ssl
 import time
 from typing import Any, Optional
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
+import certifi
 import requests
+from requests.adapters import HTTPAdapter
+
+from .hardening import assert_dns_global, validate_exchange_url
 
 log = logging.getLogger("tfbot.exchange")
 
 LIVE_URL = "https://fapi.binance.com"
 TESTNET_URL = "https://demo-fapi.binance.com"   # alt: https://testnet.binancefuture.com
+MAX_SAFE_WEIGHT = 4800
+MAX_RESPONSE_BYTES = 10_000_000
 
 
 class ExchangeError(Exception):
@@ -65,23 +72,56 @@ def classify(status: int, body: Any, mutating: bool) -> ExchangeError:
     return Rejected(text, code, status)
 
 
+class TLS12HttpAdapter(HTTPAdapter):
+    """Force TLS 1.2+, certifi CA verification, and strict hostname checks."""
+
+    def init_poolmanager(self, *args, **kwargs):
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        kwargs["ssl_context"] = ctx
+        return super().init_poolmanager(*args, **kwargs)
+
+
 class BinanceFutures:
     def __init__(self, base_url: str, api_key: str = "", api_secret: str = "",
                  timeout: float = 10.0, recv_window: int = 5000, session: Optional[requests.Session] = None):
         self.base = base_url.rstrip("/")
+        validate_exchange_url(self.base, check_host=False)
         self._key = api_key
         self._secret = api_secret.encode()
         self.timeout = timeout
         self.recv_window = recv_window
-        self.s = session or requests.Session()
+        if session is None:
+            self.s = requests.Session()
+            self.s.trust_env = False
+            self.s.verify = certifi.where()
+            self.s.max_redirects = 0
+            self.s.mount("https://", TLS12HttpAdapter())
+        else:
+            self.s = session
         self.time_offset = 0
         self.used_weight = 0
 
     def __repr__(self):  # never print secrets
         return f"BinanceFutures({self.base})"
 
+    def _scrub(self, text: str) -> str:
+        out = text
+        sec = self._secret.decode("utf-8", errors="ignore")
+        for s in (self._key, sec):
+            if s and len(s) >= 8:
+                out = out.replace(s, "***")
+        return out
+
     # -- transport --------------------------------------------------------
     def _request(self, method: str, path: str, params: Optional[dict] = None, signed: bool = False):
+        if method == "GET" and self.used_weight >= MAX_SAFE_WEIGHT:
+            raise Unavailable(f"rate-limit guard: used_weight={self.used_weight} >= {MAX_SAFE_WEIGHT}")
+        if isinstance(self.s, requests.Session):
+            validate_exchange_url(self.base, check_host=True)
+            assert_dns_global(urlparse(self.base).hostname or "")
         params = {k: v for k, v in (params or {}).items() if v is not None}
         headers = {}
         mutating = method != "GET"
@@ -99,6 +139,8 @@ class BinanceFutures:
         url = f"{self.base}{path}" + (f"?{q}" if q else "")
         try:
             r = self.s.request(method, url, headers=headers, timeout=self.timeout)
+        except requests.exceptions.TooManyRedirects as e:
+            raise Rejected(f"redirects are forbidden: {type(e).__name__}")
         except requests.exceptions.ConnectTimeout as e:
             raise Unavailable(f"connect timeout: {type(e).__name__}")
         except requests.exceptions.Timeout as e:
@@ -108,12 +150,19 @@ class BinanceFutures:
         w = r.headers.get("X-MBX-USED-WEIGHT-1M")
         if w:
             self.used_weight = int(w)
+        cl = r.headers.get("Content-Length", "")
+        if isinstance(cl, str) and cl.isdigit() and int(cl) > MAX_RESPONSE_BYTES:
+            raise Unavailable(f"response Content-Length {cl} exceeded MAX_RESPONSE_BYTES")
+        raw_bytes = getattr(r, "content", b"")
+        if isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > MAX_RESPONSE_BYTES:
+            raise Unavailable(f"response size {len(raw_bytes)} exceeded MAX_RESPONSE_BYTES")
         try:
             body = r.json()
         except ValueError:
             body = {"msg": r.text[:200]}
         if r.status_code != 200:
-            raise classify(r.status_code, body, mutating)
+            err = classify(r.status_code, body, mutating)
+            raise type(err)(self._scrub(str(err)), err.code, err.status)
         return body
 
     # -- public -------------------------------------------------------------
@@ -125,6 +174,8 @@ class BinanceFutures:
         st = self.server_time()
         local = int((t0 + time.time()) / 2 * 1000)
         self.time_offset = st - local
+        if abs(self.time_offset) > 30_000:
+            log.warning("excessive clock drift vs Binance server: time_offset=%dms", self.time_offset)
         return self.time_offset
 
     def exchange_info_symbol(self, symbol: str) -> dict:

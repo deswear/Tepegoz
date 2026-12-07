@@ -1,0 +1,148 @@
+{
+  "ok": true,
+  "mode": "online_keyless_market_plus_read_only_paper_audit",
+  "generated_at": "2026-12-07T23:00:55+00:00",
+  "paper_telemetry": {
+    "state_dir": "C:\\Users\\lenovo\\argus-trader\\futures-bot\\state_v3",
+    "exists": true,
+    "symbols": {
+      "BTCUSDT": {
+        "day": "2026-12-07",
+        "last_bar_ms": 1796659200000,
+        "last_bar_utc": "2026-12-07T16:00:00+00:00",
+        "daily_pnl": 0,
+        "entries_halted": false,
+        "halt_reason": "",
+        "has_position": false,
+        "position": null,
+        "owned_orders_count": 0,
+        "owned_algos_count": 0,
+        "journal_lines": 7,
+        "last_journal_event": {
+          "_hash": "98b085e97c95c328de04a36e52dc12adf92a783cdf64b7b73c63a6e38f67516c",
+          "_prev": "GENESIS",
+          "event": "PREPARED",
+          "leverage": 3,
+          "mode": "paper",
+          "symbol": "BTCUSDT",
+          "t": 1796683737580
+        }
+      },
+      "ETHUSDT": {
+        "day": "2026-12-07",
+        "last_bar_ms": 1796659200000,
+        "last_bar_utc": "2026-12-07T16:00:00+00:00",
+        "daily_pnl": 0,
+        "entries_halted": false,
+        "halt_reason": "",
+        "has_position": false,
+        "position": null,
+        "owned_orders_count": 0,
+        "owned_algos_count": 0,
+        "journal_lines": 5,
+        "last_journal_event": {
+          "_hash": "0b70df427d08f1173ec0eb45fd4dd32a7ce0c84369d86ae81ec47aa5718def49",
+          "_prev": "GENESIS",
+          "event": "PREPARED",
+          "leverage": 3,
+          "mode": "paper",
+          "symbol": "ETHUSDT",
+          "t": 1796683738801
+        }
+      },
+      "SOLUSDT": {
+        "day": "2026-12-07",
+        "last_bar_ms": 1796659200000,
+        "last_bar_utc": "2026-12-07T16:00:00+00:00",
+        "daily_pnl": 0,
+        "entries_halted": false,
+        "halt_reason": "",
+        "has_position": false,
+        "position": null,
+        "owned_orders_count": 0,
+        "owned_algos_count": 0,
+        "journal_lines": 5,
+        "last_journal_event": {
+          "_hash": "57de117d5465c2df1855e598eec2c811817efe8e3bad048de3433632838fb38c",
+          "_prev": "GENESIS",
+          "event": "PREPARED",
+          "leverage": 3,
+          "mode": "paper",
+          "symbol": "SOLUSDT",
+          "t": 1796683740066
+        }
+      }
+    }
+  },
+  "live_market_snapshot": {
+    "BTCUSDT": {
+      "ok": true,
+      "interval": "4h",
+      "closed_bars_used": 23,
+      "latest_closed_bar_ms": 1796659200000,
+      "latest_closed_bar_utc": "2026-12-07T16:00:00+00:00",
+      "last_close": 47635.2,
+      "window_return_pct": -8.442,
+      "window_range_vol_pct": 31.419,
+      "paper_last_bar_ms": 1796659200000,
+      "lag_bars": 0.0,
+      "lag_hours": 0.0,
+      "stale": false
+    },
+    "ETHUSDT": {
+      "ok": true,
+      "interval": "4h",
+      "closed_bars_used": 23,
+      "latest_closed_bar_ms": 1796659200000,
+      "latest_closed_bar_utc": "2026-12-07T16:00:00+00:00",
+      "last_close": 1454.13,
+      "window_return_pct": -8.485,
+      "window_range_vol_pct": 30.973,
+      "paper_last_bar_ms": 1796659200000,
+      "lag_bars": 0.0,
+      "lag_hours": 0.0,
+      "stale": false
+    },
+    "SOLUSDT": {
+      "ok": true,
+      "interval": "4h",
+      "closed_bars_used": 23,
+      "latest_closed_bar_ms": 1796659200000,
+      "latest_closed_bar_utc": "2026-12-07T16:00:00+00:00",
+      "last_close": 59.53,
+      "window_return_pct": -12.559,
+      "window_range_vol_pct": 35.041,
+      "paper_last_bar_ms": 1796659200000,
+      "lag_bars": 0.0,
+      "lag_hours": 0.0,
+      "stale": false
+    }
+  },
+  "integrity_audit": {
+    "candidate_v3": {
+      "present": true,
+      "idea": "v2_strong_delta_05",
+      "symbol": "BTCUSDT",
+      "interval": "1h",
+      "frozen_at_utc": "2026-12-07T23:00:46+00:00",
+      "forward_start": "2026-12-01",
+      "forward_min_months": 6,
+      "code_sha256_match": true,
+      "variants_cand_hash": "d5fe11af40b2fc3ed73c645869827eb6643b4e1b91f4fda5f193a0a34ffa8627"
+    },
+    "live_gate": {
+      "passed": false,
+      "reasons": [
+        "strategy code differs from the frozen/tested version",
+        "final test failed: final_profit_factor, final_2x_cost_net_return_pct"
+      ]
+    },
+    "candidate_v3_gate": {
+      "passed": false,
+      "reasons": [
+        "forward test not done yet (needs 6 months of data after 2026-12-01; run paper mode meanwhile)"
+      ]
+    }
+  },
+  "regression_gate": null
+}

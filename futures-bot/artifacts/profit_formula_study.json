@@ -1,0 +1,810 @@
+{
+  "v3_params": {
+    "entry_len": 96,
+    "stop_atr_mult": 2.0,
+    "atr_len": 14
+  },
+  "v3_flow_cfg": {
+    "min_bar_delta_ratio": 0.05
+  },
+  "splits": {
+    "development": [
+      "2020-01-01",
+      "2023-01-01"
+    ],
+    "walk_forward_oos": [
+      "2023-01-01",
+      "2025-07-01"
+    ]
+  },
+  "lever1_sizing": {
+    "dev_kelly": {
+      "trades": 176,
+      "expected_r": 0.5467,
+      "win_rate_pct": 25.57,
+      "r_std": 3.7118,
+      "full_kelly": 0.05,
+      "half_kelly": 0.025,
+      "quarter_kelly": 0.0125,
+      "log_growth_at_full": 0.014862
+    },
+    "variants": {
+      "linear_1pct": {
+        "risk_per_trade_pct": 1.0,
+        "compounding": false,
+        "wf_oos": {
+          "trades": 166,
+          "net_pnl": 6709.47,
+          "net_return_pct": 67.09,
+          "expectancy_per_trade": 40.42,
+          "expectancy_r": 0.407,
+          "profit_factor": 1.566,
+          "win_rate_pct": 22.3,
+          "max_drawdown_pct": 14.84,
+          "fees_paid": 1142.86,
+          "funding_paid": 454.47,
+          "skipped_signals": 0,
+          "return_over_dd": 4.521
+        },
+        "wf_oos_2x_cost": {
+          "trades": 166,
+          "net_pnl": 4234.38,
+          "net_return_pct": 42.34,
+          "expectancy_per_trade": 25.51,
+          "expectancy_r": 0.257,
+          "profit_factor": 1.36,
+          "win_rate_pct": 21.1,
+          "max_drawdown_pct": 18.28,
+          "fees_paid": 2053.33,
+          "funding_paid": 399.66,
+          "skipped_signals": 0,
+          "return_over_dd": 2.316
+        }
+      },
+      "compound_1pct": {
+        "risk_per_trade_pct": 1.0,
+        "compounding": true,
+        "wf_oos": {
+          "trades": 166,
+          "net_pnl": 7032.6,
+          "net_return_pct": 70.33,
+          "expectancy_per_trade": 42.37,
+          "expectancy_r": 0.407,
+          "profit_factor": 1.355,
+          "win_rate_pct": 22.3,
+          "max_drawdown_pct": 24.09,
+          "fees_paid": 1877.15,
+          "funding_paid": 681.03,
+          "skipped_signals": 0,
+          "return_over_dd": 2.919
+        },
+        "wf_oos_2x_cost": {
+          "trades": 166,
+          "net_pnl": 3784.29,
+          "net_return_pct": 37.84,
+          "expectancy_per_trade": 22.8,
+          "expectancy_r": 0.257,
+          "profit_factor": 1.221,
+          "win_rate_pct": 21.1,
+          "max_drawdown_pct": 26.39,
+          "fees_paid": 2940.51,
+          "funding_paid": 541.24,
+          "skipped_signals": 0,
+          "return_over_dd": 1.434
+        }
+      },
+      "compound_quarter_kelly": {
+        "risk_per_trade_pct": 1.25,
+        "compounding": true,
+        "wf_oos": {
+          "trades": 166,
+          "net_pnl": 8772.91,
+          "net_return_pct": 87.73,
+          "expectancy_per_trade": 52.85,
+          "expectancy_r": 0.407,
+          "profit_factor": 1.321,
+          "win_rate_pct": 22.3,
+          "max_drawdown_pct": 29.12,
+          "fees_paid": 2586.62,
+          "funding_paid": 927.61,
+          "skipped_signals": 0,
+          "return_over_dd": 3.013
+        },
+        "wf_oos_2x_cost": {
+          "trades": 166,
+          "net_pnl": 4528.61,
+          "net_return_pct": 45.29,
+          "expectancy_per_trade": 27.28,
+          "expectancy_r": 0.257,
+          "profit_factor": 1.197,
+          "win_rate_pct": 21.1,
+          "max_drawdown_pct": 31.9,
+          "fees_paid": 3939.99,
+          "funding_paid": 720.34,
+          "skipped_signals": 0,
+          "return_over_dd": 1.42
+        }
+      },
+      "compound_half_kelly": {
+        "risk_per_trade_pct": 2.5,
+        "compounding": true,
+        "wf_oos": {
+          "trades": 166,
+          "net_pnl": 13387.94,
+          "net_return_pct": 133.88,
+          "expectancy_per_trade": 80.65,
+          "expectancy_r": 0.407,
+          "profit_factor": 1.186,
+          "win_rate_pct": 22.3,
+          "max_drawdown_pct": 49.89,
+          "fees_paid": 6683.66,
+          "funding_paid": 2307.56,
+          "skipped_signals": 0,
+          "return_over_dd": 2.684
+        },
+        "wf_oos_2x_cost": {
+          "trades": 166,
+          "net_pnl": 6507.28,
+          "net_return_pct": 65.07,
+          "expectancy_per_trade": 39.2,
+          "expectancy_r": 0.257,
+          "profit_factor": 1.109,
+          "win_rate_pct": 21.1,
+          "max_drawdown_pct": 53.71,
+          "fees_paid": 10072.22,
+          "funding_paid": 1814.45,
+          "skipped_signals": 0,
+          "return_over_dd": 1.212
+        }
+      }
+    }
+  },
+  "lever2_exits_and_tf": {
+    "v3_1h_base": {
+      "interval": "1h",
+      "risk_per_trade_pct": 1.0,
+      "breakeven_r": null,
+      "trail_atr_mult": null,
+      "wf_oos": {
+        "trades": 166,
+        "net_pnl": 7032.6,
+        "net_return_pct": 70.33,
+        "expectancy_per_trade": 42.37,
+        "expectancy_r": 0.407,
+        "profit_factor": 1.355,
+        "win_rate_pct": 22.3,
+        "max_drawdown_pct": 24.09,
+        "fees_paid": 1877.15,
+        "funding_paid": 681.03,
+        "skipped_signals": 0,
+        "return_over_dd": 2.919
+      },
+      "wf_oos_2x_cost": {
+        "trades": 166,
+        "net_pnl": 3784.29,
+        "net_return_pct": 37.84,
+        "expectancy_per_trade": 22.8,
+        "expectancy_r": 0.257,
+        "profit_factor": 1.221,
+        "win_rate_pct": 21.1,
+        "max_drawdown_pct": 26.39,
+        "fees_paid": 2940.51,
+        "funding_paid": 541.24,
+        "skipped_signals": 0,
+        "return_over_dd": 1.434
+      }
+    },
+    "v3_1h_breakeven_2r": {
+      "interval": "1h",
+      "risk_per_trade_pct": 1.0,
+      "breakeven_r": 2.0,
+      "trail_atr_mult": null,
+      "wf_oos": {
+        "trades": 172,
+        "net_pnl": 2029.27,
+        "net_return_pct": 20.29,
+        "expectancy_per_trade": 11.8,
+        "expectancy_r": 0.134,
+        "profit_factor": 1.163,
+        "win_rate_pct": 20.3,
+        "max_drawdown_pct": 24.07,
+        "fees_paid": 1377.38,
+        "funding_paid": 423.79,
+        "skipped_signals": 0,
+        "return_over_dd": 0.843
+      },
+      "wf_oos_2x_cost": {
+        "trades": 172,
+        "net_pnl": 224.81,
+        "net_return_pct": 2.25,
+        "expectancy_per_trade": 1.31,
+        "expectancy_r": 0.035,
+        "profit_factor": 1.019,
+        "win_rate_pct": 19.2,
+        "max_drawdown_pct": 26.3,
+        "fees_paid": 2270.64,
+        "funding_paid": 356.28,
+        "skipped_signals": 0,
+        "return_over_dd": 0.086
+      }
+    },
+    "v3_1h_chandelier_3atr": {
+      "interval": "1h",
+      "risk_per_trade_pct": 1.0,
+      "breakeven_r": null,
+      "trail_atr_mult": 3.0,
+      "wf_oos": {
+        "trades": 223,
+        "net_pnl": 3326.26,
+        "net_return_pct": 33.26,
+        "expectancy_per_trade": 14.92,
+        "expectancy_r": 0.141,
+        "profit_factor": 1.256,
+        "win_rate_pct": 36.8,
+        "max_drawdown_pct": 14.26,
+        "fees_paid": 1854.04,
+        "funding_paid": 110.17,
+        "skipped_signals": 0,
+        "return_over_dd": 2.332
+      },
+      "wf_oos_2x_cost": {
+        "trades": 224,
+        "net_pnl": 560.46,
+        "net_return_pct": 5.6,
+        "expectancy_per_trade": 2.5,
+        "expectancy_r": 0.033,
+        "profit_factor": 1.047,
+        "win_rate_pct": 34.8,
+        "max_drawdown_pct": 19.53,
+        "fees_paid": 2963.74,
+        "funding_paid": 87.1,
+        "skipped_signals": 0,
+        "return_over_dd": 0.287
+      }
+    },
+    "v3_4h_base": {
+      "interval": "4h",
+      "risk_per_trade_pct": 1.0,
+      "breakeven_r": null,
+      "trail_atr_mult": null,
+      "wf_oos": {
+        "trades": 99,
+        "net_pnl": 6363.47,
+        "net_return_pct": 63.63,
+        "expectancy_per_trade": 64.28,
+        "expectancy_r": 0.551,
+        "profit_factor": 1.809,
+        "win_rate_pct": 37.4,
+        "max_drawdown_pct": 13.84,
+        "fees_paid": 561.23,
+        "funding_paid": 359.98,
+        "skipped_signals": 0,
+        "return_over_dd": 4.598
+      },
+      "wf_oos_2x_cost": {
+        "trades": 99,
+        "net_pnl": 4985.17,
+        "net_return_pct": 49.85,
+        "expectancy_per_trade": 50.36,
+        "expectancy_r": 0.452,
+        "profit_factor": 1.674,
+        "win_rate_pct": 35.4,
+        "max_drawdown_pct": 13.75,
+        "fees_paid": 995.9,
+        "funding_paid": 320.14,
+        "skipped_signals": 0,
+        "return_over_dd": 3.625
+      }
+    }
+  },
+  "lever3_portfolio": {
+    "dev_kelly": {
+      "trades": 496,
+      "expected_r": 0.4376,
+      "win_rate_pct": 25.6,
+      "r_std": 3.7499,
+      "full_kelly": 0.05,
+      "half_kelly": 0.025,
+      "quarter_kelly": 0.0125,
+      "log_growth_at_full": 0.010102
+    },
+    "dev_portfolio_1pct": {
+      "trades": 496,
+      "net_pnl": 9020.09,
+      "net_return_pct": 90.2,
+      "expectancy_per_trade": 18.19,
+      "expectancy_r": 0.438,
+      "profit_factor": 1.454,
+      "win_rate_pct": 25.6,
+      "max_drawdown_pct": 14.25,
+      "fees_paid": 1159.0,
+      "funding_paid": 1810.96,
+      "skipped_signals": 0,
+      "return_over_dd": 6.33
+    },
+    "per_symbol_compound_1pct": {
+      "BTCUSDT": {
+        "wf_oos_10k": {
+          "trades": 166,
+          "net_pnl": 7032.6,
+          "net_return_pct": 70.33,
+          "expectancy_per_trade": 42.37,
+          "expectancy_r": 0.407,
+          "profit_factor": 1.355,
+          "win_rate_pct": 22.3,
+          "max_drawdown_pct": 24.09,
+          "fees_paid": 1877.15,
+          "funding_paid": 681.03,
+          "skipped_signals": 0,
+          "return_over_dd": 2.919
+        },
+        "wf_oos_2x_10k": {
+          "trades": 166,
+          "net_pnl": 3784.29,
+          "net_return_pct": 37.84,
+          "expectancy_per_trade": 22.8,
+          "expectancy_r": 0.257,
+          "profit_factor": 1.221,
+          "win_rate_pct": 21.1,
+          "max_drawdown_pct": 26.39,
+          "fees_paid": 2940.51,
+          "funding_paid": 541.24,
+          "skipped_signals": 0,
+          "return_over_dd": 1.434
+        }
+      },
+      "ETHUSDT": {
+        "wf_oos_10k": {
+          "trades": 161,
+          "net_pnl": 6267.6,
+          "net_return_pct": 62.68,
+          "expectancy_per_trade": 38.93,
+          "expectancy_r": 0.372,
+          "profit_factor": 1.405,
+          "win_rate_pct": 23.0,
+          "max_drawdown_pct": 23.81,
+          "fees_paid": 1167.46,
+          "funding_paid": 605.11,
+          "skipped_signals": 0,
+          "return_over_dd": 2.633
+        },
+        "wf_oos_2x_10k": {
+          "trades": 163,
+          "net_pnl": 2670.34,
+          "net_return_pct": 26.7,
+          "expectancy_per_trade": 16.38,
+          "expectancy_r": 0.191,
+          "profit_factor": 1.206,
+          "win_rate_pct": 22.1,
+          "max_drawdown_pct": 24.1,
+          "fees_paid": 1817.72,
+          "funding_paid": 457.29,
+          "skipped_signals": 0,
+          "return_over_dd": 1.108
+        }
+      },
+      "SOLUSDT": {
+        "wf_oos_10k": {
+          "trades": 150,
+          "net_pnl": 4289.82,
+          "net_return_pct": 42.9,
+          "expectancy_per_trade": 28.6,
+          "expectancy_r": 0.271,
+          "profit_factor": 1.352,
+          "win_rate_pct": 28.0,
+          "max_drawdown_pct": 20.65,
+          "fees_paid": 685.94,
+          "funding_paid": 227.09,
+          "skipped_signals": 0,
+          "return_over_dd": 2.077
+        },
+        "wf_oos_2x_10k": {
+          "trades": 151,
+          "net_pnl": 2667.83,
+          "net_return_pct": 26.68,
+          "expectancy_per_trade": 17.67,
+          "expectancy_r": 0.185,
+          "profit_factor": 1.229,
+          "win_rate_pct": 27.8,
+          "max_drawdown_pct": 21.04,
+          "fees_paid": 1235.57,
+          "funding_paid": 201.01,
+          "skipped_signals": 0,
+          "return_over_dd": 1.268
+        }
+      }
+    },
+    "portfolios": {
+      "portfolio_compound_1pct": {
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "risk_per_trade_pct": 1.0,
+        "dev_max_drawdown_pct": 14.25,
+        "wf_oos": {
+          "trades": 477,
+          "net_pnl": 5857.84,
+          "net_return_pct": 58.58,
+          "expectancy_per_trade": 12.28,
+          "expectancy_r": 0.352,
+          "profit_factor": 1.372,
+          "win_rate_pct": 24.3,
+          "max_drawdown_pct": 17.37,
+          "fees_paid": 1238.33,
+          "funding_paid": 502.53,
+          "skipped_signals": 0,
+          "return_over_dd": 3.372
+        },
+        "wf_oos_2x_cost": {
+          "trades": 480,
+          "net_pnl": 3047.88,
+          "net_return_pct": 30.48,
+          "expectancy_per_trade": 6.35,
+          "expectancy_r": 0.212,
+          "profit_factor": 1.22,
+          "win_rate_pct": 23.5,
+          "max_drawdown_pct": 17.48,
+          "fees_paid": 1990.42,
+          "funding_paid": 398.57,
+          "skipped_signals": 0,
+          "return_over_dd": 1.744
+        }
+      },
+      "portfolio_compound_quarter_kelly": {
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "risk_per_trade_pct": 1.25,
+        "dev_max_drawdown_pct": 17.62,
+        "wf_oos": {
+          "trades": 477,
+          "net_pnl": 7333.03,
+          "net_return_pct": 73.33,
+          "expectancy_per_trade": 15.37,
+          "expectancy_r": 0.352,
+          "profit_factor": 1.346,
+          "win_rate_pct": 24.3,
+          "max_drawdown_pct": 21.17,
+          "fees_paid": 1667.24,
+          "funding_paid": 666.95,
+          "skipped_signals": 0,
+          "return_over_dd": 3.464
+        },
+        "wf_oos_2x_cost": {
+          "trades": 480,
+          "net_pnl": 3673.31,
+          "net_return_pct": 36.73,
+          "expectancy_per_trade": 7.65,
+          "expectancy_r": 0.212,
+          "profit_factor": 1.203,
+          "win_rate_pct": 23.5,
+          "max_drawdown_pct": 21.28,
+          "fees_paid": 2601.96,
+          "funding_paid": 515.92,
+          "skipped_signals": 0,
+          "return_over_dd": 1.726
+        }
+      },
+      "portfolio_compound_half_kelly": {
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "risk_per_trade_pct": 2.5,
+        "dev_max_drawdown_pct": 33.49,
+        "wf_oos": {
+          "trades": 477,
+          "net_pnl": 12730.5,
+          "net_return_pct": 127.31,
+          "expectancy_per_trade": 26.69,
+          "expectancy_r": 0.352,
+          "profit_factor": 1.241,
+          "win_rate_pct": 24.3,
+          "max_drawdown_pct": 37.17,
+          "fees_paid": 4129.07,
+          "funding_paid": 1573.97,
+          "skipped_signals": 0,
+          "return_over_dd": 3.425
+        },
+        "wf_oos_2x_cost": {
+          "trades": 480,
+          "net_pnl": 5507.47,
+          "net_return_pct": 55.07,
+          "expectancy_per_trade": 11.47,
+          "expectancy_r": 0.212,
+          "profit_factor": 1.13,
+          "win_rate_pct": 23.5,
+          "max_drawdown_pct": 37.67,
+          "fees_paid": 6070.55,
+          "funding_paid": 1164.95,
+          "skipped_signals": 0,
+          "return_over_dd": 1.462
+        }
+      }
+    }
+  },
+  "lever4_4h_kelly_portfolio": {
+    "dev_kelly_btc": {
+      "trades": 105,
+      "expected_r": 0.5906,
+      "win_rate_pct": 36.19,
+      "r_std": 2.7117,
+      "full_kelly": 0.05,
+      "half_kelly": 0.025,
+      "quarter_kelly": 0.0125,
+      "log_growth_at_full": 0.021875
+    },
+    "dev_kelly_port": {
+      "trades": 266,
+      "expected_r": 0.3789,
+      "win_rate_pct": 34.21,
+      "r_std": 2.6169,
+      "full_kelly": 0.05,
+      "half_kelly": 0.025,
+      "quarter_kelly": 0.0125,
+      "log_growth_at_full": 0.012446
+    },
+    "variants": {
+      "btc_4h_1pct": {
+        "symbols": [
+          "BTCUSDT"
+        ],
+        "risk_per_trade_pct": 1.0,
+        "wf_oos": {
+          "trades": 99,
+          "net_pnl": 6363.47,
+          "net_return_pct": 63.63,
+          "expectancy_per_trade": 64.28,
+          "expectancy_r": 0.551,
+          "profit_factor": 1.809,
+          "win_rate_pct": 37.4,
+          "max_drawdown_pct": 13.84,
+          "fees_paid": 561.23,
+          "funding_paid": 359.98,
+          "skipped_signals": 0,
+          "return_over_dd": 4.598
+        },
+        "wf_oos_2x_cost": {
+          "trades": 99,
+          "net_pnl": 4985.17,
+          "net_return_pct": 49.85,
+          "expectancy_per_trade": 50.36,
+          "expectancy_r": 0.452,
+          "profit_factor": 1.674,
+          "win_rate_pct": 35.4,
+          "max_drawdown_pct": 13.75,
+          "fees_paid": 995.9,
+          "funding_paid": 320.14,
+          "skipped_signals": 0,
+          "return_over_dd": 3.625
+        }
+      },
+      "btc_4h_quarter_kelly": {
+        "symbols": [
+          "BTCUSDT"
+        ],
+        "risk_per_trade_pct": 1.25,
+        "wf_oos": {
+          "trades": 99,
+          "net_pnl": 8248.8,
+          "net_return_pct": 82.49,
+          "expectancy_per_trade": 83.32,
+          "expectancy_r": 0.551,
+          "profit_factor": 1.758,
+          "win_rate_pct": 37.4,
+          "max_drawdown_pct": 16.9,
+          "fees_paid": 770.4,
+          "funding_paid": 486.54,
+          "skipped_signals": 0,
+          "return_over_dd": 4.881
+        },
+        "wf_oos_2x_cost": {
+          "trades": 99,
+          "net_pnl": 6370.0,
+          "net_return_pct": 63.7,
+          "expectancy_per_trade": 64.34,
+          "expectancy_r": 0.452,
+          "profit_factor": 1.633,
+          "win_rate_pct": 35.4,
+          "max_drawdown_pct": 16.8,
+          "fees_paid": 1347.69,
+          "funding_paid": 426.92,
+          "skipped_signals": 0,
+          "return_over_dd": 3.792
+        }
+      },
+      "btc_4h_half_kelly": {
+        "symbols": [
+          "BTCUSDT"
+        ],
+        "risk_per_trade_pct": 2.5,
+        "wf_oos": {
+          "trades": 99,
+          "net_pnl": 19364.98,
+          "net_return_pct": 193.65,
+          "expectancy_per_trade": 195.61,
+          "expectancy_r": 0.551,
+          "profit_factor": 1.568,
+          "win_rate_pct": 37.4,
+          "max_drawdown_pct": 30.19,
+          "fees_paid": 2339.93,
+          "funding_paid": 1403.94,
+          "skipped_signals": 0,
+          "return_over_dd": 6.414
+        },
+        "wf_oos_2x_cost": {
+          "trades": 99,
+          "net_pnl": 14074.45,
+          "net_return_pct": 140.74,
+          "expectancy_per_trade": 142.17,
+          "expectancy_r": 0.452,
+          "profit_factor": 1.476,
+          "win_rate_pct": 35.4,
+          "max_drawdown_pct": 30.14,
+          "fees_paid": 3852.71,
+          "funding_paid": 1172.95,
+          "skipped_signals": 0,
+          "return_over_dd": 4.67
+        }
+      },
+      "port_4h_1pct": {
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "risk_per_trade_pct": 1.0,
+        "wf_oos": {
+          "trades": 266,
+          "net_pnl": 4461.84,
+          "net_return_pct": 44.62,
+          "expectancy_per_trade": 16.77,
+          "expectancy_r": 0.454,
+          "profit_factor": 1.767,
+          "win_rate_pct": 38.0,
+          "max_drawdown_pct": 8.59,
+          "fees_paid": 354.93,
+          "funding_paid": 212.75,
+          "skipped_signals": 0,
+          "return_over_dd": 5.194
+        },
+        "wf_oos_2x_cost": {
+          "trades": 266,
+          "net_pnl": 3610.73,
+          "net_return_pct": 36.11,
+          "expectancy_per_trade": 13.57,
+          "expectancy_r": 0.381,
+          "profit_factor": 1.646,
+          "win_rate_pct": 37.2,
+          "max_drawdown_pct": 8.43,
+          "fees_paid": 645.0,
+          "funding_paid": 191.52,
+          "skipped_signals": 0,
+          "return_over_dd": 4.284
+        }
+      },
+      "port_4h_quarter_kelly": {
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "risk_per_trade_pct": 1.25,
+        "wf_oos": {
+          "trades": 266,
+          "net_pnl": 5715.32,
+          "net_return_pct": 57.15,
+          "expectancy_per_trade": 21.49,
+          "expectancy_r": 0.454,
+          "profit_factor": 1.733,
+          "win_rate_pct": 38.0,
+          "max_drawdown_pct": 10.64,
+          "fees_paid": 475.48,
+          "funding_paid": 281.6,
+          "skipped_signals": 0,
+          "return_over_dd": 5.371
+        },
+        "wf_oos_2x_cost": {
+          "trades": 266,
+          "net_pnl": 4586.47,
+          "net_return_pct": 45.86,
+          "expectancy_per_trade": 17.24,
+          "expectancy_r": 0.381,
+          "profit_factor": 1.619,
+          "win_rate_pct": 37.2,
+          "max_drawdown_pct": 10.49,
+          "fees_paid": 855.12,
+          "funding_paid": 252.0,
+          "skipped_signals": 0,
+          "return_over_dd": 4.372
+        }
+      },
+      "port_4h_half_kelly": {
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "risk_per_trade_pct": 2.5,
+        "wf_oos": {
+          "trades": 266,
+          "net_pnl": 12765.09,
+          "net_return_pct": 127.65,
+          "expectancy_per_trade": 47.99,
+          "expectancy_r": 0.454,
+          "profit_factor": 1.596,
+          "win_rate_pct": 38.0,
+          "max_drawdown_pct": 20.27,
+          "fees_paid": 1303.48,
+          "funding_paid": 733.22,
+          "skipped_signals": 0,
+          "return_over_dd": 6.297
+        },
+        "wf_oos_2x_cost": {
+          "trades": 266,
+          "net_pnl": 9677.41,
+          "net_return_pct": 96.77,
+          "expectancy_per_trade": 36.38,
+          "expectancy_r": 0.381,
+          "profit_factor": 1.5,
+          "win_rate_pct": 37.2,
+          "max_drawdown_pct": 19.97,
+          "fees_paid": 2224.45,
+          "funding_paid": 628.05,
+          "skipped_signals": 0,
+          "return_over_dd": 4.846
+        }
+      }
+    }
+  },
+  "recommended_paper_config": {
+    "passed": true,
+    "evaluated": 17,
+    "passing_count": 7,
+    "formula_name": "lever4_port_4h_half_kelly",
+    "lever": 4,
+    "symbols": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT"
+    ],
+    "interval": "4h",
+    "risk_per_trade_pct": 2.5,
+    "compounding": true,
+    "breakeven_r": null,
+    "trail_atr_mult": null,
+    "metrics_oos": {
+      "trades": 266,
+      "net_pnl": 12765.09,
+      "net_return_pct": 127.65,
+      "expectancy_per_trade": 47.99,
+      "expectancy_r": 0.454,
+      "profit_factor": 1.596,
+      "win_rate_pct": 38.0,
+      "max_drawdown_pct": 20.27,
+      "fees_paid": 1303.48,
+      "funding_paid": 733.22,
+      "skipped_signals": 0,
+      "return_over_dd": 6.297
+    },
+    "metrics_2x": {
+      "trades": 266,
+      "net_pnl": 9677.41,
+      "net_return_pct": 96.77,
+      "expectancy_per_trade": 36.38,
+      "expectancy_r": 0.381,
+      "profit_factor": 1.5,
+      "win_rate_pct": 37.2,
+      "max_drawdown_pct": 19.97,
+      "fees_paid": 2224.45,
+      "funding_paid": 628.05,
+      "skipped_signals": 0,
+      "return_over_dd": 4.846
+    }
+  }
+}

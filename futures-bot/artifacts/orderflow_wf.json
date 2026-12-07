@@ -1,0 +1,310 @@
+{
+  "protocol": "Pre-registered order-flow walk-forward experiment (v3) on top of v2 (EMA-400h).\n\nPre-registered before running:\n  * Only development + walk-forward (2020-01 .. 2025-07) are used to judge.\n    The v1 final-test holdout (2025-07 .. 2026-12) is never touched for selection.\n  * Same 6-point grid (N in {24, 48, 96}, k in {2.0, 3.0}), same costs, same\n    risk limits, and same anchored walk-forward selection as variants.py.\n  * Fixed pre-registered order-flow filter variants on top of EMA-400h:\n      - v2_baseline:         no order-flow filter (regression anchor vs variants_wf)\n      - v2_bar_delta:        min_bar_delta_ratio = 0.0\n      - v2_cvd24_slope:      require_cvd_24h = True\n      - v2_delta_and_cvd24:  min_bar_delta_ratio = 0.0, require_cvd_24h = True\n      - v2_strong_delta_05:  min_bar_delta_ratio = 0.05\n  * Adoption as candidate_v3 requires on combined walk-forward OOS vs v2_baseline:\n      PF >= v2 PF + 0.05, net_return_pct > v2 net, trades >= 50,\n      max_drawdown_pct <= 30.0, and 2x-cost net_return_pct > v2 2x-cost net.\n",
+  "coverage": {
+    "bars": 60624,
+    "flow_bars": 60624,
+    "aligned_bars": 60624
+  },
+  "results": {
+    "v2_baseline": {
+      "orderflow_cfg": {},
+      "wf_oos": {
+        "trades": 180,
+        "net_pnl": 5166.3,
+        "net_return_pct": 51.66,
+        "expectancy_per_trade": 29.5,
+        "expectancy_r": 0.305,
+        "profit_factor": 1.414,
+        "win_rate_pct": 20.6,
+        "max_drawdown_pct": 25.55,
+        "fees_paid": 1199.81,
+        "funding_paid": 477.94,
+        "skipped_signals": 0
+      },
+      "wf_oos_2x_cost": {
+        "trades": 180,
+        "net_pnl": 2305.15,
+        "net_return_pct": 23.05,
+        "expectancy_per_trade": 15.96,
+        "expectancy_r": 0.167,
+        "profit_factor": 1.227,
+        "win_rate_pct": 19.4,
+        "max_drawdown_pct": 30.29,
+        "fees_paid": 2145.08,
+        "funding_paid": 419.31,
+        "skipped_signals": 0
+      },
+      "params_per_window": [
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        }
+      ],
+      "candidate": false
+    },
+    "v2_bar_delta": {
+      "orderflow_cfg": {
+        "min_bar_delta_ratio": 0.0
+      },
+      "wf_oos": {
+        "trades": 180,
+        "net_pnl": 5165.31,
+        "net_return_pct": 51.65,
+        "expectancy_per_trade": 29.49,
+        "expectancy_r": 0.305,
+        "profit_factor": 1.414,
+        "win_rate_pct": 20.6,
+        "max_drawdown_pct": 25.56,
+        "fees_paid": 1199.57,
+        "funding_paid": 477.97,
+        "skipped_signals": 0
+      },
+      "wf_oos_2x_cost": {
+        "trades": 180,
+        "net_pnl": 2305.39,
+        "net_return_pct": 23.05,
+        "expectancy_per_trade": 15.96,
+        "expectancy_r": 0.167,
+        "profit_factor": 1.227,
+        "win_rate_pct": 19.4,
+        "max_drawdown_pct": 30.29,
+        "fees_paid": 2144.6,
+        "funding_paid": 419.34,
+        "skipped_signals": 0
+      },
+      "params_per_window": [
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        }
+      ],
+      "candidate": false
+    },
+    "v2_cvd24_slope": {
+      "orderflow_cfg": {
+        "require_cvd_24h": true
+      },
+      "wf_oos": {
+        "trades": 209,
+        "net_pnl": 2813.97,
+        "net_return_pct": 28.14,
+        "expectancy_per_trade": 17.33,
+        "expectancy_r": 0.176,
+        "profit_factor": 1.252,
+        "win_rate_pct": 21.5,
+        "max_drawdown_pct": 22.37,
+        "fees_paid": 1476.22,
+        "funding_paid": 369.54,
+        "skipped_signals": 0
+      },
+      "wf_oos_2x_cost": {
+        "trades": 209,
+        "net_pnl": 374.84,
+        "net_return_pct": 3.75,
+        "expectancy_per_trade": 5.83,
+        "expectancy_r": 0.055,
+        "profit_factor": 1.086,
+        "win_rate_pct": 20.1,
+        "max_drawdown_pct": 28.02,
+        "fees_paid": 2605.65,
+        "funding_paid": 329.38,
+        "skipped_signals": 0
+      },
+      "params_per_window": [
+        {
+          "entry_len": 48,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 48,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        }
+      ],
+      "candidate": false
+    },
+    "v2_delta_and_cvd24": {
+      "orderflow_cfg": {
+        "min_bar_delta_ratio": 0.0,
+        "require_cvd_24h": true
+      },
+      "wf_oos": {
+        "trades": 196,
+        "net_pnl": 3255.93,
+        "net_return_pct": 32.56,
+        "expectancy_per_trade": 21.06,
+        "expectancy_r": 0.211,
+        "profit_factor": 1.304,
+        "win_rate_pct": 20.9,
+        "max_drawdown_pct": 22.6,
+        "fees_paid": 1367.07,
+        "funding_paid": 425.41,
+        "skipped_signals": 0
+      },
+      "wf_oos_2x_cost": {
+        "trades": 196,
+        "net_pnl": 790.22,
+        "net_return_pct": 7.9,
+        "expectancy_per_trade": 8.98,
+        "expectancy_r": 0.085,
+        "profit_factor": 1.131,
+        "win_rate_pct": 19.4,
+        "max_drawdown_pct": 27.62,
+        "fees_paid": 2413.9,
+        "funding_paid": 375.16,
+        "skipped_signals": 0
+      },
+      "params_per_window": [
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 48,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        }
+      ],
+      "candidate": false
+    },
+    "v2_strong_delta_05": {
+      "orderflow_cfg": {
+        "min_bar_delta_ratio": 0.05
+      },
+      "wf_oos": {
+        "trades": 166,
+        "net_pnl": 7136.29,
+        "net_return_pct": 71.36,
+        "expectancy_per_trade": 39.29,
+        "expectancy_r": 0.407,
+        "profit_factor": 1.559,
+        "win_rate_pct": 22.3,
+        "max_drawdown_pct": 21.92,
+        "fees_paid": 1121.66,
+        "funding_paid": 453.37,
+        "skipped_signals": 0
+      },
+      "wf_oos_2x_cost": {
+        "trades": 166,
+        "net_pnl": 3938.73,
+        "net_return_pct": 39.39,
+        "expectancy_per_trade": 24.53,
+        "expectancy_r": 0.257,
+        "profit_factor": 1.353,
+        "win_rate_pct": 21.1,
+        "max_drawdown_pct": 24.6,
+        "fees_paid": 2006.45,
+        "funding_paid": 397.55,
+        "skipped_signals": 0
+      },
+      "params_per_window": [
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        },
+        {
+          "entry_len": 96,
+          "stop_atr_mult": 2.0,
+          "atr_len": 14
+        }
+      ],
+      "candidate": true
+    }
+  },
+  "buy_and_hold_wf": {
+    "net_pnl": 46960.65,
+    "net_return_pct": 469.61,
+    "max_drawdown_pct": 32.4,
+    "funding_paid": 7723.9
+  }
+}

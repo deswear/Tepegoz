@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import json
 import logging
 import os
@@ -12,8 +13,10 @@ from . import research
 from .config import from_env, load_dotenv
 from .engine import Engine, StateStore
 from .exchange import BinanceFutures, ExchangeError, PublicMarketData
+from .hardening import InstanceLock, audit_security, build_integrity_manifest, make_rotating_handler
 from .sim import SimExchange
 from .strategy import StrategyParams
+from .vault import seal_env_file
 
 
 class Redact(logging.Filter):
@@ -37,7 +40,7 @@ def setup_logging(s):
     root.handlers.clear()
     red = Redact([s.api_key, s.api_secret])
     for h in (logging.StreamHandler(sys.stdout),
-              logging.FileHandler(os.path.join(s.state_dir, f"tfbot_{s.mode}.log"), encoding="utf-8")):
+              make_rotating_handler(os.path.join(s.state_dir, f"tfbot_{s.mode}.log"))):
         h.setFormatter(fmt)
         h.addFilter(red)
         root.addHandler(h)
@@ -64,25 +67,38 @@ class PaperExchange(SimExchange):
 
 def strategy_version() -> str:
     v = os.environ.get("TFB_STRATEGY", "v1").strip().lower()
-    if v not in ("v1", "v2"):
-        raise SystemExit("TFB_STRATEGY must be v1 or v2")
+    if v not in ("v1", "v2", "v3"):
+        raise SystemExit("TFB_STRATEGY must be v1, v2, or v3")
     return v
 
 
 def frozen_params(s) -> StrategyParams:
-    name = "candidate_v2.json" if strategy_version() == "v2" else "frozen.json"
+    names = {"v1": "frozen.json", "v2": "candidate_v2.json", "v3": "candidate_v3.json"}
+    name = names[strategy_version()]
     with open(os.path.join(s.artifacts_dir, name), encoding="utf-8") as fh:
         return StrategyParams(**json.load(fh)["params"])
 
 
 def build_engine(s, ex):
     from .variants import EMA_LEN_HOURS
-    return Engine(ex, s.mode, s.symbol, s.interval, frozen_params(s), s.limits,
+    ver = strategy_version()
+    if ver == "v3":
+        with open(os.path.join(s.artifacts_dir, "candidate_v3.json"), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        params = StrategyParams(**doc["params"])
+        trend_ema = doc.get("trend_ema", EMA_LEN_HOURS)
+        orderflow_cfg = doc.get("orderflow_cfg", {})
+    else:
+        params = frozen_params(s)
+        trend_ema = EMA_LEN_HOURS if ver == "v2" else None
+        orderflow_cfg = None
+    return Engine(ex, s.mode, s.symbol, s.interval, params, s.limits,
                   StateStore(s.state_dir, s.mode, s.symbol), research.COSTS.total_rate,
                   max_entry_slippage=s.max_entry_slippage, max_signal_delay_ms=s.max_signal_delay_ms,
                   down_alert_after=s.down_alert_after, assumed_taker_fee=research.COSTS.taker_fee,
-                  trend_ema=EMA_LEN_HOURS if strategy_version() == "v2" else None,
-                  long_only=os.environ.get("TFB_LONG_ONLY", "").strip().lower() == "true")
+                  trend_ema=trend_ema,
+                  long_only=os.environ.get("TFB_LONG_ONLY", "").strip().lower() == "true",
+                  orderflow_cfg=orderflow_cfg)
 
 
 def make_exchange(s):
@@ -110,7 +126,11 @@ def preflight(s, args) -> list[str]:
             errs.append("live mode must be selected explicitly with --mode live")
         if not s.live_trading_enabled:
             errs.append("LIVE_TRADING_ENABLED is not true")
-        if strategy_version() == "v2":
+        ver = strategy_version()
+        if ver == "v3":
+            from .orderflow_research import candidate_v3_gate
+            ok, reasons, _ = candidate_v3_gate(s.artifacts_dir, s.symbol, s.interval)
+        elif ver == "v2":
             from .variants import candidate_gate
             ok, reasons, _ = candidate_gate(s.artifacts_dir, s.symbol, s.interval)
         else:
@@ -173,17 +193,19 @@ def cmd_run(s, args):
     if s.mode == "live":
         logging.warning("LIVE MODE: real orders will be sent when a valid signal appears.")
     eng.prepare()
-    while True:
-        if isinstance(ex, PaperExchange):
-            try:
-                ex.refresh_price()
-            except ExchangeError:
-                pass
-        st = eng.step()
-        logging.info("cycle %s", json.dumps(st, default=str))
-        if args.once:
-            return 0
-        time.sleep(s.poll_seconds)
+    lock = nullcontext() if args.once else InstanceLock(os.path.join(s.state_dir, f"{s.mode}_{s.symbol}.lock"))
+    with lock:
+        while True:
+            if isinstance(ex, PaperExchange):
+                try:
+                    ex.refresh_price()
+                except ExchangeError:
+                    pass
+            st = eng.step()
+            logging.info("cycle %s", json.dumps(st, default=str))
+            if args.once:
+                return 0
+            time.sleep(s.poll_seconds)
 
 
 def cmd_control(s, args, key):
@@ -265,6 +287,66 @@ def cmd_forward(s, args):
     return 0
 
 
+def cmd_orderflow_variants(s, args):
+    from . import orderflow_research
+    out = orderflow_research.run(args.cache, os.path.join(s.artifacts_dir, "orderflow_wf.json"))
+    for n, r in out["results"].items():
+        m = r["wf_oos"]
+        print(f"{n:22s} trades={m['trades']} net={m['net_return_pct']}% PF={m['profit_factor']} "
+              f"DD={m['max_drawdown_pct']}% 2x-cost net={r['wf_oos_2x_cost']['net_return_pct']}% candidate={r['candidate']}")
+    return 0
+
+
+def cmd_orderflow_freeze(s, args):
+    from . import orderflow_research
+    print(json.dumps(orderflow_research.freeze_v3(args.cache, s.artifacts_dir), indent=2))
+    return 0
+
+
+def cmd_profit_study(s, args):
+    from . import profit_formula
+    st = profit_formula.run_study(args.cache, s.artifacts_dir)
+    print("== LEVER 1: SIZING & KELLY ==")
+    for n, r in st["lever1_sizing"]["variants"].items():
+        m, m2 = r["wf_oos"], r["wf_oos_2x_cost"]
+        print(f"  {n:24s} risk={r['risk_per_trade_pct']:5.2f}% trades={m['trades']} net={m['net_return_pct']:7.2f}% PF={m['profit_factor']} DD={m['max_drawdown_pct']}% 2x={m2['net_return_pct']}%")
+    print("== LEVER 2: EXITS & TIMEFRAME ==")
+    for n, r in st["lever2_exits_and_tf"].items():
+        m, m2 = r["wf_oos"], r["wf_oos_2x_cost"]
+        print(f"  {n:24s} iv={r['interval']} trades={m['trades']} net={m['net_return_pct']:7.2f}% PF={m['profit_factor']} DD={m['max_drawdown_pct']}% 2x={m2['net_return_pct']}%")
+    print("== LEVER 3: MULTI-ASSET PORTFOLIO ==")
+    for n, r in st["lever3_portfolio"]["portfolios"].items():
+        m, m2 = r["wf_oos"], r["wf_oos_2x_cost"]
+        print(f"  {n:32s} risk={r['risk_per_trade_pct']:5.2f}% trades={m['trades']} net={m['net_return_pct']:7.2f}% PF={m['profit_factor']} DD={m['max_drawdown_pct']}% 2x={m2['net_return_pct']}%")
+    print("== LEVER 4: 4H + PORTFOLIO + KELLY ==")
+    for n, r in st.get("lever4_4h_kelly_portfolio", {}).get("variants", {}).items():
+        m, m2 = r["wf_oos"], r["wf_oos_2x_cost"]
+        print(f"  {n:32s} risk={r['risk_per_trade_pct']:5.2f}% trades={m['trades']} net={m['net_return_pct']:7.2f}% PF={m['profit_factor']} DD={m['max_drawdown_pct']}% 2x={m2['net_return_pct']}%")
+    print("RECOMMENDED:", json.dumps(st["recommended_paper_config"], indent=2))
+    return 0
+
+
+def cmd_seal_env(args):
+    res = seal_env_file(args.env_file)
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+def cmd_build_manifest(s, args):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = os.path.join(s.artifacts_dir, "integrity_manifest.json")
+    doc = build_integrity_manifest(root, out)
+    print(json.dumps({"manifest": out, "files": len(doc["files"])}, indent=2))
+    return 0
+
+
+def cmd_audit(s, args):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    rep = audit_security(root, args.env_file, os.path.join(s.artifacts_dir, "integrity_manifest.json"))
+    print(json.dumps(rep, indent=2))
+    return 0 if rep["ok"] else 2
+
+
 def spot_preflight(mode: str, args) -> list[str]:
     errs = []
     budget = float(os.environ.get("SPOT_BUDGET_USDT", "0") or 0)
@@ -290,9 +372,13 @@ def cmd_spot(args):
         return 2
     state_dir = os.environ.get("TFB_STATE_DIR", "state")
     os.makedirs(state_dir, exist_ok=True)
+    red = Redact([os.environ.get("BINANCE_LIVE_API_KEY", ""), os.environ.get("BINANCE_LIVE_API_SECRET", "")])
+    handlers = [make_rotating_handler(os.path.join(state_dir, f"spot_{mode}.log")),
+                logging.StreamHandler()]
+    for h in handlers:
+        h.addFilter(red)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
-                        handlers=[logging.FileHandler(os.path.join(state_dir, f"spot_{mode}.log"), encoding="utf-8"),
-                                  logging.StreamHandler()])
+                        handlers=handlers, force=True)
     path = os.path.join(state_dir, f"spot_{mode}.json")
     if args.command == "spot-resume":
         if os.path.exists(path):
@@ -319,14 +405,18 @@ def cmd_spot(args):
     bot = spot.SpotBot(ex, path, budget, loss)
     if mode == "paper":
         ex.bal = {"USDT": bot.st["cash"], "BTC": bot.st["btc"]}
-    spot.run_loop(bot, once=args.once)
+    lock = nullcontext() if args.once else InstanceLock(os.path.join(state_dir, f"spot_{mode}.lock"))
+    with lock:
+        spot.run_loop(bot, once=args.once)
     return 0
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="tfbot")
     ap.add_argument("command", choices=["backtest", "check", "run", "halt-entries", "resume-entries",
-                                        "close-all", "status", "testnet-drill", "variants", "forward-eval", "spot", "spot-resume"])
+                                        "close-all", "status", "testnet-drill", "variants", "forward-eval",
+                                        "orderflow-variants", "orderflow-freeze", "profit-study",
+                                        "seal-env", "build-manifest", "audit", "spot", "spot-resume"])
     ap.add_argument("--mode", choices=["paper", "testnet", "live"], default=None)
     ap.add_argument("--once", action="store_true", help="run a single cycle")
     ap.add_argument("--now", action="store_true", help="close-all: execute immediately from this process")
@@ -335,14 +425,20 @@ def main(argv=None):
     ap.add_argument("--env-file", default=".env")
     ap.add_argument("--data-end", default=None, help="forward-eval: first day after the last full month (YYYY-MM-01)")
     args = ap.parse_args(argv)
+    if args.command == "seal-env":
+        return cmd_seal_env(args)
     load_dotenv(args.env_file)
     if args.command in ("spot", "spot-resume"):
         return cmd_spot(args)
-    mode = "backtest" if args.command in ("backtest", "variants", "forward-eval") else (args.mode or ("paper" if os.environ.get("TFB_MODE", "paper") == "live" else None))
+    backtest_cmds = ("backtest", "variants", "forward-eval", "orderflow-variants", "orderflow-freeze",
+                     "profit-study", "build-manifest", "audit")
+    mode = "backtest" if args.command in backtest_cmds else (args.mode or ("paper" if os.environ.get("TFB_MODE", "paper") == "live" else None))
     s = from_env(mode)
     setup_logging(s)
     return {"backtest": cmd_backtest, "check": cmd_check, "run": cmd_run, "status": cmd_status,
             "testnet-drill": cmd_drill, "variants": cmd_variants, "forward-eval": cmd_forward,
+            "orderflow-variants": cmd_orderflow_variants, "orderflow-freeze": cmd_orderflow_freeze,
+            "profit-study": cmd_profit_study, "build-manifest": cmd_build_manifest, "audit": cmd_audit,
             "halt-entries": lambda s, a: cmd_control(s, a, "halt_entries"),
             "resume-entries": lambda s, a: cmd_control(s, a, "resume_entries"),
             "close-all": lambda s, a: cmd_control(s, a, "close_all")}[args.command](s, args)

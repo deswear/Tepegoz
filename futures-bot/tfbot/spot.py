@@ -15,11 +15,13 @@ import json
 import logging
 import math
 import os
+import secrets
+import shutil
 import time
-import uuid
 from typing import Optional
 
-from .exchange import BinanceFutures, NotFound, UnknownStatus
+from .exchange import BinanceFutures, NotFound, Rejected, Unavailable, UnknownStatus
+from .hardening import append_chained_journal
 
 SYMBOL = "BTCUSDT"
 SMA_LEN = 200
@@ -136,8 +138,18 @@ class SpotBot:
     # -- state ---------------------------------------------------------------
     def _load(self) -> dict:
         if os.path.exists(self.path):
-            with open(self.path, encoding="utf-8") as fh:
-                return json.load(fh)
+            try:
+                with open(self.path, encoding="utf-8") as fh:
+                    st = json.load(fh)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"corrupt spot state file {self.path}; refusing to reset live state") from exc
+            for k in ("cash", "btc", "target"):
+                v = st.get(k)
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                    raise RuntimeError(f"invalid spot state field {k}={v!r}; refusing to run")
+            if st["cash"] < 0.0 or st["btc"] < 0.0 or not (0.0 <= st["target"] <= 1.0):
+                raise RuntimeError("out-of-range spot state values; refusing to run")
+            return st
         return {"cash": self.budget, "btc": 0.0, "last_bar": None, "month": None, "month_start_equity": None,
                 "target": 0.0, "halted": False, "pending": None}
 
@@ -145,12 +157,18 @@ class SpotBot:
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(self.st, fh, indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if os.path.exists(self.path):
+            try:
+                shutil.copyfile(self.path, self.path + ".bak")
+            except OSError:
+                pass
         os.replace(tmp, self.path)
 
     def journal(self, event: str, **kw):
         rec = {"ts": self.now(), "event": event, **kw}
-        with open(self.path.replace(".json", ".journal.jsonl"), "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec) + "\n")
+        append_chained_journal(self.path.replace(".json", ".journal.jsonl"), rec)
         logging.info("%s %s", event, json.dumps(kw))
 
     # -- orders --------------------------------------------------------------
@@ -169,11 +187,22 @@ class SpotBot:
         self.journal("FILL", side=side, qty=qty, quote=quote, fee_btc=fee_btc, fee_usdt=fee_usdt)
 
     def _order(self, side: str, quote=None, qty=None) -> bool:
-        cid = "spot2s-" + uuid.uuid4().hex[:20]
+        if quote is not None and (not math.isfinite(quote) or quote <= 0.0 or quote > self.budget * 1.05):
+            self.journal("ORDER_BLOCKED", side=side, reason="fat-finger quote exceeds budget guardrail")
+            return False
+        if qty is not None and (not math.isfinite(qty) or qty <= 0.0):
+            self.journal("ORDER_BLOCKED", side=side, reason="fat-finger non-positive qty")
+            return False
+        cid = "spot2s-" + secrets.token_hex(10)
         self.st["pending"] = {"cid": cid, "side": side}
         self.save()
         try:
             o = self.ex.market_order(SYMBOL, side, cid, quote=quote, qty=qty)
+        except (Rejected, Unavailable) as exc:
+            self.st["pending"] = None
+            self.save()
+            self.journal("ORDER_FAILED", side=side, reason=str(exc))
+            return False
         except UnknownStatus:
             try:
                 o = self.ex.query_order(SYMBOL, cid)
@@ -212,6 +241,9 @@ class SpotBot:
         srv = self.ex.server_time() if hasattr(self.ex, "server_time") else now   # trust the exchange clock
         closed = [k for k in kl if int(k[6]) < srv]
         if len(closed) < SMA_LEN + 5:
+            return None
+        if hasattr(self.ex, "server_time") and srv - int(closed[-1][6]) > 36 * 3_600_000:
+            logging.warning("spot bar stale (age=%ds); skipping decision", (srv - int(closed[-1][6])) // 1000)
             return None
         last = int(closed[-1][0])
         px = self.ex.price(SYMBOL)

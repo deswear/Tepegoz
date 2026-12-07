@@ -227,3 +227,37 @@ Binance'in resmî arşivi USDⓈ-M için günlük olarak şunları yayımlıyor.
 3. **Canlı veri kaydedici:** Canlıda aynı göstergeler Binance websocket akışlarından hesaplanacak. Her kayıtta `exchange_time` ve `received_at` ayrı tutulacak. Veri gecikirse filtre "bilinmiyor" sayılacak ve giriş yapılmayacak.
 4. **Paper deneyi:** Önce `TFB_STRATEGY=v3` gibi ayrı bir sürümle yalnızca paper modunda çalıştırılacak. Canlı kapı, v2'de olduğu gibi dondurma sonrası ileri teste bağlı olacak.
 5. **Ekip aracının rolü:** Tarayıcıdaki order-flow-screener ve MCP, insanın görsel kontrolü veya Claude ile analiz için kullanılabilir. Bot kararlarının veri kaynağı olmayacak.
+
+## Order-Flow (`v3`) Walk-Forward Sonuçları (2026-12-08)
+- **Uygulama:** `tfbot/orderflow.py`, `tfbot/orderflow_research.py`, `tfbot/engine.py`, `tfbot/cli.py`, `tests/test_orderflow.py`.
+- **Veri kapsamı:** `BTCUSDT` 1h kline arşivi (`2020-01` → `2026-11`), `60.624 / 60.624` mumda tam `taker_buy_volume` hizalaması (`bar_delta = 2 * taker_buy_volume - volume`, `delta_ratio = bar_delta / volume`, 24 saatlik yuvarlanan `cvd_24h`). Göstergeler yalnızca kapanmış mumları (`<= t`) kullanır; veri eksikse girişi fail-closed engeller, çıkışı ve stop'u asla engellemez.
+- **Ön kayıtlı protokol:** `EMA-400h` (`v2_baseline`) üzerinde 4 sabit filtre; aynı 6 noktalı ızgara ve anchored walk-forward (OOS `2023-01` → `2025-07`). Sonuçlar: `artifacts/orderflow_wf.json`. Komut: `python -m tfbot orderflow-variants --cache data_cache`.
+
+| Varyant | İşlem | Net getiri | PF | Maks. düşüş | 2x maliyet net | Aday mı? |
+|---|---|---|---|---|---|---|
+| `v2_baseline` (`EMA-400h`) | 180 | +%51,66 | 1,414 | %25,55 | +%23,05 | – |
+| `v2_bar_delta` (`delta_ratio > 0`) | 180 | +%51,65 | 1,414 | %25,56 | +%23,05 | Hayır |
+| `v2_cvd24_slope` (`cvd_24h` uyumlu) | 209 | +%28,14 | 1,252 | %22,37 | +%3,75 | Hayır |
+| `v2_delta_and_cvd24` | 196 | +%32,56 | 1,304 | %22,60 | +%7,90 | Hayır |
+| **`v2_strong_delta_05` (`min_bar_delta_ratio = 0.05`)** | **166** | **+%71,36** | **1,559** | **%21,92** | **+%39,39** | **Evet** |
+
+- **Sonuç:** Yalnızca **`v2_strong_delta_05`** (kırılım mumunda yönle uyumlu en az `%5` net agresif hacim dengesizliği) aday ölçütlerini geçti (`PF +0,145`, net getiri `+19,70` puan, maks. düşüş `-3,63` puan, 2x maliyette `+16,34` puan iyileşme).
+- **Dondurulan aday:** `artifacts/candidate_v3.json` (`2026-12-07 22:11 UTC`, `N=96, k=2.0, EMA 400, min_bar_delta_ratio=0.05`). Canlı kapı, 2026-12-01 sonrası en az 6 aylık ileri test (`candidate_v3_forward.json`) tamamlanana kadar kapalıdır; o zamana kadar `TFB_STRATEGY=v3` ile yalnızca paper modunda çalıştırılabilir.
+
+## Kâr Maksimizasyon Formülü Çalışması (2026-12-08)
+- **Uygulama:** `tfbot/profit_formula.py`, `tests/test_profit_formula.py`, `python -m tfbot profit-study --cache data_cache`, sonuçlar: `artifacts/profit_formula_study.json`.
+- **Protokol:** Fractional Kelly $f^*$ yalnızca geliştirme döneminde (`2020-01` → `2023-01`) hesaplandı; tüm formüller hiç görülmemiş OOS penceresinde (`2023-01` → `2025-07`) test edildi (`2025-07` sonrası holdout kullanılmadı). Güvenlik eşikleri: `DD ≤ %30`, `2x maliyet net > 0`, `PF ≥ 1,40`, `işlem ≥ 50`, `risk ≤ %2,5`.
+
+| Kaldıraç / Formül | Risk / İşlem | İşlem | Net Getiri | PF | Maks. Düşüş | 2x Maliyet Net | Durum |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 1h `BTC` sabit `%1` (`linear_1pct`) | `%1,00` | 166 | `+%67,09` | 1,566 | `%14,84` | `+%42,34` | Geçti |
+| 1h `BTC` bileşik `%1` (`compound_1pct`) | `%1,00` | 166 | `+%70,33` | 1,355 | `%24,09` | `+%37,84` | PF < 1,40 |
+| 1h `BTC` Çeyrek-Kelly (`quarter_kelly`) | `%1,25` | 166 | `+%87,73` | 1,321 | `%29,12` | `+%45,29` | PF < 1,40 |
+| 1h `BTC` Yarım-Kelly (`half_kelly`) | `%2,50` | 166 | `+%133,88` | 1,186 | `%49,89` | `+%65,07` | DD > %30 |
+| 1h `BTC` Breakeven `2R` / Chandelier `3·ATR` | `%1,00` | 172 / 223 | `+%20,29` / `+%33,26` | 1,163 / 1,256 | `%24,07` / `%14,26` | `+%2,25` / `+%5,60` | Elendi |
+| 4h `BTC` tek varlık (`btc_4h_1pct`) | `%1,00` | 99 | `+%63,63` | **1,809** | `%13,84` | `+%49,85` | Geçti |
+| 4h `BTC` Yarım-Kelly (`btc_4h_half_kelly`) | `%2,50` | 99 | `+%193,65` | 1,568 | `%30,19` | `+%140,74` | DD > %30 |
+| **4h `BTC+ETH+SOL` Yarım-Kelly (`port_4h_half_kelly`)** | **`%2,50` / kol** | **266** | **`+%127,65`** | **1,596** | **`%20,27`** | **`+%96,77`** | **Kazanan** |
+
+- **Neden kazandı:** 4 saatlik mumlara çıkmak gürültüyü ve komisyon/kaymayı keserek `PF`'yi yükseltti; sermayeyi `BTCUSDT`, `ETHUSDT`, `SOLUSDT` arasında üçe bölüp bileşik Half-Kelly (`%2,50` / kol ≈ toplam portföyde `%0,83` risk) kullanmak tek varlıktaki `%30,19` düşüşü `%20,27`'ye indirirken (`R/DD = 6,297`) getiriyi `+%127,65`'e (`2x` maliyette `+%96,77`) çıkardı.
+- **Paper uygulama:** `run_v3_paper.py` (`TFBot-FuturesV3-Paper`, yalnızca paper mod, `state_v3/`) bu formülle çalıştırıldı. Canlı moda geçiş için 2026-12-01 sonrası ileri test doğrulaması gereklidir.

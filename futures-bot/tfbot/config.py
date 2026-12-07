@@ -11,6 +11,7 @@ from typing import Optional
 
 from .exchange import LIVE_URL, TESTNET_URL
 from .risk import RiskLimits
+from .vault import unseal_secret
 
 MODES = ("backtest", "paper", "testnet", "live")
 
@@ -28,7 +29,7 @@ def load_dotenv(path: str = ".env") -> None:
             k, v = line.split("=", 1)
             k, v = k.strip(), v.strip().strip('"').strip("'")
             if k:
-                vals[k] = v          # a later line for the same name wins (lines appended at the end)
+                vals[k] = unseal_secret(v)  # decrypt dpapi: secrets strictly in memory
     for k, v in vals.items():
         if k not in os.environ:
             os.environ[k] = v

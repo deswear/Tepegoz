@@ -14,11 +14,14 @@ import json
 import logging
 import math
 import os
+import secrets
+import shutil
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from .exchange import ExchangeError, NotFound, Rejected, Unavailable, UnknownStatus
+from .hardening import append_chained_journal
 from .risk import RiskLimits, SymbolFilters, daily_pnl, fmt, round_tick, size_position
 from .strategy import DonchianStrategy, StrategyParams
 
@@ -38,8 +41,11 @@ class StateStore:
 
     def load(self) -> dict:
         if os.path.exists(self.path):
-            with open(self.path, encoding="utf-8") as fh:
-                return json.load(fh)
+            try:
+                with open(self.path, encoding="utf-8") as fh:
+                    return json.load(fh)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"corrupt state file {self.path}; refusing to silently reset") from exc
         return {}
 
     def save(self, state: dict) -> None:
@@ -48,11 +54,15 @@ class StateStore:
             json.dump(state, fh, indent=1, sort_keys=True)
             fh.flush()
             os.fsync(fh.fileno())
+        if os.path.exists(self.path):
+            try:
+                shutil.copyfile(self.path, self.path + ".bak")
+            except OSError:
+                pass
         os.replace(tmp, self.path)
 
     def journal(self, rec: dict) -> None:
-        with open(self.journal_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec, sort_keys=True) + "\n")
+        append_chained_journal(self.journal_path, rec)
 
     def read_control(self) -> dict:
         if not os.path.exists(self.control_path):
@@ -89,13 +99,17 @@ class Engine:
                  down_alert_after: int = 3, clock: Callable[[], int] = lambda: int(time.time() * 1000),
                  sleep: Callable[[float], None] = time.sleep, query_retries: int = 3,
                  assumed_taker_fee: float = 0.0005, require_isolated: bool = True,
-                 trend_ema: Optional[int] = None, long_only: bool = False):
+                 trend_ema: Optional[int] = None, long_only: bool = False,
+                 orderflow_cfg: Optional[dict] = None,
+                 allowed_external_symbols: Optional[set[str]] = None):
         self.ex, self.mode, self.symbol, self.interval = ex, mode, symbol, interval
         self.ims = INTERVAL_MS[interval]
         self.strategy = DonchianStrategy(params)
         self.params = params
         self.trend_ema = trend_ema            # v2 candidate: EMA trend filter on entries
         self.long_only = long_only            # spot-like: never open shorts
+        self.orderflow_cfg = dict(orderflow_cfg) if orderflow_cfg else None
+        self.allowed_external_symbols = {s.upper() for s in (allowed_external_symbols or ())} - {self.symbol}
         self.kline_limit = 1500 if trend_ema else 1000
         self.limits = limits
         self.store = store
@@ -115,7 +129,7 @@ class Engine:
         self.st.setdefault("owned_orders", [])
         self.st.setdefault("owned_algos", [])
         self.st.setdefault("seq", 0)
-        self.st.setdefault("session", format(self.clock() // 1000, "x")[-6:])
+        self.st.setdefault("session", f"{self.symbol[:3].lower()}{secrets.token_hex(3)}")
         self.st.setdefault("entries_halted", False)
         self.st.setdefault("halt_reason", "")
         self.st.setdefault("position", None)
@@ -252,17 +266,25 @@ class Engine:
             if not amt:
                 continue
             if p["symbol"] != self.symbol:
+                if p["symbol"] in self.allowed_external_symbols:
+                    continue
                 out.append(f"unowned position {p['symbol']} {amt}")
             elif not self.st["position"] and not self.st["pending"]:
                 out.append(f"position {p['symbol']} {amt} is not in the bot's records")
             elif self.st["position"] and math.copysign(1, amt) != self.st["position"]["side"]:
                 out.append(f"position side mismatch on {p['symbol']}: exchange {amt}")
         for o in orders:
+            sym = o.get("symbol")
+            if sym != self.symbol and sym in self.allowed_external_symbols:
+                continue
             if o.get("clientOrderId") not in owned_o:
-                out.append(f"unowned open order {o.get('symbol')} {o.get('clientOrderId')}")
+                out.append(f"unowned open order {sym} {o.get('clientOrderId')}")
         for a in algos:
+            sym = a.get("symbol")
+            if sym != self.symbol and sym in self.allowed_external_symbols:
+                continue
             if a.get("clientAlgoId") not in owned_a:
-                out.append(f"unowned open algo order {a.get('symbol')} {a.get('clientAlgoId')}")
+                out.append(f"unowned open algo order {sym} {a.get('clientAlgoId')}")
         return out
 
     def _fresh(self, kl: list, server_time: int) -> tuple[bool, str]:
@@ -600,7 +622,22 @@ class Engine:
         L = [float(k[3]) for k in closed]
         C = [float(k[4]) for k in closed]
         strat = self.strategy
-        if self.trend_ema or self.long_only:
+        flow_extra = {}
+        if self.orderflow_cfg is not None:
+            from .data import Bar
+            from .orderflow import OrderFlowDonchian, compute_flow_from_raw_klines
+            bars = [Bar(int(k[0]), float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5]), int(k[6]))
+                    for k in closed]
+            flow = compute_flow_from_raw_klines(closed)
+            strat = OrderFlowDonchian(self.params, bars, [], flow, trend_ema=self.trend_ema,
+                                      long_only=self.long_only, **self.orderflow_cfg)
+            dr = flow.delta_ratio[-1] if flow.delta_ratio else None
+            c24 = flow.cvd_24h[-1] if flow.cvd_24h else None
+            flow_extra = {
+                "bar_delta_ratio": round(dr, 4) if dr is not None else None,
+                "cvd_24h": round(c24, 2) if c24 is not None else None,
+            }
+        elif self.trend_ema or self.long_only:
             from .data import Bar
             from .variants import FilteredDonchian
             bars = [Bar(int(k[0]), float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5]), int(k[6]))
@@ -613,7 +650,7 @@ class Engine:
         self.st["last_bar"] = int(last[0])
         late = server_time - int(last[6]) > self.max_delay
         self.journal("SIGNAL", bar_open=int(last[0]), close=C[t], action=sig.action, side=sig.side,
-                     reason=sig.reason, late=late)
+                     reason=sig.reason, late=late, **flow_extra)
         if sig.action == "EXIT" and p:
             self.st["position"]["exit_requested"] = "signal exit: " + sig.reason
             self.save()
@@ -632,6 +669,16 @@ class Engine:
         self.save()
 
     def enter(self, sig, ref_price: float) -> None:
+        if (
+            not math.isfinite(ref_price)
+            or ref_price <= 0.0
+            or not math.isfinite(sig.stop_distance)
+            or sig.stop_distance <= 0.0
+            or (sig.stop_distance / ref_price) > 0.50
+        ):
+            self.journal("RISK_DECISION", ok=False, qty=0.0,
+                         reason="fat-finger circuit breaker: invalid price or stop > 50%")
+            return
         acct = self.ex.account()
         avail = self._available(acct)
         d = size_position(ref_price, sig.stop_distance, avail, self.limits, self.filters, self.cost_rate)

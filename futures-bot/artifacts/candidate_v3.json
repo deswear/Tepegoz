@@ -1,0 +1,36 @@
+{
+  "frozen_at_utc": "2026-12-07T23:00:46+00:00",
+  "idea": "v2_strong_delta_05",
+  "trend_ema": 400,
+  "orderflow_cfg": {
+    "min_bar_delta_ratio": 0.05
+  },
+  "params": {
+    "entry_len": 96,
+    "stop_atr_mult": 2.0,
+    "atr_len": 14
+  },
+  "symbol": "BTCUSDT",
+  "interval": "1h",
+  "selected_on": [
+    "2020-01-01",
+    "2026-12-01"
+  ],
+  "forward_start": "2026-12-01",
+  "forward_min_months": 6,
+  "criteria": {
+    "final_min_trades": 30,
+    "final_min_profit_factor": 1.1,
+    "final_min_net_return_pct": 0.0,
+    "final_min_expectancy": 0.0,
+    "final_max_drawdown_pct": 30.0,
+    "final_2x_cost_min_net_return_pct": 0.0
+  },
+  "code_sha256": "04da2fdcdf44b02a142acec672f837e9223e9c4e94b1cd546cd9158b3d6cca77",
+  "costs": {
+    "taker_fee": 0.0005,
+    "half_spread": 5e-05,
+    "slippage": 0.0002,
+    "funding": true
+  }
+}

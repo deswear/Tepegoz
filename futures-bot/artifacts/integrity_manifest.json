@@ -1,0 +1,34 @@
+{
+  "files": {
+    "evo_online_eval.py": "2094930e322fa5937ad240d87036865734373001aeba23c326ab2f4b824b192d",
+    "run_spot_live.py": "4eebe28b590562755fc6b085a649fa69fa7ab5b6f149d65bf803625152fe6eb9",
+    "run_v2_paper.py": "02d55cc6b6414f0a4a5eeb8baf74dd83d83474298260b492fe21933d9ac55659",
+    "run_v3_live.py": "76112df913241f142d4204f1a9c30090976dbec532707b8e2a3b76eafbc8e9b7",
+    "run_v3_paper.py": "8f32cb7531f3fcf24a1119313c0c73daeef2772d626df9c87b92939716e5be00",
+    "tfbot/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tfbot/__main__.py": "f35124e530c67e144b61bdfca212301084982fc1408a2315f382617faa6e920f",
+    "tfbot/backtest.py": "5f771f713e0f0d1b334c2a1fa9e50a18e03ac28282fedcf692863c9869016b5a",
+    "tfbot/cli.py": "67f43a06bccf2c9a94601ef5444f999feca4b4fe02c6b437fb8f02d32168897e",
+    "tfbot/config.py": "26bc16afd63e46f65094d380995bc5e2ff86093094e202dcb6c5bca6e6605041",
+    "tfbot/data.py": "350c1615b427262f8009b6900194ddafc06337acd5f29067813d900b7218a855",
+    "tfbot/engine.py": "fb92d9519518696df8e6f2767a0e05edf037ba77c7a54ecb514ec3056eb53665",
+    "tfbot/exchange.py": "8ec463b0d9a055398a4d07ca7104316ecfabf4f96b8000af9c8afc8ae400758c",
+    "tfbot/hardening.py": "b9730f352678e087994d34e6685de48006ed814573ddc6ed380c43d1c3dcc6a5",
+    "tfbot/orderflow.py": "3c290e6327b3261f1329119be7fe3b2b6f7664c041245c7b8ae19d54f0fb29e6",
+    "tfbot/orderflow_research.py": "54b4380a3869e14cfe087fd1fbf3f208256654ef2ec661e5ea6eefde16b39edb",
+    "tfbot/profit_formula.py": "79e0220d2cf5e2da8109f836a887e0de04a2268e577dc3aa67012e5f62446f53",
+    "tfbot/research.py": "29f0819178e628450dfe448dc31d7955e7509643367ba65a60198ad2b3f3652a",
+    "tfbot/risk.py": "a7b226e8180b9235c3865995f29978ebb7cda55751a219d87862ea51beb80e84",
+    "tfbot/sim.py": "49ea0032adef9d489eaf5ce2f4826f99d18d508b2b53a4b5903caa852043cc91",
+    "tfbot/spot.py": "32fa4526c372069feedb1e368ddc64e6d0da23502b7a2625aebe2fd14d8f4b3e",
+    "tfbot/strategy.py": "967a27ce506a9b57943e0a71fa45f984493baa1fc5e81965118bd98452ce3fa5",
+    "tfbot/variants.py": "a005d24762b42ae36beffe6217c3e0f36f66c63e3a0d8add155768c4bc0c7541",
+    "tfbot/vault.py": "b0b265ff18b6036c6d484e1f37191c50271c2bc1c0bbaf15de8b04722cd2941e"
+  },
+  "globs": [
+    "tfbot/*.py",
+    "run_*.py",
+    "evo_online_eval.py"
+  ],
+  "hmac_sha256": "a2253a7dc9b670a0f555d09c69794f260b63d47b44b348dd57818bb4e4cf5b99"
+}
