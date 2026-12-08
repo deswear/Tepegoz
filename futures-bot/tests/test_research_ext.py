@@ -16,7 +16,7 @@ from tfbot.sim import SimExchange
 from tfbot.strategy import Signal, StrategyParams
 
 from research_ext.adoption import passes
-from research_ext.depth_archive import download_days, load_depth_events
+from research_ext.depth_archive import download_days, iter_oi_and_taker, load_depth_events
 from research_ext.depth_features import BarFeatures, build_bar_features, entry_allowed
 from research_ext.depth_filter import DepthOIFilter
 from research_ext.kronos_shadow import (
@@ -161,6 +161,18 @@ def test_archive_cache_reads_zip_and_skips_404(tmp_path, monkeypatch):
     events = load_depth_events("BTCUSDT", "2099-01-01", "2099-01-02", str(tmp_path), band_pct=1)
     assert len(events) == 1
     assert events[0][1] == pytest.approx(0.5)
+
+
+def test_metrics_rows_keep_oi_when_top_trader_is_blank():
+    rows = [[
+        "2022-12-01 00:00:00", "BTCUSDT", "127166.35", "2181544268.78", "", "", "1.25", "0.80",
+    ], [
+        "2022-12-01 00:05:00", "BTCUSDT", "1", "", "", "", "1.2", "0.5",
+    ]]
+    parsed = list(iter_oi_and_taker(rows))
+    assert len(parsed) == 1
+    assert parsed[0][1] == pytest.approx(2181544268.78)
+    assert parsed[0][2] == pytest.approx(0.80)
 
 
 def test_adoption_thresholds_match_v3_rule():

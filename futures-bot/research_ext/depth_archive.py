@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Iterable
 
 from tfbot import data
-from tfbot.orderflow import parse_book_depth_csv, parse_metrics_csv
+from tfbot.orderflow import _parse_ts_ms, parse_book_depth_csv
 
 BASE = "https://data.binance.vision/data/futures/um/daily"
 
@@ -77,6 +77,16 @@ def load_depth_events(symbol: str, start: str, end: str, cache_dir: str,
     return events
 
 
+def iter_oi_and_taker(rows: Iterable[list[str]]):
+    """OI value and taker ratio. Blank top-trader columns are ignored; blank OI or taker drops the row."""
+    for row in rows:
+        if not row or not row[0][:1].isdigit() or len(row) < 8:
+            continue
+        if not row[3].strip() or not row[7].strip():
+            continue
+        yield _parse_ts_ms(row[0]), float(row[3]), float(row[7])
+
+
 def load_metric_events(symbol: str, start: str, end: str, cache_dir: str) -> tuple[list[tuple[int, float]], list[tuple[int, float]]]:
     """(open-interest value events, taker long/short ratio events)."""
     oi: list[tuple[int, float]] = []
@@ -85,10 +95,9 @@ def load_metric_events(symbol: str, start: str, end: str, cache_dir: str) -> tup
         path = _zip_path(cache_dir, "metrics", symbol, day)
         if not os.path.exists(path):
             continue
-        for row in parse_metrics_csv(data._rows_from_zip(path)):
-            ts = int(row["timestamp_ms"])
-            oi.append((ts, float(row["open_interest_value"])))
-            taker.append((ts, float(row["taker_long_short_vol_ratio"])))
+        for ts, oi_val, taker_ratio in iter_oi_and_taker(data._rows_from_zip(path)):
+            oi.append((ts, oi_val))
+            taker.append((ts, taker_ratio))
     oi.sort()
     taker.sort()
     return oi, taker

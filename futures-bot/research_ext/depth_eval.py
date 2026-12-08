@@ -42,12 +42,14 @@ def prepare(cache_dir: str, spec: dict | None = None) -> dict:
     depth_start = "2022-12-01"
     depth_end = "2025-06-30"
     archives = ensure_archives(symbol, depth_start, depth_end, depth_start, depth_end, cache_dir)
+    print(f"archives cached book={archives['bookDepth']['cached']} metrics={archives['metrics']['cached']}", flush=True)
     bars = data.load_bars(symbol, interval, "2020-01", kline_end, cache_dir)
     funding = data.load_funding(symbol, "2020-01", kline_end, cache_dir)
     flow = compute_flow_series(bars, load_kline_flow(symbol, interval, "2020-01", kline_end, cache_dir))
     rules = spec["feature_rules"]
     depth = load_depth_events(symbol, depth_start, depth_end, cache_dir, band_pct=int(rules["depth_band_pct"]))
     oi, taker = load_metric_events(symbol, depth_start, depth_end, cache_dir)
+    print(f"bars={len(bars)} depth_events={len(depth)} oi_events={len(oi)}", flush=True)
     features = build_bar_features(
         [b.close_time for b in bars], depth, oi, taker,
         bar_ms=int(uni["bar_ms"]), oi_lookback_ms=int(rules["oi_lookback_ms"]),
