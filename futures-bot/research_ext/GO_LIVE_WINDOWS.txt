@@ -1,0 +1,74 @@
+TFBot-FuturesV3-Live Kronos flag.
+
+Set TFB_KRONOS_FILTER only if the PR says every live ETHUSDT+SOLUSDT 4h seed
+PASSed. If it does not, stop after the backup. Do not edit .env.
+
+The argus-canli checkout has uncommitted local work (about 12 files). These
+steps never switch that checkout and never stash, reset, clean, or pull it.
+The scheduled task stays pointed at that same folder. A second worktree is
+only used to fetch the PR. The patch is applied only after git apply --check
+succeeds. If the check fails, stop. Do not force the patch.
+
+1. From the existing repo folder, save the local work. This does not change files.
+
+    git status --short > %USERPROFILE%\Desktop\argus-local-status.txt
+    git diff > %USERPROFILE%\Desktop\argus-local.diff
+    git diff --cached > %USERPROFILE%\Desktop\argus-local-staged.diff
+
+   Open the status file and confirm the local changes are listed. Do not run
+   git checkout, git switch, git reset, git clean, git stash, or git pull here.
+
+2. Fetch the PR into a new folder. The current folder stays on argus-canli.
+
+    git fetch origin cursor/research-of-kronos-timesfm-0d04
+    git worktree add ..\argus-kronos-pr origin/cursor/research-of-kronos-timesfm-0d04
+
+3. From the existing repo folder, test the patch against the dirty tree.
+
+    git diff bb6f8d1c3127f387486e79a3f3c3de262cfed573 origin/cursor/research-of-kronos-timesfm-0d04 > %TEMP%\kronos-pr.patch
+    git apply --check %TEMP%\kronos-pr.patch
+
+   If that command fails, STOP. Local edits overlap the PR. Do not reset.
+   If it exits 0:
+
+    git apply %TEMP%\kronos-pr.patch
+
+4. Install into the venv the task already uses. Do not replace .venv or .env.
+
+    futures-bot\.venv\Scripts\python.exe -m pip install -r futures-bot\requirements-research.txt
+    git clone --depth 1 https://github.com/shiyu-coder/Kronos.git futures-bot\third_party\Kronos
+
+   If futures-bot\third_party\Kronos already exists, do not delete it. Use that
+   path below. Write one line into a new path file, the full path of the Kronos
+   folder (the folder that contains model\). No API keys.
+
+    futures-bot\.venv\Lib\site-packages\kronos-repo.pth
+
+5. Rebuild the integrity manifest with the key already on this machine.
+   Run from the futures-bot directory. If the key file is missing, the command
+   stops and does not create a key.
+
+    cd futures-bot
+    .venv\Scripts\python.exe -c "import os,sys; p=r'artifacts\.manifest.key.dpapi'; sys.exit('STOP: existing DPAPI key missing; refusing to create one') if not os.path.isfile(p) else None; from tfbot.hardening import build_integrity_manifest; build_integrity_manifest('.', 'artifacts/integrity_manifest.json')"
+
+6. Gate. If the PR does not say every live-book seed PASS, do not do step 7.
+
+7. Edit futures-bot\.env in place. Add one line. Do not rewrite the rest.
+
+    TFB_KRONOS_FILTER=agree
+
+8. Confirm the task, then restart only that task. Do not create a task and do
+   not change its action path. The launcher docstring name is TFBot-FuturesV3-Live.
+   If query shows a different name, use that name.
+
+    schtasks /Query /TN "TFBot-FuturesV3-Live" /FO LIST
+    schtasks /End /TN "TFBot-FuturesV3-Live"
+    schtasks /Run /TN "TFBot-FuturesV3-Live"
+
+Rollback, filter off, code left in place:
+
+    Remove or comment only the TFB_KRONOS_FILTER line in futures-bot\.env.
+    schtasks /End /TN "TFBot-FuturesV3-Live"
+    schtasks /Run /TN "TFBot-FuturesV3-Live"
+
+   Do not git revert. With the flag unset, entries match plain v3.

@@ -15,6 +15,13 @@ class ModelUnavailable(RuntimeError):
     pass
 
 
+def bar_seed(seed: int, open_time_ms: int) -> int:
+    """Deterministic torch seed for one bar. Independent of call order."""
+    if int(seed) <= 0:
+        raise ValueError("seed must be positive")
+    return (int(seed) * 1_000_003 + int(open_time_ms) // 1000) % (2**31 - 1)
+
+
 @dataclass(frozen=True)
 class DirectionForecast:
     direction: int
@@ -111,10 +118,12 @@ def _bars_from_raw(closed_klines):
 class HuggingFaceKronos:
     """Real mini model. ``predict`` averages ``sample_count`` paths (library behavior)."""
 
-    def __init__(self, predictor, spec: dict):
+    def __init__(self, predictor, spec: dict, seed: int | None = None):
         self.predictor = predictor
         self.spec = spec
         self.model_id = spec["model_id"]
+        self.seed = seed
+        self.cache: dict[int, DirectionForecast] = {}
 
     def forecast_prefix(self, bars_through_now) -> DirectionForecast:
         import pandas as pd
@@ -123,6 +132,13 @@ class HuggingFaceKronos:
         window = list(bars_through_now)[-lookback:]
         if len(window) < 8:
             raise ModelUnavailable("not enough bars for Kronos")
+        # Bar identity, not timestamp: ETH and SOL share open times on 4h bars.
+        key = id(window[-1])
+        if key in self.cache:
+            return self.cache[key]
+        if self.seed is not None:
+            import torch
+            torch.manual_seed(bar_seed(self.seed, int(window[-1].open_time)))
         rows = []
         stamps = []
         for b in window:
@@ -145,13 +161,15 @@ class HuggingFaceKronos:
         )
         last = float(window[-1].close)
         predicted = float(pred["close"].iloc[-1])
-        return DirectionForecast(_direction(predicted, last), predicted, last, self.model_id)
+        fc = DirectionForecast(_direction(predicted, last), predicted, last, self.model_id)
+        self.cache[key] = fc
+        return fc
 
     def direction_from_klines(self, closed_klines) -> int:
         return self.forecast_prefix(_bars_from_raw(closed_klines)).direction
 
 
-def load_kronos_backend() -> HuggingFaceKronos:
+def load_kronos_backend(seed: int | None = None) -> HuggingFaceKronos:
     spec = kronos_spec()
     if spec["model_id"] != "NeoQuasar/Kronos-mini":
         raise ModelUnavailable("pre-registered model is Kronos-mini only")
@@ -170,4 +188,4 @@ def load_kronos_backend() -> HuggingFaceKronos:
     tokenizer = KronosTokenizer.from_pretrained(spec["tokenizer_id"])
     model = Kronos.from_pretrained(spec["model_id"])
     predictor = KronosPredictor(model, tokenizer, device=device, max_context=int(spec["max_context"]))
-    return HuggingFaceKronos(predictor, spec)
+    return HuggingFaceKronos(predictor, spec, seed=seed)

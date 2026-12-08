@@ -24,6 +24,7 @@ from research_ext.kronos_shadow import (
     DirectionForecast,
     KronosFilterStrategy,
     ModelUnavailable,
+    bar_seed,
     hit,
 )
 from research_ext.live_hook import _latest_ratio, _oi_change, filter_entry
@@ -74,6 +75,29 @@ def test_live_launchers_and_candidate_v3_bytes_unchanged():
         assert "research_ext" not in text
         assert "kronos" not in text
         assert "timesfm" not in text
+
+
+def test_seed_rule_and_live_book_match_the_launcher():
+    spec = json.loads((ROOT / "artifacts" / "candidate_kronos_seeds.json").read_text(encoding="utf-8"))
+    assert spec["registered_before_evaluation"] is True
+    assert spec["seeds"] == [1, 2, 3, 4, 5]
+    live = spec["books"]["live_eth_sol_4h"]
+    assert live["symbols"] == ["ETHUSDT", "SOLUSDT"]
+    assert live["interval"] == "4h"
+    assert live["v3"]["entry_len"] == 24
+    assert live["v3"]["stop_atr_mult"] == 2.0
+    assert live["v3"]["atr_len"] == 14
+    assert live["v3"]["trend_ema"] == 100
+    assert live["v3"]["orderflow_cfg"] == {"min_bar_delta_ratio": 0.05}
+    text = (ROOT / "run_v3_live.py").read_text(encoding="utf-8")
+    assert "SYMBOLS = (\"ETHUSDT\", \"SOLUSDT\")" in text
+    assert "INTERVAL = \"4h\"" in text
+    assert "StrategyParams(entry_len=24, stop_atr_mult=2.0, atr_len=14)" in text
+    assert "TREND_EMA = 100" in text
+    assert bar_seed(1, 1_700_000_000_000) == bar_seed(1, 1_700_000_000_000)
+    assert bar_seed(1, 1_700_000_000_000) != bar_seed(2, 1_700_000_000_000)
+    with pytest.raises(ValueError):
+        bar_seed(0, 1)
 
 
 def test_prereg_uses_frozen_v3_params():
@@ -302,10 +326,9 @@ def test_kronos_prefix_has_no_lookahead_and_timesfm_refuses_v3_weights():
     with pytest.raises(ModelUnavailable):
         assert_allowed_model("google/timesfm-3.0-200m-pytorch")
 
-    import numpy as np
-    q = np.zeros((1, 3, 10))
-    q[0, :, 1] = [10, 11, 9]
-    q[0, :, 9] = [12, 18, 13]
+    q = [[[0, 10, 0, 0, 0, 0, 0, 0, 0, 12],
+          [0, 11, 0, 0, 0, 0, 0, 0, 0, 18],
+          [0, 9, 0, 0, 0, 0, 0, 0, 0, 13]]]
     assert range_from_quantiles(q) == pytest.approx(9.0)
 
     class Range:

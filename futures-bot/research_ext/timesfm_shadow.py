@@ -19,15 +19,34 @@ class RangeForecast:
     model_id: str
 
 
-def range_from_quantiles(quantiles, q10_index: int = 1, q90_index: int = 9) -> float:
-    """max(q90) - min(q10) over the horizon. ``quantiles`` is (horizon, 10) or (1, horizon, 10)."""
-    import numpy as np
-    arr = np.asarray(quantiles, dtype=float)
-    if arr.ndim == 3:
-        arr = arr[0]
-    if arr.ndim != 2 or arr.shape[1] <= max(q10_index, q90_index):
+def _rows(quantiles):
+    """(horizon, quantiles) rows from a nested list or a 2d/3d array."""
+    data = quantiles.tolist() if hasattr(quantiles, "tolist") else quantiles
+    if not data:
         raise ModelUnavailable("TimesFM quantile head did not return q10/q90")
-    width = float(np.max(arr[:, q90_index]) - np.min(arr[:, q10_index]))
+    first = data[0]
+    if not hasattr(first, "__len__"):
+        raise ModelUnavailable("TimesFM quantile head did not return q10/q90")
+    inner = first[0]
+    if hasattr(inner, "__len__") and not isinstance(inner, (str, bytes)):
+        data = first
+    return data
+
+
+def range_from_quantiles(quantiles, q10_index: int = 1, q90_index: int = 9) -> float:
+    """max(q90) - min(q10) over the horizon. Shape (horizon, 10) or (1, horizon, 10)."""
+    rows = _rows(quantiles)
+    need = max(q10_index, q90_index)
+    q10s, q90s = [], []
+    for row in rows:
+        seq = list(row)
+        if len(seq) <= need:
+            raise ModelUnavailable("TimesFM quantile head did not return q10/q90")
+        q10s.append(float(seq[q10_index]))
+        q90s.append(float(seq[q90_index]))
+    if not q10s:
+        raise ModelUnavailable("TimesFM quantile head did not return q10/q90")
+    width = max(q90s) - min(q10s)
     if width < 0:
         raise ModelUnavailable("quantile crossing left a negative range")
     return width

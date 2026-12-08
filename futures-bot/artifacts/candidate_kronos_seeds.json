@@ -1,0 +1,85 @@
+{
+  "id": "kronos_agree_seeds_v1",
+  "registered_before_evaluation": true,
+  "variant": "kronos_agree",
+  "model_id": "NeoQuasar/Kronos-mini",
+  "tokenizer_id": "NeoQuasar/Kronos-Tokenizer-2k",
+  "lookback": 256,
+  "pred_len": 1,
+  "sample_count": 4,
+  "temperature": 1.0,
+  "top_p": 0.9,
+  "max_context": 512,
+  "direction_rule": "sign of (mean predicted close minus last close); 0 fails closed. Same as candidate_kronos.json.",
+  "seed_rule": "Before each forecast, torch.manual_seed((seed * 1000003 + open_time_ms // 1000) mod (2^31-1)). The same bar gets the same sample for a seed no matter the call order. Seeds are not chosen after seeing results.",
+  "seeds": [1, 2, 3, 4, 5],
+  "summary_rule": "A book passes only if every seed passes the adoption rule against plain v3 on that same book. Median seed is the middle net_return_pct of the five. Worst seed is the lowest net_return_pct.",
+  "adoption_vs_plain_v3": {
+    "min_pf_improvement": 0.05,
+    "net_return_pct_must_exceed_baseline": true,
+    "min_trades": 50,
+    "max_drawdown_pct": 30.0,
+    "two_x_cost_net_return_pct_must_exceed_baseline": true,
+    "copied_from": "tfbot/orderflow_research.py candidate rule versus its baseline"
+  },
+  "books": {
+    "btc_1h": {
+      "symbol": "BTCUSDT",
+      "interval": "1h",
+      "bar_ms": 3600000,
+      "v3": {
+        "source": "artifacts/candidate_v3.json",
+        "entry_len": 96,
+        "stop_atr_mult": 2.0,
+        "atr_len": 14,
+        "trend_ema_hours": 400,
+        "orderflow_cfg": {"min_bar_delta_ratio": 0.05}
+      },
+      "walk_forward": {
+        "oos_start": "2023-01-01",
+        "oos_end": "2025-07-01",
+        "step_months": 6,
+        "holdout_not_used": ["2025-07-01", "2026-12-01"]
+      },
+      "start_equity": 10000,
+      "sizing": "tfbot.research RESEARCH_LIMITS and RESEARCH_FILTERS"
+    },
+    "live_eth_sol_4h": {
+      "symbols": ["ETHUSDT", "SOLUSDT"],
+      "interval": "4h",
+      "bar_ms": 14400000,
+      "bar_source": "resample complete 1h groups of 4 with tfbot.profit_formula.resample_bars_and_flow (Binance 4h boundaries)",
+      "v3": {
+        "source": "futures-bot/run_v3_live.py",
+        "entry_len": 24,
+        "stop_atr_mult": 2.0,
+        "atr_len": 14,
+        "trend_ema": 100,
+        "orderflow_cfg": {"min_bar_delta_ratio": 0.05}
+      },
+      "data_start": {"ETHUSDT": "2020-01", "SOLUSDT": "2020-10"},
+      "walk_forward": {
+        "oos_start": "2023-01-01",
+        "oos_end": "2025-07-01",
+        "step_months": 6,
+        "holdout_not_used": ["2025-07-01", "2026-12-01"]
+      },
+      "combination": "Each sleeve is walk-forward chained from sleeve_start_equity. Equity curves are summed and trades concatenated. Combined start equity is combined_start_equity. Same forward-fill as profit_formula.combine_portfolio_results.",
+      "sleeve_start_equity": 5000,
+      "combined_start_equity": 10000,
+      "sizing": "Research 1% risk and 3x leverage on the sleeve's own equity. Live Half-Kelly 2.5% is not used; the adoption thresholds were defined under the research sizing.",
+      "limits": {
+        "max_capital": 5000,
+        "risk_per_trade": 0.01,
+        "max_position_notional": 1000000000000,
+        "max_leverage": 3,
+        "daily_max_loss": 1000000000000
+      },
+      "filters": {
+        "ETHUSDT": {"tick_size": 0.01, "step_size": 0.001, "min_qty": 0.001, "max_qty": 10000, "min_notional": 20},
+        "SOLUSDT": {"tick_size": 0.01, "step_size": 0.1, "min_qty": 0.1, "max_qty": 100000, "min_notional": 5}
+      },
+      "costs": "tfbot.research.COSTS"
+    }
+  }
+}
