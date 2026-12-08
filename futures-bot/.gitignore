@@ -2,6 +2,7 @@
 state/
 state_v3/
 state_v3_live/
+state_v3_shadow/
 data_cache/
 .venv/
 __pycache__/

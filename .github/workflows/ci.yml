@@ -2,9 +2,8 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, master]
   push:
-    branches: [main, master]
+    branches: [main, master, argus-canli]
 
 permissions:
   contents: read
@@ -27,3 +26,20 @@ jobs:
 
       - name: Syntax check & unit tests
         run: npm run check && npm test
+
+  futures-bot:
+    name: futures-bot unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests
+        working-directory: futures-bot
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pytest tests -q --tb=short

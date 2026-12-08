@@ -23,9 +23,38 @@ from typing import Callable, Optional
 from .exchange import ExchangeError, NotFound, Rejected, Unavailable, UnknownStatus
 from .hardening import append_chained_journal
 from .risk import RiskLimits, SymbolFilters, daily_pnl, fmt, round_tick, size_position
-from .strategy import DonchianStrategy, StrategyParams
+from .strategy import DonchianStrategy, Signal, StrategyParams
 
 log = logging.getLogger("tfbot.engine")
+
+# Opt-in research filters. Empty / 0 / false / off keeps the v3 decision unchanged
+# and does not import research_ext, Kronos, or TimesFM.
+_RESEARCH_FLAG_NAMES = ("TFB_DEPTH_OI_FILTER", "TFB_KRONOS_FILTER", "TFB_TIMESFM_FILTER")
+_RESEARCH_FLAG_OFF = {"", "0", "false", "off", "no", "none"}
+
+
+def research_filters_enabled() -> bool:
+    for name in _RESEARCH_FLAG_NAMES:
+        if os.environ.get(name, "").strip().lower() not in _RESEARCH_FLAG_OFF:
+            return True
+    return False
+
+
+def research_filter_applies(orderflow_cfg) -> bool:
+    """v3 order-flow sleeves only. Spot and v1/v2 engines never consult the flags."""
+    return bool(orderflow_cfg) and research_filters_enabled()
+
+
+def apply_research_filters(sig: Signal, *, symbol: str, interval: str, closed_klines, atr: float) -> Signal:
+    """Lazy entry filter. Exits are returned untouched. Errors fail closed on entries."""
+    if sig.action != "ENTER":
+        return sig
+    try:
+        from research_ext.live_hook import filter_entry
+        return filter_entry(sig, symbol=symbol, interval=interval, closed_klines=closed_klines, atr=atr)
+    except Exception as exc:
+        log.warning("research filter fail-closed (%s)", type(exc).__name__)
+        return Signal("NONE", reason=f"research filter error: {type(exc).__name__}")
 
 INTERVAL_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000,
                "2h": 7_200_000, "4h": 14_400_000, "6h": 21_600_000, "12h": 43_200_000, "1d": 86_400_000}
@@ -647,6 +676,11 @@ class Engine:
         t = len(closed) - 1
         p = self.st["position"]
         sig = strat.decide(H, L, C, t, p["side"] if p else 0, atr[t])
+        if research_filter_applies(self.orderflow_cfg):
+            sig = apply_research_filters(
+                sig, symbol=self.symbol, interval=self.interval, closed_klines=closed,
+                atr=float(atr[t]) if atr[t] is not None else 0.0,
+            )
         self.st["last_bar"] = int(last[0])
         late = server_time - int(last[6]) > self.max_delay
         self.journal("SIGNAL", bar_open=int(last[0]), close=C[t], action=sig.action, side=sig.side,

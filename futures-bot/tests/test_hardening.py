@@ -3,6 +3,7 @@ import json
 import math
 import os
 import socket
+import sys
 
 import certifi
 import pytest
@@ -31,7 +32,10 @@ from tfbot.spot import DAY_MS, SpotBot
 from tfbot.strategy import Signal, StrategyParams
 from tfbot.vault import is_sealed, seal_env_file, seal_secret, unseal_secret
 
+_win32 = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI manifest signing requires Windows")
 
+
+@_win32
 def test_dpapi_round_trip_and_tamper_fail_closed():
     secret = "DummyTestApiSecretValue_0123456789ABCDEF"
     sealed = seal_secret(secret)
@@ -46,6 +50,7 @@ def test_dpapi_round_trip_and_tamper_fail_closed():
         unseal_secret(tampered)
 
 
+@_win32
 def test_seal_env_file_and_transparent_load_dotenv(tmp_path, monkeypatch):
     env_file = tmp_path / ".env"
     test_key = "FakeTestKey_998877665544332211"
@@ -139,6 +144,7 @@ def test_corrupt_state_files_raise_runtime_error(tmp_path):
         SpotBot(object(), spot_path, 100.0)
 
 
+@_win32
 def test_integrity_manifest_detects_tamper(tmp_path):
     pkg = tmp_path / "tfbot"
     pkg.mkdir()
@@ -282,6 +288,7 @@ def test_bounded_console_log_and_secret_leak_scan(tmp_path):
     assert leaks == ["leak.py:1"]
 
 
+@_win32
 def test_signed_manifest_tamper_detection(tmp_path):
     pkg = tmp_path / "tfbot"
     pkg.mkdir()

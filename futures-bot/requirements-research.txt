@@ -1,0 +1,10 @@
+# Optional research stack for Kronos and TimesFM shadow scripts.
+# The live bot does not install this file and does not import it.
+# TimesFM 3.0 weights are not listed: their license is non-commercial.
+# Use only google/timesfm-2.5-200m-pytorch (Apache-2.0).
+-r requirements.txt
+numpy==2.1.3
+pandas==2.2.3
+torch==2.5.1
+huggingface_hub==0.26.5
+timesfm>=1.2.0
