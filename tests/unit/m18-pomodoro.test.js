@@ -13,7 +13,7 @@ describe("M18: Pomodoro restart", () => {
     assert.ok(scriptMatch, "pomodoro functions missing from index.html");
 
     const start = html.indexOf("const POMO_LENGTH_SEC");
-    const end = html.indexOf("function getTasks()");
+    const end = html.indexOf("function readLegacyTasks");
     assert.ok(start !== -1 && end > start);
     const source = html.slice(start, end);
 

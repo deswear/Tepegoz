@@ -2287,21 +2287,103 @@
       renderPomo();
     }
 
-    function getTasks() {
-      try { return JSON.parse(localStorage.getItem("jarvis_tasks") || "[]"); } catch { return []; }
+    function readLegacyTasks() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem("jarvis_tasks") || "[]");
+        return Array.isArray(parsed) ? parsed.filter((t) => t && typeof t.text === "string" && t.text.trim()) : [];
+      } catch {
+        return [];
+      }
     }
-    function saveTasks(t) { localStorage.setItem("jarvis_tasks", JSON.stringify(t)); renderTasks(); }
-    function addTask() {
+
+    function renderTasks(list) {
+      const box = document.getElementById("taskList");
+      if (!box) return;
+      const tasks = Array.isArray(list) ? list : [];
+      box.innerHTML = tasks.length ? tasks.map((t) => `
+        <div class="item">
+          <span data-action="toggle-task" data-id="${escHtml(t.id)}" style="cursor:pointer;text-decoration:${t.done ? "line-through" : "none"};color:${t.done ? "#64748b" : "#fff"};">
+            ${t.done ? "✅" : "⬜"} ${escHtml(t.text)}
+          </span>
+          <button type="button" class="danger" data-action="delete-task" data-id="${escHtml(t.id)}" style="padding:4px 8px;font-size:11px;">Sil</button>
+        </div>
+      `).join("") : '<div style="font-size:12px;color:var(--muted);text-align:center;padding:8px;">Görev yok.</div>';
+    }
+
+    async function loadTasks() {
+      const res = await fetch("/api/tasks");
+      const data = await readApiJson(res);
+      if (!res.ok || !data || !Array.isArray(data.tasks)) {
+        showToast(apiErrorText(data, "Görevler yüklenemedi."));
+        return;
+      }
+      let tasks = data.tasks;
+      if (tasks.length === 0) {
+        const legacy = readLegacyTasks();
+        if (legacy.length) {
+          let moved = true;
+          for (const item of legacy) {
+            const saved = await fetch("/api/tasks", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text: item.text, done: Boolean(item.done) }),
+            });
+            const savedData = await readApiJson(saved);
+            if (!saved.ok || !savedData) {
+              moved = false;
+              break;
+            }
+            tasks = savedData.tasks || tasks;
+          }
+          if (moved) localStorage.removeItem("jarvis_tasks");
+        }
+      }
+      renderTasks(tasks);
+    }
+
+    async function addTask() {
       const input = document.getElementById("taskInput");
       const text = input.value.trim();
       if (!text) return;
-      const tasks = getTasks();
-      tasks.unshift({ id: Date.now(), text, done: false });
+      const res = await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const data = await readApiJson(res);
+      if (!res.ok || !data || data.ok === false) {
+        showToast(apiErrorText(data, "Görev eklenemedi."));
+        return;
+      }
       input.value = "";
-      saveTasks(tasks);
+      renderTasks(data.tasks);
     }
-    function toggleTask(id) { saveTasks(getTasks().map((t) => t.id === id ? { ...t, done: !t.done } : t)); }
-    function delTask(id) { saveTasks(getTasks().filter((t) => t.id !== id)); }
+
+    async function toggleTask(id) {
+      const res = await fetch("/api/tasks", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      const data = await readApiJson(res);
+      if (!res.ok || !data || data.ok === false) {
+        showToast(apiErrorText(data, "Görev güncellenemedi."));
+        return;
+      }
+      renderTasks(data.tasks);
+    }
+
+    async function delTask(id) {
+      const res = await fetch("/api/tasks?id=" + encodeURIComponent(id), { method: "DELETE" });
+      const data = await readApiJson(res);
+      if (!res.ok || !data || data.ok === false) {
+        showToast(apiErrorText(data, "Görev silinemedi."));
+        return;
+      }
+      renderTasks(data.tasks);
+    }
+
+    loadTasks();
 
     async function loadTopProcesses() {
       try {
@@ -2391,19 +2473,6 @@
       await fetch("/api/notes?id=" + encodeURIComponent(id), { method: "DELETE" });
       loadNotes();
     }
-
-    function renderTasks() {
-      const box = document.getElementById("taskList");
-      box.innerHTML = getTasks().map((t) => `
-        <div class="item">
-          <span data-action="toggle-task" data-id="${escHtml(t.id)}" style="cursor:pointer;text-decoration:${t.done ? "line-through" : "none"};color:${t.done ? "#64748b" : "#fff"};">
-            ${t.done ? "✅" : "⬜"} ${escHtml(t.text)}
-          </span>
-          <button type="button" class="danger" data-action="delete-task" data-id="${escHtml(t.id)}" style="padding:4px 8px;font-size:11px;">Sil</button>
-        </div>
-      `).join("");
-    }
-    renderTasks();
 
     async function loadArchitecture() {
       try {
@@ -3647,10 +3716,10 @@
           deleteNote(actionEl.dataset.id || "");
           break;
         case "toggle-task":
-          toggleTask(Number(actionEl.dataset.id));
+          toggleTask(actionEl.dataset.id || "");
           break;
         case "delete-task":
-          delTask(Number(actionEl.dataset.id));
+          delTask(actionEl.dataset.id || "");
           break;
         default:
           break;

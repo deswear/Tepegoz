@@ -40,6 +40,7 @@ const osintLive = require("./src/ai/osint-live");
 const neonOrchestrator = require("./src/ai/neon-orchestrator");
 const { createNotesService } = require("./src/services/notes-service");
 const { minuteKeyFromDate, shouldTriggerAlarm } = require("./src/services/alarm-tick");
+const { createTasksService } = require("./src/services/tasks-service");
 const { createStaticCache } = require("./src/api/static-cache");
 const { createSecurityGuard } = require("./src/api/security");
 const { createRouter } = require("./src/api/router");
@@ -139,6 +140,7 @@ function createApp(options = {}) {
   const AUTOPILOT_LOG_FILE = path.join(dataDir, "autopilot-log.json");
   const PLUGINS_FILE = path.join(dataDir, "plugins.json");
   const NOTES_FILE = path.join(dataDir, "notes.json");
+  const TASKS_FILE = path.join(dataDir, "tasks.json");
   const SECURITY_FILE = path.join(dataDir, "security.json");
   const AUDIT_LOG_FILE = path.join(dataDir, "audit-log.json");
 
@@ -157,6 +159,7 @@ function createApp(options = {}) {
   let lastProactiveAt = 0;
   let brainRef = null;
   let notesService = null;
+  let tasksService = null;
   let securityGuard = null;
   let staticCache = null;
   let requestHandler = null;
@@ -805,6 +808,13 @@ function createApp(options = {}) {
       addAutopilotLog,
     });
 
+    tasksService = createTasksService({
+      tasksFile: TASKS_FILE,
+      storage,
+      eventBus,
+      addAutopilotLog,
+    });
+
     securityGuard = createSecurityGuard({
       securityFile: SECURITY_FILE,
       storage,
@@ -834,6 +844,7 @@ function createApp(options = {}) {
       automation,
       speechQueue,
       notesService,
+      tasksService,
       securityGuard,
       agentOps,
       auditLog: createAuditLog({ filePath: AUDIT_LOG_FILE, storage }),

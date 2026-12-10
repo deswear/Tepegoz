@@ -326,6 +326,7 @@ function createRouter(deps) {
     automation,
     speechQueue,
     notesService,
+    tasksService,
     securityGuard,
     agentOps,
     getBrain,
@@ -785,6 +786,36 @@ function createRouter(deps) {
           throw new HttpError(result.status || 400, result.error);
         }
         sendJson(res, 200, { ok: true, notes: result.notes });
+      },
+    },
+    "/api/tasks": {
+      GET: async (_req, res) => {
+        if (!tasksService) throw new HttpError(503, "Görev servisi hazır değil.");
+        sendJson(res, 200, { ok: true, tasks: tasksService.listTasks() });
+      },
+      POST: async (req, res) => {
+        if (!tasksService) throw new HttpError(503, "Görev servisi hazır değil.");
+        const body = await readJsonBody(req);
+        const text = typeof body.text === "string" ? body.text : "";
+        const result = await tasksService.addTask(text, body.done === true);
+        if (!result.ok) throw new HttpError(result.status || 400, result.error);
+        sendJson(res, 201, result);
+      },
+      PATCH: async (req, res) => {
+        if (!tasksService) throw new HttpError(503, "Görev servisi hazır değil.");
+        const body = await readJsonBody(req);
+        if (body.done !== undefined && typeof body.done !== "boolean") {
+          throw new HttpError(400, "done alanı boolean olmalıdır.");
+        }
+        const result = await tasksService.setDone(body.id, body.done);
+        if (!result.ok) throw new HttpError(result.status || 400, result.error);
+        sendJson(res, 200, result);
+      },
+      DELETE: async (_req, res, reqUrl) => {
+        if (!tasksService) throw new HttpError(503, "Görev servisi hazır değil.");
+        const result = await tasksService.deleteTask(reqUrl.searchParams.get("id"));
+        if (!result.ok) throw new HttpError(result.status || 400, result.error);
+        sendJson(res, 200, result);
       },
     },
     "/api/notes/clipboard": {
