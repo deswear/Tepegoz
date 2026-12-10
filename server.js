@@ -39,6 +39,7 @@ const osintKb = require("./src/ai/osint-kb");
 const osintLive = require("./src/ai/osint-live");
 const neonOrchestrator = require("./src/ai/neon-orchestrator");
 const { createNotesService } = require("./src/services/notes-service");
+const { minuteKeyFromDate, shouldTriggerAlarm } = require("./src/services/alarm-tick");
 const { createStaticCache } = require("./src/api/static-cache");
 const { createSecurityGuard } = require("./src/api/security");
 const { createRouter } = require("./src/api/router");
@@ -737,10 +738,7 @@ function createApp(options = {}) {
 
   function runAlarmTick() {
     const now = new Date();
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mm = String(now.getMinutes()).padStart(2, "0");
-    const currentHHMM = `${hh}:${mm}`;
-    const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${currentHHMM}`;
+    const minuteKey = minuteKeyFromDate(now);
 
     for (const [alarmId, key] of recentlyTriggered.entries()) {
       if (key !== minuteKey) recentlyTriggered.delete(alarmId);
@@ -748,33 +746,24 @@ function createApp(options = {}) {
 
     let changed = false;
     for (const alarm of alarms) {
-      if (!alarm.enabled) continue;
-      let shouldTrigger = false;
-      if (alarm.type === "countdown" && alarm.triggerAtIso) {
-        if (Date.now() >= new Date(alarm.triggerAtIso).getTime()) shouldTrigger = true;
-      } else if (alarm.time === currentHHMM) {
-        if (recentlyTriggered.get(alarm.id) !== minuteKey) shouldTrigger = true;
-      }
+      if (!shouldTriggerAlarm(alarm, now, recentlyTriggered)) continue;
+      recentlyTriggered.set(alarm.id, minuteKey);
+      alarm.lastTriggeredAt = now.toISOString();
+      if (alarm.oneShot || alarm.type === "countdown") alarm.enabled = false;
+      changed = true;
 
-      if (shouldTrigger) {
-        recentlyTriggered.set(alarm.id, minuteKey);
-        alarm.lastTriggeredAt = now.toISOString();
-        if (alarm.oneShot || alarm.type === "countdown") alarm.enabled = false;
-        changed = true;
+      addAutopilotLog("Alarm Tetiklendi", `${alarm.time} — ${alarm.label}`);
+      speechQueue.enqueueSpeech(`Alarm zamani! ${alarm.label || "Hatirlatici"}`, true);
+      eventBus.broadcast("alarm_triggered", { alarm });
 
-        addAutopilotLog("Alarm Tetiklendi", `${alarm.time} — ${alarm.label}`);
-        speechQueue.enqueueSpeech(`Alarm zamani! ${alarm.label || "Hatirlatici"}`, true);
-        eventBus.broadcast("alarm_triggered", { alarm });
-
-        if (alarm.autoAction === "morning") executeAction("morning");
-        else if (alarm.autoAction === "focus") executeAction("focus");
-        else if (alarm.autoAction === "youtube_music") executeAction("youtube_music");
-        else if (alarm.autoAction === "notepad") automation.runWindowsApp("notepad");
-        else if (alarm.autoAction === "temp_clean") automation.cleanTempFiles(addAutopilotLog);
-        else if (alarm.autoAction === "organize_downloads") automation.organizeDownloads(addAutopilotLog);
-        else if (alarm.autoAction === "lock_screen") executeAction("lock_screen");
-        else if (alarm.autoAction === "custom_url" && alarm.customUrl) automation.openUrlInBrowser(alarm.customUrl);
-      }
+      if (alarm.autoAction === "morning") executeAction("morning");
+      else if (alarm.autoAction === "focus") executeAction("focus");
+      else if (alarm.autoAction === "youtube_music") executeAction("youtube_music");
+      else if (alarm.autoAction === "notepad") automation.runWindowsApp("notepad");
+      else if (alarm.autoAction === "temp_clean") automation.cleanTempFiles(addAutopilotLog);
+      else if (alarm.autoAction === "organize_downloads") automation.organizeDownloads(addAutopilotLog);
+      else if (alarm.autoAction === "lock_screen") executeAction("lock_screen");
+      else if (alarm.autoAction === "custom_url" && alarm.customUrl) automation.openUrlInBrowser(alarm.customUrl);
     }
     if (changed) {
       storage.writeJsonQueued(ALARMS_FILE, alarms).catch((err) => {
