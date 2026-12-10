@@ -2182,38 +2182,65 @@
     function runApp(app) { runAction("open_app", { app }); }
     function openUrl(url) { runAction("open_url", { url }); }
 
-    let pomoSeconds = 25 * 60;
+    const POMO_LENGTH_SEC = 25 * 60;
+    let pomoSeconds = POMO_LENGTH_SEC;
     let pomoInterval = null;
+    let pomoDeadline = 0;
     function renderPomo() {
       const m = String(Math.floor(pomoSeconds / 60)).padStart(2, "0");
       const s = String(pomoSeconds % 60).padStart(2, "0");
       document.getElementById("pomoDisplay").textContent = `${m}:${s}`;
     }
-    function togglePomo() {
-      const btn = document.getElementById("pomoBtn");
+    function stopPomoTick() {
       if (pomoInterval) {
         clearInterval(pomoInterval);
         pomoInterval = null;
-        btn.textContent = "Devam Et";
-      } else {
-        btn.textContent = "Duraklat";
-        pomoInterval = setInterval(() => {
-          pomoSeconds--;
-          renderPomo();
-          if (pomoSeconds <= 0) {
-            clearInterval(pomoInterval);
-            pomoInterval = null;
-            btn.textContent = "Pomodoro Başlat";
-            playBeepSiren();
-            runAction("speak", { text: "Pomodoro bitti." });
-          }
-        }, 1000);
       }
     }
+    function finishPomo() {
+      stopPomoTick();
+      pomoDeadline = 0;
+      pomoSeconds = POMO_LENGTH_SEC;
+      renderPomo();
+      document.getElementById("pomoBtn").textContent = "Pomodoro Başlat";
+      playBeepSiren();
+      showToast("Pomodoro bitti. Yeni tur 25:00.");
+      fetch("/api/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "speak", text: "Pomodoro bitti." }),
+      }).catch(() => {});
+    }
+    function tickPomo() {
+      if (!pomoDeadline) return;
+      const left = Math.max(0, Math.ceil((pomoDeadline - Date.now()) / 1000));
+      if (left <= 0) {
+        finishPomo();
+        return;
+      }
+      pomoSeconds = left;
+      renderPomo();
+    }
+    function togglePomo() {
+      const btn = document.getElementById("pomoBtn");
+      if (pomoInterval) {
+        stopPomoTick();
+        pomoSeconds = Math.max(0, Math.ceil((pomoDeadline - Date.now()) / 1000));
+        pomoDeadline = 0;
+        renderPomo();
+        btn.textContent = "Devam Et";
+        return;
+      }
+      if (pomoSeconds <= 0) pomoSeconds = POMO_LENGTH_SEC;
+      pomoDeadline = Date.now() + pomoSeconds * 1000;
+      btn.textContent = "Duraklat";
+      tickPomo();
+      pomoInterval = setInterval(tickPomo, 1000);
+    }
     function resetPomo() {
-      clearInterval(pomoInterval);
-      pomoInterval = null;
-      pomoSeconds = 25 * 60;
+      stopPomoTick();
+      pomoDeadline = 0;
+      pomoSeconds = POMO_LENGTH_SEC;
       document.getElementById("pomoBtn").textContent = "Pomodoro Başlat";
       renderPomo();
     }
