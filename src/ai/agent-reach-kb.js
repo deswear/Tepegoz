@@ -373,55 +373,6 @@ function parseJinaMarkdown(url, body) {
   });
 }
 
-const VTT_TIME_RE =
-  /^(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}[ \t]+-->[ \t]+(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}(?:[ \t]|$)/;
-const HTML_TAG_RE = /<[^>]+>/g;
-
-function decodeHtmlEntities(str) {
-  return String(str || "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&#x27;/gi, "'");
-}
-
-/**
- * WebVTT altyazı metninden zaman damgalarını, etiketleri ve ardışık otomatik-altyazı tekrarlarını temizler.
- */
-function vttToText(vtt) {
-  const out = [];
-  let inCue = false;
-  let blockStart = true;
-  let metadata = false;
-  for (const rawLine of String(vtt || "").split(/\r?\n/)) {
-    const s = rawLine.trim();
-    if (!s) {
-      inCue = false;
-      blockStart = true;
-      metadata = false;
-      continue;
-    }
-    if (blockStart) {
-      blockStart = false;
-      metadata =
-        s === "NOTE" || s === "STYLE" || s === "REGION" || s.startsWith("NOTE ") || s.startsWith("NOTE\t");
-    }
-    if (metadata) continue;
-    if (VTT_TIME_RE.test(s)) {
-      inCue = true;
-      continue;
-    }
-    if (!inCue) continue;
-    const clean = decodeHtmlEntities(s.replace(HTML_TAG_RE, "")).trim();
-    if (clean && (out.length === 0 || out[out.length - 1] !== clean)) {
-      out.push(clean);
-    }
-  }
-  return out.join("\n");
-}
-
 async function fetchWithTimeout(url, options = {}, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS) {
   if (typeof fetchImpl !== "function") {
     throw Object.assign(new Error("fetch unavailable"), { code: ERROR_CODES.UPSTREAM_BROKEN });
@@ -1102,7 +1053,6 @@ module.exports = {
   isAntibotPage,
   parseExaText,
   parseJinaMarkdown,
-  vttToText,
   parseGithubTarget,
   parseV2exTopicId,
   detectChannelForUrl,
