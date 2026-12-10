@@ -23,6 +23,7 @@ ai-config.json
 power-backup.json
 chat-history.json
 notes.json
+tasks.json
 security.json
 
 # Personal assistant memory (never commit)
