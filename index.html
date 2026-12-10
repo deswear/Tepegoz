@@ -1583,6 +1583,20 @@
       window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 4000);
     }
 
+    async function readApiJson(res) {
+      try {
+        return await res.json();
+      } catch {
+        return null;
+      }
+    }
+
+    function apiErrorText(data, fallback) {
+      if (data && typeof data.error === "string" && data.error.trim()) return data.error.trim();
+      if (data && typeof data.message === "string" && data.message.trim()) return data.message.trim();
+      return fallback;
+    }
+
     function escHtml(val) {
       return String(val ?? "")
         .replace(/&/g, "&amp;")
@@ -1984,13 +1998,17 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ message: text, speak: voiceReplyEnabled })
         });
-        const data = await res.json();
-        appendChatMsg("ai", data.reply || "Yanıt yok.", data.executedTools || [], data.providerUsed || "", {
+        const data = await readApiJson(res);
+        if (!res.ok || !data) {
+          appendChatMsg("ai", apiErrorText(data, "Sunucu yanıt vermedi, tekrar dene."));
+          return;
+        }
+        appendChatMsg("ai", data.reply || data.error || "Yanıt yok.", data.executedTools || [], data.providerUsed || "", {
           pendingActions: data.pendingActions || [],
           blockedTools: data.blockedTools || [],
           injectionWarning: Boolean(data.injectionWarning),
         });
-        speakBrowserNative(data.reply);
+        if (data.reply) speakBrowserNative(data.reply);
         if (data.providerUsed) document.getElementById("aiProviderBadge").textContent = "Motor: " + data.providerUsed;
         if (data.taint) updateTaintBadge(data.taint);
         loadAlarms();
@@ -2133,11 +2151,16 @@
       const label = document.getElementById("alarmLabel").value.trim() || "Planlı Alarm";
       const autoAction = document.getElementById("alarmAction").value;
       const customUrl = document.getElementById("alarmCustomUrl").value.trim();
-      await fetch("/api/alarms", {
+      const res = await fetch("/api/alarms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "daily", time, label, autoAction, customUrl })
       });
+      const data = await readApiJson(res);
+      if (!res.ok || !data || data.ok === false) {
+        showToast(apiErrorText(data, "Alarm kurulamadı."));
+        return;
+      }
       document.getElementById("alarmLabel").value = "";
       showToast(`✅ ${time} alarmı kuruldu!`);
       loadAlarms();
@@ -2147,11 +2170,16 @@
       const label = document.getElementById("alarmLabel").value.trim() || `${minutes} Dk Hatırlatıcı`;
       const autoAction = document.getElementById("alarmAction").value;
       const customUrl = document.getElementById("alarmCustomUrl").value.trim();
-      await fetch("/api/alarms", {
+      const res = await fetch("/api/alarms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "countdown", minutes, label, autoAction, customUrl })
       });
+      const data = await readApiJson(res);
+      if (!res.ok || !data || data.ok === false) {
+        showToast(apiErrorText(data, "Alarm kurulamadı."));
+        return;
+      }
       showToast(`⏱️ ${minutes} dk sonraya alarm kuruldu!`);
       loadAlarms();
     }
@@ -2330,11 +2358,16 @@
       const inp = document.getElementById("noteInput");
       const text = inp.value.trim();
       if (!text) return;
-      await fetch("/api/notes", {
+      const res = await fetch("/api/notes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text })
       });
+      const data = await readApiJson(res);
+      if (!res.ok || !data || data.ok === false) {
+        showToast(apiErrorText(data, "Not kaydedilemedi."));
+        return;
+      }
       inp.value = "";
       loadNotes();
       showToast("📋 Not kasasına kaydedildi!");
