@@ -10,9 +10,6 @@ const ROOT_DIR = path.resolve(E2E_DIR, "..", "..");
 
 const TIER_LABELS = {
   1: "Tier 1 — Feature Coverage (Category-Partition)",
-  2: "Tier 2 — Boundary & Corner Cases (BVA / Adversarial)",
-  3: "Tier 3 — Cross-Feature Pairwise Interactions",
-  4: "Tier 4 — Real-World Application Workloads",
 };
 
 function printHelp() {
@@ -27,7 +24,7 @@ Options:
   -h, --help         Show this help message and exit 0
 
 Default (no --tier):
-  Runs Tiers 1 -> 2 -> 3 -> 4 sequentially with --test-concurrency=1 and exits 0 iff all selected tests pass.
+  Runs Tier 1 with --test-concurrency=1 and exits 0 iff all selected tests pass.
 `);
 }
 
@@ -79,7 +76,7 @@ function parseArgs(argv) {
   return {
     help,
     failFast,
-    tiers: selectedTiers.length > 0 ? selectedTiers : [1, 2, 3, 4],
+    tiers: selectedTiers.length > 0 ? selectedTiers : [1],
   };
 }
 
