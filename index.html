@@ -2650,64 +2650,11 @@
         }
       }
 
-      // Backward-compatible client derivation if backend has not reloaded yet
       function deriveClientGraph(res) {
         if (Array.isArray(res?.facts) && Array.isArray(res?.assets)) {
           return { facts: res.facts, assets: res.assets };
         }
-        const facts = [];
-        const assets = [];
-        const seen = new Set();
-        const target = String(res?.target || "");
-        const type = String(res?.type || "");
-        const d = res?.data || {};
-        const addF = (p, text, src) => { if (text && facts.length < 40) facts.push({ parent: p || target, text: String(text), source: src || "osint" }); };
-        const addA = (aType, val, pivotable, url) => {
-          const k = `${aType}:${String(val || "").toLowerCase()}`;
-          if (!val || seen.has(k) || assets.length >= 36) return;
-          seen.add(k);
-          assets.push({ type: aType, value: String(val), pivotable: Boolean(pivotable), ...(url ? { url } : {}) });
-        };
-
-        if (type === "domain") {
-          (d.dns?.a || []).forEach((ip) => { addF(target, `A ${ip}`, "dns"); addA("ip", ip, true); });
-          (d.dns?.aaaa || []).forEach((ip6) => { addF(target, `AAAA ${ip6}`, "dns"); addA("ip", ip6, true); });
-          (d.dns?.ns || []).forEach((ns) => { addF(target, `NS ${ns}`, "dns"); addA("nameserver", ns, true); });
-          (d.dns?.mx || []).forEach((mx) => { addF(target, `MX ${mx}`, "dns"); addA("mail", String(mx).split(/\s+/)[0], false); });
-          if (d.dns?.spf) addF(target, `SPF ${d.dns.spf}`, "dns");
-          if (d.dns?.dmarc) addF(target, `DMARC ${d.dns.dmarc}`, "dns");
-          (d.dns?.ptr || []).forEach((p) => (p.hostnames || []).forEach((h) => { addF(target, `reverse-dns ${p.ip} -> ${h}`, "reverse-dns"); addA("subdomain", h, true); }));
-          if (d.rdap?.ok && d.rdap.registrar) addF(target, `Registrar: ${d.rdap.registrar}`, "rdap");
-          if (d.crtsh?.ok) {
-            addF(target, `crt.sh: ${d.crtsh.totalCerts || 0} sertifika`, "crt.sh");
-            (d.crtsh.subdomains || []).forEach((s) => addA("subdomain", s, true));
-          }
-          if (d.wayback?.ok && d.wayback.available) addF(target, `Wayback: ${d.wayback.timestamp || "-"}`, "wayback");
-        } else if (type === "ip") {
-          if (d.geo?.ok) {
-            addF(target, `Konum: ${[d.geo.country, d.geo.city].filter(Boolean).join(" / ")}`, "geo");
-            if (d.geo.asn) addA("asn", `AS${d.geo.asn}${d.geo.org ? " (" + d.geo.org + ")" : ""}`, false);
-          }
-          if (d.rdap?.ok) addF(target, `RDAP: ${d.rdap.name || d.rdap.handle || "-"}`, "rdap");
-          (d.ptr?.hostnames || []).forEach((h) => { addF(target, `PTR ${h}`, "reverse-dns"); addA("subdomain", h, true); });
-        } else if (type === "email") {
-          if (d.domain) { addF(target, `Domain: ${d.domain}`, "email"); addA("domain", d.domain, true); }
-          if (d.gravatar?.found) addA("profile", `Gravatar:${d.gravatar.displayName || "Profil"}`, false, d.gravatar.profileUrl);
-        } else if (type === "cve" && d.nvd?.found) {
-          addF(target, `CVSS ${d.nvd.cvssScore ?? "-"} (${d.nvd.cvssSeverity || "-"})`, "nvd");
-          (d.nvd.references || []).forEach((u) => addA("url", u, false, u));
-        } else if (type === "username") {
-          (d.platforms || []).filter((p) => p.found).forEach((p) => {
-            addF(target, `${p.platform}: ${p.details || "Bulundu"}`, "profile");
-            addA("profile", `${p.platform}:${d.handle || target}`, false, p.url);
-          });
-        } else if (type === "query") {
-          (d.web?.items || []).forEach((it) => {
-            addF(target, it.title || it.url, "web");
-            if (it.url) addA("url", it.url, false, it.url);
-          });
-        }
-        return { facts, assets };
+        return { facts: [], assets: [] };
       }
 
       function createCard(title, badgeText, lines) {
