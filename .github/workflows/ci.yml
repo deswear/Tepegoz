@@ -27,3 +27,6 @@ jobs:
 
       - name: Syntax check & unit tests
         run: npm run check && npm test
+
+      - name: Tier 1 end-to-end
+        run: node tests/e2e/run-e2e.js --tier=1
