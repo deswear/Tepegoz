@@ -950,6 +950,12 @@ function createRouter(deps) {
       },
     },
     "/api/chat": {
+      GET: async (_req, res) => {
+        const brain = typeof getBrain === "function" ? getBrain() : null;
+        const messages =
+          brain && typeof brain.getChatHistory === "function" ? brain.getChatHistory() : [];
+        sendJson(res, 200, { ok: true, messages });
+      },
       POST: async (req, res) => {
         const body = await readJsonBody(req);
         const message = typeof body.message === "string" ? body.message.trim() : "";
