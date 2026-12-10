@@ -1,6 +1,10 @@
 const path = require("path");
 const { readJson, writeJsonAtomic } = require("../core/storage");
-const { escapePromptStructureTags, detectPromptInjection } = require("./neon-orchestrator");
+const {
+  escapePromptStructureTags,
+  detectPromptInjection,
+  buildGeminiGenerationConfig,
+} = require("./neon-orchestrator");
 const { redactSecrets } = require("./secret-shield");
 const { isCleanStyleSample } = require("./memory");
 const osintKb = require("./osint-kb");
@@ -491,7 +495,11 @@ Kullanılabilir Araçlar ("tool"):
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: geminiContents,
-        generationConfig: { responseMimeType: "application/json", temperature: 0.6 },
+        generationConfig: buildGeminiGenerationConfig({
+          model: geminiModel,
+          temperature: 0.6,
+          jsonMode: true,
+        }),
       }),
     });
     const rawText = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
