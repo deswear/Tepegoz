@@ -575,87 +575,6 @@ function formatOsintFallbackReply(query, kbPath = DEFAULT_KB_PATH) {
   return parts.join(" • ");
 }
 
-function pickTopToolsForCategory(kb, catName, maxCount = 5) {
-  return kb.tools
-    .filter((t) => t.category === catName && !t.deprecated)
-    .sort((a, b) => (b.bestFor ? 1 : 0) - (a.bestFor ? 1 : 0))
-    .slice(0, maxCount)
-    .map((t) => `${t.name} (${t.url})`);
-}
-
-function getTrainingFacts(kbPath = DEFAULT_KB_PATH) {
-  const kb = loadOsintKb(kbPath);
-  const facts = [
-    {
-      q: "OSINT Framework nedir ve kaç kategori ile araç içerir?",
-      a: `Justin Nordine (lockfale) tarafından geliştirilen açık kaynaklı OSINT bilgi haritasıdır (osintframework.com / github.com/lockfale/OSINT-Framework). ${kb.meta.totalCategories} ana kategori, ${kb.meta.totalFolders} klasör ve ${kb.meta.totalTools} araç (${kb.meta.liveTools} aktif) içerir.`,
-      source: "osint-framework",
-    },
-    {
-      q: "OSINT Framework üzerindeki (T), (D), (R) ve (M) işaretleri ne anlama gelir?",
-      a: "(T) yerel kurulum gerektiren araçları (Tool), (D) Google Dork gelişmiş arama sorgularını, (R) ücretsiz/kısmi erişim için kayıt (Registration) gerektiren siteleri, (M) ise URL içindeki arama teriminin elle düzenlenmesi (Manual) gerektiğini gösterir.",
-      source: "osint-framework",
-    },
-  ];
-
-  const categorySpecs = [
-    ["Business Records", "Şirket araştırması, faaliyet raporu ve ticari kayıtlar için OSINT Framework araçları nelerdir?"],
-    ["Compliance & Risk Intelligence", "Yaptırım taraması, AML/KYC, PEP ve gerçek faydalanıcı (FATCA/CRS uyumluluk) için OSINT Framework araçları nelerdir?"],
-    ["Public Records", "Kamu kayıtları, mahkeme, mülk, vergi ve patent araştırması için OSINT Framework araçları nelerdir?"],
-    ["Domain Name", "Alan adı, WHOIS, subdomain, crt.sh sertifika ve pasif DNS OSINT araçları nelerdir?"],
-    ["Cloud Infrastructure", "AWS, Azure, GCP ve S3 bucket bulut altyapısı OSINT araçları nelerdir?"],
-    ["IP & MAC Address", "IP adresi, ASN, BGP, Shodan port keşfi ve itibar kontrolü OSINT araçları nelerdir?"],
-    ["Username", "Kullanıcı adı (username) ve sosyal profil taraması için OSINT Framework araçları nelerdir?"],
-    ["Email Address", "E-posta doğrulama, veri sızıntısı ve tersine e-posta OSINT araçları nelerdir?"],
-    ["People Search Engines", "Kişi arama ve açık profil tarama motorları OSINT Framework içinde hangileridir?"],
-    ["Telephone Numbers", "Telefon numarası, operatör ve tersine numara OSINT araçları nelerdir?"],
-    ["Social Networks", "Sosyal medya platformları (LinkedIn, X/Twitter, Instagram, Facebook, Reddit) OSINT araçları nelerdir?"],
-    ["Instant Messaging", "Telegram, Discord, Slack ve mesajlaşma platformları OSINT araçları nelerdir?"],
-    ["Images / Videos / Docs", "Görsel, yüz tanıma, EXIF metadata, video ve belge (PDF) OSINT araçları nelerdir?"],
-    ["Geolocation Tools / Maps", "Coğrafi konum (GEOINT), koordinat, uydu ve SunCalc gölge analizi OSINT araçları nelerdir?"],
-    ["Transportation", "Araç plakası/VIN, uçuş (ADS-B) ve denizcilik (AIS) ulaşım OSINT araçları nelerdir?"],
-    ["Search Engines", "OSINT için özel arama motorları, Google Dork ve kod/akademik arama araçları nelerdir?"],
-    ["Archives", "Web arşivi (Wayback Machine), önbellek ve sızıntı veri seti OSINT araçları nelerdir?"],
-    ["Disinformation & Media Verification", "Dezenformasyon tespiti, deepfake analizi ve medya doğrulama OSINT araçları nelerdir?"],
-    ["Blockchain & Cryptocurrency", "Bitcoin, Ethereum, DeFi, cüzdan ve blokzincir takibi için OSINT araçları nelerdir?"],
-    ["Cyber Threat Intelligence", "Siber tehdit istihbaratı (CTI), CVE/NVD zafiyet, IOC ve phishing OSINT araçları nelerdir?"],
-    ["Malicious File Analysis", "Zararlı dosya, hash, PCAP, Office/PDF ve malware analizi OSINT araçları nelerdir?"],
-    ["Dark Web", "Dark Web, Tor ve onion araştırmaları için OSINT Framework kaynakları nelerdir?"],
-    ["Encoding / Decoding", "Base64, Hex, XOR, barkod/QR ve JavaScript çözümleme OSINT araçları nelerdir?"],
-    ["Tools", "OSINT otomasyonu, grafik ilişki haritalama ve keşif çerçeveleri nelerdir?"],
-    ["AI Tools", "Yapay zekâ içerik tespiti ve OSINT için LLM araçları nelerdir?"],
-    ["OpSec", "OSINT araştırmalarında operasyonel güvenlik (OpSec), persona ve anonimlik araçları nelerdir?"],
-    ["Documentation / Evidence Capture", "OSINT belgeleme, ekran yakalama ve dijital kanıt koruma araçları nelerdir?"],
-    ["Mobile OSINT", "Android ve iOS mobil uygulama / cihaz OSINT araçları nelerdir?"],
-    ["Online Communities", "Forum, blog, IRC ve çevrimiçi topluluk arama OSINT araçları nelerdir?"],
-    ["Language Translation", "Çok dilli OSINT araştırmaları için çeviri araçları nelerdir?"],
-    ["Classifieds", "İlan ve ikinci el platformlarında OSINT taraması için hangi kaynaklar kullanılır?"],
-    ["Dating", "Flört/tanışma platformlarında OSINT araştırması için listelenen kaynaklar nelerdir?"],
-    ["Training", "OSINT pratik eğitimi, GeoGuessr ve doğrulama alıştırmaları nelerdir?"],
-  ];
-
-  for (const [catName, question] of categorySpecs) {
-    const cat = kb.categories.find((c) => c.name === catName);
-    if (!cat) continue;
-    const topTools = pickTopToolsForCategory(kb, catName, 4);
-    const subPreview = cat.subcategories.slice(0, 5).join(", ");
-    const subText = subPreview ? ` Alt başlıklar: ${subPreview}.` : "";
-    const answer = truncateCleanly(
-      `${cat.trName} (${cat.liveCount} aktif araç): ${topTools.join(", ")}.${subText}`,
-      580
-    );
-    facts.push({ q: question, a: answer, source: "osint-framework" });
-  }
-
-  return facts;
-}
-
-function buildTrainingPairs(limit = 40, kbPath = DEFAULT_KB_PATH) {
-  return getTrainingFacts(kbPath)
-    .slice(0, limit)
-    .map((f) => ({ user: f.q, assistant: f.a }));
-}
-
 module.exports = {
   DEFAULT_KB_PATH,
   DEFAULT_LEGEND_LABELS,
@@ -667,6 +586,4 @@ module.exports = {
   listCategories,
   buildPromptContext,
   formatOsintFallbackReply,
-  getTrainingFacts,
-  buildTrainingPairs,
 };
