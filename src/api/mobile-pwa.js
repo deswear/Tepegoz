@@ -1298,6 +1298,17 @@ const MOBILE_APP_HTML = `<!DOCTYPE html>
         });
       }
 
+      (async function loadChatHistory() {
+        const { ok, data } = await apiFetch("/api/chat");
+        if (!ok || !data || !Array.isArray(data.messages) || data.messages.length === 0) return;
+        const box = document.getElementById("chatHistoryBox");
+        if (box) box.textContent = "";
+        for (const message of data.messages) {
+          if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
+          appendBubble(message.role === "user" ? "user" : "ai", message.content);
+        }
+      })();
+
       document.querySelectorAll("[data-cmd]").forEach((btn) => {
         btn.addEventListener("click", () => sendChatMessage(btn.getAttribute("data-cmd")));
       });

@@ -164,7 +164,20 @@ function createAiBrain({
   }
   writeJsonAtomic(STYLE_MEMORY_FILE, twinProfile);
 
-  let chatHistory = [];
+  const CHAT_HISTORY_FILE = path.join(baseDir, "chat-history.json");
+  const loadedHistory = readJson(CHAT_HISTORY_FILE, []);
+  let chatHistory = Array.isArray(loadedHistory)
+    ? loadedHistory
+        .filter(
+          (m) =>
+            m &&
+            (m.role === "user" || m.role === "assistant") &&
+            typeof m.content === "string" &&
+            m.content.trim()
+        )
+        .slice(-16)
+        .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }))
+    : [];
   const providerCooldowns = new Map();
   const providerLastErrors = new Map();
 
@@ -715,10 +728,19 @@ Kullanılabilir Araçlar ("tool"):
     getTwinProfile: () => twinProfile,
     saveTwinProfile,
     learnFromUserMessage,
+    getChatHistory: () => chatHistory.map((m) => ({ role: m.role, content: m.content })),
     pushChatHistory: (userMsg, aiMsg) => {
-      chatHistory.push({ role: "user", content: userMsg });
-      chatHistory.push({ role: "assistant", content: aiMsg });
+      const user = String(userMsg ?? "").slice(0, 4000);
+      const assistant = String(aiMsg ?? "").slice(0, 4000);
+      if (!user && !assistant) return;
+      if (user) chatHistory.push({ role: "user", content: user });
+      if (assistant) chatHistory.push({ role: "assistant", content: assistant });
       chatHistory = chatHistory.slice(-16);
+      try {
+        writeJsonAtomic(CHAT_HISTORY_FILE, chatHistory);
+      } catch (err) {
+        console.error("[TEPEGÖZ] chat history write failed:", err && err.message ? err.message : "write error");
+      }
     },
     callAiBrain,
     executeCodeword,

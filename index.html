@@ -1979,6 +1979,20 @@
       box.scrollTop = box.scrollHeight;
     }
 
+    async function loadChatHistory() {
+      const res = await fetch("/api/chat");
+      const data = await readApiJson(res);
+      if (!res.ok || !data || !Array.isArray(data.messages) || data.messages.length === 0) return;
+      const box = document.getElementById("chatBox");
+      if (!box) return;
+      box.textContent = "";
+      for (const message of data.messages) {
+        if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
+        appendChatMsg(message.role === "user" ? "user" : "ai", message.content);
+      }
+    }
+    loadChatHistory();
+
     async function sendAiChat(overrideText) {
       const input = document.getElementById("chatInput");
       const btn = document.getElementById("sendChatBtn");
