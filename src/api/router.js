@@ -166,6 +166,34 @@ function buildHtmlCsp(html) {
   ].join("; ");
 }
 
+// Goliath sayfaları belgeledikleri harici script/font kaynaklarını ister.
+// Ana panel ve /mobile bu hostları almaz; script-src 'unsafe-inline' eklenmez.
+const GOLIATH_LAB_CSP_HOSTS = Object.freeze({
+  "script-src": ["https://cdn.tailwindcss.com"],
+  "style-src": ["https://fonts.googleapis.com"],
+  "font-src": ["https://fonts.gstatic.com"],
+});
+const GOLIATH_11D_CSP_HOSTS = Object.freeze({
+  "script-src": ["https://www.gstatic.com"],
+});
+
+function extendCsp(csp, extraByDirective) {
+  const extras = extraByDirective || {};
+  return String(csp || "")
+    .split("; ")
+    .map((part) => {
+      const directive = part.split(" ")[0];
+      const hosts = extras[directive];
+      if (!Array.isArray(hosts) || hosts.length === 0) return part;
+      return `${part} ${hosts.join(" ")}`;
+    })
+    .join("; ");
+}
+
+function goliathCsp(html, extraByDirective) {
+  return extendCsp(buildHtmlCsp(html), extraByDirective);
+}
+
 function sendHtml(res, html, cspHeader) {
   if (res.writableEnded || res.destroyed) return;
   const buf = Buffer.isBuffer(html) ? html : Buffer.from(String(html || ""), "utf8");
@@ -382,7 +410,7 @@ function createRouter(deps) {
         const fs = require("fs");
         const path = require("path");
         const html = fs.readFileSync(path.join(__dirname, "../goliath/goliath-living-11d.html"), "utf8");
-        sendHtml(res, html);
+        sendHtml(res, html, goliathCsp(html, GOLIATH_11D_CSP_HOSTS));
       },
     },
     "/goliath-lab": {
@@ -390,7 +418,7 @@ function createRouter(deps) {
         const fs = require("fs");
         const path = require("path");
         const html = fs.readFileSync(path.join(__dirname, "../goliath/goliath-v4.0.html"), "utf8");
-        sendHtml(res, html);
+        sendHtml(res, html, goliathCsp(html, GOLIATH_LAB_CSP_HOSTS));
       },
     },
     "/manifest.json": {

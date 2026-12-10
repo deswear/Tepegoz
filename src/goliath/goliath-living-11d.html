@@ -4,8 +4,18 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --foreground: #e2e8f0;
+      --muted-foreground: #94a3b8;
+      --background: #090d16;
+      --card: #0f172a;
+      --card-border: #1e293b;
+      --border: #334155;
+    }
+  </style>
 </head>
-<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-0 m-0">
   <div class="py-1.5 space-y-2 min-w-0">
     <!-- Top Interactive Action Bar -->
     <div class="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[var(--card-border)] text-xs font-mono">
