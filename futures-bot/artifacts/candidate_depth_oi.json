@@ -1,0 +1,61 @@
+{
+  "id": "depth_oi_filter_v1",
+  "registered_before_evaluation": true,
+  "baseline": "plain_v3",
+  "description": "Entry filters layered on frozen v3. They cannot open a trade alone and never block an exit or a stop. Missing or stale features fail closed.",
+  "universe": {
+    "symbol": "BTCUSDT",
+    "interval": "1h",
+    "bar_ms": 3600000
+  },
+  "v3": {
+    "source": "artifacts/candidate_v3.json",
+    "entry_len": 96,
+    "stop_atr_mult": 2.0,
+    "atr_len": 14,
+    "trend_ema_hours": 400,
+    "orderflow_cfg": {
+      "min_bar_delta_ratio": 0.05
+    }
+  },
+  "parameter_policy": "Donchian parameters stay at the frozen v3 candidate. The grid is not re-selected.",
+  "walk_forward": {
+    "oos_start": "2023-01-01",
+    "oos_end": "2025-07-01",
+    "step_months": 6,
+    "warmup_data_start": "2020-01-01",
+    "holdout_not_used": ["2025-07-01", "2026-12-01"],
+    "costs": "tfbot.research.COSTS",
+    "sizing": "tfbot.research.RESEARCH_LIMITS and RESEARCH_FILTERS",
+    "start_equity": 10000
+  },
+  "feature_rules": {
+    "depth_band_pct": 1,
+    "depth_source": "data.binance.vision futures/um/daily/bookDepth notional imbalance (bid-ask)/(bid+ask) at +/-1%",
+    "oi_field": "open_interest_value",
+    "oi_lookback_ms": 86400000,
+    "taker_field": "taker_long_short_vol_ratio",
+    "alignment": "last snapshot with timestamp <= bar close_time",
+    "max_age_bars": 1,
+    "lookahead": "snapshots after bar close_time are ignored"
+  },
+  "adoption_vs_plain_v3": {
+    "min_pf_improvement": 0.05,
+    "net_return_pct_must_exceed_baseline": true,
+    "min_trades": 50,
+    "max_drawdown_pct": 30.0,
+    "two_x_cost_net_return_pct_must_exceed_baseline": true,
+    "copied_from": "tfbot/orderflow_research.py candidate rule versus its baseline"
+  },
+  "variants": [
+    {"id": "depth_imb_010", "rule": "depth_imbalance * side > 0.10"},
+    {"id": "depth_imb_020", "rule": "depth_imbalance * side > 0.20"},
+    {"id": "oi_up_24h", "rule": "oi_change_pct > 0"},
+    {"id": "taker_ls_agree", "rule": "(taker_ls_ratio - 1) * side > 0"}
+  ],
+  "live_flag": {
+    "env": "TFB_DEPTH_OI_FILTER",
+    "default": "off",
+    "values": ["depth_imb_010", "depth_imb_020", "oi_up_24h", "taker_ls_agree"]
+  }
+}

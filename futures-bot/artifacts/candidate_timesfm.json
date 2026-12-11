@@ -1,0 +1,54 @@
+{
+  "id": "timesfm_2_5_range_v1",
+  "registered_before_evaluation": true,
+  "baseline": "plain_v3",
+  "model_id": "google/timesfm-2.5-200m-pytorch",
+  "license": "Apache-2.0",
+  "forbidden_checkpoints": ["google/timesfm-3.0", "any TimesFM 3.0 weight (non-commercial)"],
+  "context": 512,
+  "max_context": 1024,
+  "max_horizon": 64,
+  "horizon_bars": 24,
+  "q10_index": 1,
+  "q90_index": 9,
+  "quantile_layout": "TimesFM 2.5 (batch, horizon, 10) = mean, q10, q20, ..., q90",
+  "range_rule": "max(q90) - min(q10) across the horizon of close forecasts, compared with stop distance",
+  "variant": "skip_if_range_exceeds_stop",
+  "universe": {
+    "symbol": "BTCUSDT",
+    "interval": "1h",
+    "bar_ms": 3600000
+  },
+  "v3": {
+    "source": "artifacts/candidate_v3.json",
+    "entry_len": 96,
+    "stop_atr_mult": 2.0,
+    "atr_len": 14,
+    "trend_ema_hours": 400,
+    "orderflow_cfg": {"min_bar_delta_ratio": 0.05}
+  },
+  "parameter_policy": "Donchian parameters stay at the frozen v3 candidate. The grid is not re-selected.",
+  "walk_forward": {
+    "oos_start": "2023-01-01",
+    "oos_end": "2025-07-01",
+    "step_months": 6,
+    "warmup_data_start": "2020-01-01",
+    "holdout_not_used": ["2025-07-01", "2026-12-01"],
+    "costs": "tfbot.research.COSTS",
+    "sizing": "tfbot.research.RESEARCH_LIMITS and RESEARCH_FILTERS",
+    "start_equity": 10000
+  },
+  "adoption_vs_plain_v3": {
+    "min_pf_improvement": 0.05,
+    "net_return_pct_must_exceed_baseline": true,
+    "min_trades": 50,
+    "max_drawdown_pct": 30.0,
+    "two_x_cost_net_return_pct_must_exceed_baseline": true,
+    "copied_from": "tfbot/orderflow_research.py candidate rule versus its baseline"
+  },
+  "live_flag": {
+    "env": "TFB_TIMESFM_FILTER",
+    "default": "off",
+    "on_value": "range"
+  }
+}

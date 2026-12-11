@@ -1,0 +1,55 @@
+{
+  "id": "kronos_mini_v1",
+  "registered_before_evaluation": true,
+  "baseline": "plain_v3",
+  "model_id": "NeoQuasar/Kronos-mini",
+  "tokenizer_id": "NeoQuasar/Kronos-Tokenizer-2k",
+  "license": "MIT",
+  "repository": "https://github.com/shiyu-coder/Kronos",
+  "lookback": 256,
+  "pred_len": 1,
+  "sample_count": 4,
+  "temperature": 1.0,
+  "top_p": 0.9,
+  "max_context": 512,
+  "direction_rule": "sign of (mean predicted close minus last close) over sample_count paths; 0 fails closed",
+  "variant": "kronos_agree",
+  "hit_rule": "next bar close moves in the predicted direction; a flat close or a flat forecast is a miss",
+  "universe": {
+    "symbol": "BTCUSDT",
+    "interval": "1h",
+    "bar_ms": 3600000
+  },
+  "v3": {
+    "source": "artifacts/candidate_v3.json",
+    "entry_len": 96,
+    "stop_atr_mult": 2.0,
+    "atr_len": 14,
+    "trend_ema_hours": 400,
+    "orderflow_cfg": {"min_bar_delta_ratio": 0.05}
+  },
+  "parameter_policy": "Donchian parameters stay at the frozen v3 candidate. The grid is not re-selected.",
+  "walk_forward": {
+    "oos_start": "2023-01-01",
+    "oos_end": "2025-07-01",
+    "step_months": 6,
+    "warmup_data_start": "2020-01-01",
+    "holdout_not_used": ["2025-07-01", "2026-12-01"],
+    "costs": "tfbot.research.COSTS",
+    "sizing": "tfbot.research.RESEARCH_LIMITS and RESEARCH_FILTERS",
+    "start_equity": 10000
+  },
+  "adoption_vs_plain_v3": {
+    "min_pf_improvement": 0.05,
+    "net_return_pct_must_exceed_baseline": true,
+    "min_trades": 50,
+    "max_drawdown_pct": 30.0,
+    "two_x_cost_net_return_pct_must_exceed_baseline": true,
+    "copied_from": "tfbot/orderflow_research.py candidate rule versus its baseline"
+  },
+  "live_flag": {
+    "env": "TFB_KRONOS_FILTER",
+    "default": "off",
+    "on_value": "agree"
+  }
+}
