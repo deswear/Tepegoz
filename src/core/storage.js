@@ -417,7 +417,6 @@ module.exports = {
   writeJsonAtomic,
   writeJsonQueued,
   flushWriteQueues,
-  flushWrites: flushWriteQueues,
   acquireInstanceLock,
   updateInstanceLockPort,
   releaseInstanceLock,

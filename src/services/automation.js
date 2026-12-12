@@ -8,7 +8,6 @@ const DOWNLOADS_DIR = path.join(os.homedir(), "Downloads");
 const APPDATA_DIR = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
 const STARTUP_DIR = path.join(APPDATA_DIR, "Microsoft", "Windows", "Start Menu", "Programs", "Startup");
 const STARTUP_CMD_PATH = path.join(STARTUP_DIR, "Jarvis-AutoStart.cmd");
-const DESKTOP_SHORTCUT_PATH = path.join(os.homedir(), "Desktop", "ARGUS-Asistan.url");
 
 const DOWNLOAD_CATEGORIES = {
   "Jarvis-Belgeler": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".md"],

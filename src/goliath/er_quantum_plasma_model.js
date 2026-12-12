@@ -294,9 +294,6 @@ class ERQuantumPlasmaModel {
         if (predWillHit && predNode === top1) predictedHits++;
         if (top1 >= 0 && r.layers[top1] <= 1) throatCaptures++;
         stateHash = (stateHash * 104729n + BigInt(t) * 7919n + BigInt(top1 * 60 + top2) * 131071n) | 1n;
-        let cand = stateHash;
-        let isExact = false;
-        // Miller-Rabin kontrolü
         if (E.runPlasmaWraithExperiment) {
           // Hızlı asal adım kontrolü
           let pStep = t >= 2;
